@@ -156,10 +156,13 @@ pub async fn transfer_ownership(
 ) -> sqlx::Result<Option<Transferred>> {
     let mut tx = begin_immediate(pool).await?;
     let row = sqlx::query_as::<_, GuildRow>(
-        "UPDATE guilds SET owner_id = ?
-         WHERE id = ? AND owner_id = ?
+        "UPDATE guilds SET owner_id = ?1
+         WHERE id = ?2 AND owner_id = ?3
            AND EXISTS (
-               SELECT 1 FROM guild_members m WHERE m.guild_id = guilds.id AND m.user_id = ?
+               SELECT 1 FROM guild_members m WHERE m.guild_id = guilds.id AND m.user_id = ?4
+           )
+           AND NOT EXISTS (
+               SELECT 1 FROM guild_bans b WHERE b.guild_id = guilds.id AND b.user_id = ?4
            )
          RETURNING id, name, owner_id, icon_path, banner_path, summaries_enabled",
     )

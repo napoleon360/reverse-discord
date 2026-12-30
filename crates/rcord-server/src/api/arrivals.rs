@@ -30,6 +30,9 @@ pub(super) async fn enter(
     if entry == Entry::ApplicationRequired {
         return Err(application_required());
     }
+    if entry == Entry::Banned {
+        return Err(AppError::Forbidden);
+    }
     let user_id = member.id;
     announce_membership(state, user_id, guild).await;
     if entry == Entry::Already {

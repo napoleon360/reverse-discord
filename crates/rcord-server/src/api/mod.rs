@@ -26,6 +26,7 @@ pub mod chess_review;
 pub mod close_friends;
 pub mod connections;
 pub mod decorations;
+mod deletions;
 pub mod discovery;
 pub mod dms;
 pub mod e2ee;

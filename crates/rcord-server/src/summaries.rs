@@ -332,8 +332,20 @@ pub fn plan(
     }
 }
 
+async fn still_open(state: &AppState, channel_id: ChannelId) -> Result<(), AiError> {
+    match summaries::open(&state.db.pool, channel_id).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(AiError::Disabled),
+        Err(error) => {
+            warn!(%error, %channel_id, "the summary switches could not be read again");
+            Err(AiError::Unreachable)
+        }
+    }
+}
+
 async fn generate(
     state: &AppState,
+    channel_id: ChannelId,
     messages: &[SourceMessage],
 ) -> sqlx::Result<Result<(String, String, String), AiError>> {
     let settings = instance::ai_settings(&state.db.pool).await?;
@@ -342,12 +354,13 @@ async fn generate(
         Err(AiError::Disabled) => return Ok(Err(AiError::Unconfirmed)),
         Err(closed) => return Ok(Err(closed)),
     };
-    Ok(written(state, &cleared, messages).await)
+    Ok(written(state, &cleared, channel_id, messages).await)
 }
 
 async fn written(
     state: &AppState,
     cleared: &Cleared,
+    channel_id: ChannelId,
     messages: &[SourceMessage],
 ) -> Result<(String, String, String), AiError> {
     let nonce = fresh_nonce();
@@ -355,7 +368,7 @@ async fn written(
     let user = user_block(&nonce, messages);
     let answer = state
         .ai
-        .complete(
+        .complete_if(
             cleared,
             &AiPrompt {
                 purpose: "channel_summary",
@@ -364,6 +377,7 @@ async fn written(
                 schema: &SUMMARY_SCHEMA,
                 max_tokens: ANSWER_TOKENS,
             },
+            still_open(state, channel_id),
         )
         .await?;
     let topic = answer
@@ -405,7 +419,7 @@ async fn summarize_candidate(
                 first: covered[0].id,
             };
             let sent = summaries::fingerprint(covered);
-            let outcome = generate(state, covered).await?;
+            let outcome = generate(state, candidate.channel_id, covered).await?;
             let gave_up = state
                 .summary_strikes
                 .settle(attempt, outcome.as_ref().err());
@@ -488,7 +502,7 @@ async fn refresh(
     }
     let sent = summaries::fingerprint(&covered);
     let attempt = Attempt::Stale(stale.id);
-    let generated = generate(state, &covered).await?;
+    let generated = generate(state, stale.channel_id, &covered).await?;
     let gave_up = state
         .summary_strikes
         .settle(attempt, generated.as_ref().err());

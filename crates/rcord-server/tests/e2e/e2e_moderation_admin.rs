@@ -1904,7 +1904,8 @@ async fn purges_and_backups_keep_only_what_the_database_references() {
     sqlx::raw_sql(
         "INSERT INTO public_web_guilds (guild_id, enabled, updated_at) SELECT id, 1, 1 FROM guilds LIMIT 1;
          INSERT INTO public_web_channels (channel_id, guild_id, opened_id, public_since)
-             SELECT id, guild_id, 1, 1 FROM channels WHERE kind = 'text' LIMIT 1;",
+             SELECT id, guild_id, 1, 1 FROM channels WHERE kind = 'text' LIMIT 1;
+         INSERT INTO guild_summary_settings (guild_id, adult_rooms, updated_at) SELECT id, 1, 1 FROM guilds LIMIT 1;",
     )
     .execute(&server.state.db.pool)
     .await
@@ -1942,6 +1943,7 @@ async fn purges_and_backups_keep_only_what_the_database_references() {
     assert_eq!(restored.files, 2);
     assert_eq!(restored.public_rooms_closed, 1);
     assert!(restored.external_ai_to_confirm);
+    assert!(restored.adult_summaries_closed);
     assert!(target
         .join("attachments")
         .join(kept_id.to_string())
@@ -1972,6 +1974,12 @@ async fn purges_and_backups_keep_only_what_the_database_references() {
         .await
         .expect("restored public rooms");
     assert_eq!(public_rooms, 0, "a restored server publishes nothing");
+    let (adult_rooms,) =
+        sqlx::query_as::<_, (i64,)>("SELECT SUM(adult_rooms) FROM guild_summary_settings")
+            .fetch_one(&reopened.pool)
+            .await
+            .expect("restored summary settings");
+    assert_eq!(adult_rooms, 0, "a restored server summarizes no 18+ room");
     reopened.pool.close().await;
     let in_memory = config_in(&target, "sqlite::memory:");
     assert!(maintenance::restore(&in_memory, &directory).await.is_err());

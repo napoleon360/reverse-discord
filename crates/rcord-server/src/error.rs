@@ -43,6 +43,8 @@ pub enum AppError {
     TooManyRequests,
     #[error("slowmode, retry in {0} s")]
     Slowmode(u64),
+    #[error("too many deletions, retry in {0} s")]
+    DeletionsPaced(u64),
     #[error("voice channel is full")]
     VoiceChannelFull,
     #[error("voice seat ended")]
@@ -110,12 +112,14 @@ impl IntoResponse for AppError {
                 .insert(RETRY_AFTER, HeaderValue::from(BUSY_RETRY_SECS));
             return response;
         }
-        if let AppError::Slowmode(retry_after) = self {
-            let mut response = (
-                StatusCode::TOO_MANY_REQUESTS,
-                Json(SlowmodeNotice::new(retry_after)),
-            )
-                .into_response();
+        let paced = match self {
+            AppError::Slowmode(retry_after) => Some(SlowmodeNotice::new(retry_after)),
+            AppError::DeletionsPaced(retry_after) => Some(SlowmodeNotice::deletions(retry_after)),
+            _ => None,
+        };
+        if let Some(notice) = paced {
+            let retry_after = notice.retry_after;
+            let mut response = (StatusCode::TOO_MANY_REQUESTS, Json(notice)).into_response();
             response
                 .headers_mut()
                 .insert(RETRY_AFTER, HeaderValue::from(retry_after));

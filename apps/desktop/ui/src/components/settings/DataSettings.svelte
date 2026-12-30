@@ -29,7 +29,8 @@
       mode streamer){studio ? ", ainsi que votre CSS personnalisé et votre image de fond" : ""}. Ils ne quittent jamais
       ce poste et ne sont pas inclus dans l'export : videz-les depuis Paramètres, Avancé. L'apparence, les thèmes,
       l'image de fond, les packs de sons et les plugins sont rangés par compte : ils restent ici quand vous vous
-      déconnectez, et ne s'effacent de cet appareil que si vous retirez ou supprimez le compte.
+      déconnectez. Pour les effacer d'ici : Paramètres, Apparence & Thèmes, « Effacer ma personnalisation de cet
+      appareil ». Ils s'effacent aussi si vous retirez ou supprimez le compte.
     </p>
   </fieldset>
 </div>

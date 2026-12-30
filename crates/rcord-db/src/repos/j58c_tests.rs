@@ -100,6 +100,15 @@ async fn seeded() -> Db {
     db
 }
 
+async fn summarized() -> Db {
+    let db = seeded().await;
+    sqlx::query("UPDATE guilds SET summaries_enabled = 1")
+        .execute(&db.pool)
+        .await
+        .expect("summaries on");
+    db
+}
+
 fn source(id: u64, author: UserId, content: &str) -> SourceMessage {
     SourceMessage {
         id: MessageId::from_u64(id),
@@ -174,10 +183,10 @@ async fn migration_0062_adds_alerts_notices_and_summaries_and_keeps_rows() {
         .await
         .expect("migration 0062 on a 0061 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 83);
+    assert_eq!(crate::pool::latest_migration(), 84);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        83
+        84
     );
     assert_eq!(count(pool, "SELECT COUNT(*) FROM messages").await, 5);
     assert_eq!(
@@ -214,7 +223,7 @@ async fn migration_0062_adds_alerts_notices_and_summaries_and_keeps_rows() {
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0061-to-0083-")),
+            .any(|name| name.starts_with("pre-migration-0061-to-0084-")),
         "{backups:?}"
     );
     for refused in [
@@ -494,7 +503,7 @@ async fn a_departure_posts_a_notice_that_neither_counts_as_unread_nor_as_activit
 
 #[tokio::test]
 async fn a_summary_goes_stale_when_a_covered_message_changes_and_never_lists_meanwhile() {
-    let db = seeded().await;
+    let db = summarized().await;
     let pool = &db.pool;
     let covered = covered_general(pool).await;
     assert_eq!(covered.len(), 4);
@@ -578,7 +587,7 @@ async fn a_summary_goes_stale_when_a_covered_message_changes_and_never_lists_mea
 
 #[tokio::test]
 async fn a_deleted_account_makes_the_topics_that_quote_it_stale() {
-    let db = seeded().await;
+    let db = summarized().await;
     let pool = &db.pool;
     let covered = covered_general(pool).await;
     assert_eq!(covered[1].author_name, "bob");
@@ -631,7 +640,7 @@ async fn a_deleted_account_makes_the_topics_that_quote_it_stale() {
 
 #[tokio::test]
 async fn a_deleted_account_leaves_no_name_in_its_notices_nor_in_a_topic_written_meanwhile() {
-    let db = seeded().await;
+    let db = summarized().await;
     let pool = &db.pool;
     dms::leave_group(
         pool,
@@ -687,7 +696,7 @@ async fn a_deleted_account_leaves_no_name_in_its_notices_nor_in_a_topic_written_
 
 #[tokio::test]
 async fn a_change_between_reading_and_storing_stores_the_summary_as_stale() {
-    let db = seeded().await;
+    let db = summarized().await;
     let pool = &db.pool;
     let covered = covered_general(pool).await;
     let print = summaries::fingerprint(&covered);
@@ -716,7 +725,7 @@ async fn a_change_between_reading_and_storing_stores_the_summary_as_stale() {
 
 #[tokio::test]
 async fn reports_count_once_per_member_and_retention_sweeps_old_topics() {
-    let db = seeded().await;
+    let db = summarized().await;
     let pool = &db.pool;
     let covered = covered_general(pool).await;
     let print = summaries::fingerprint(&covered);
@@ -801,7 +810,7 @@ async fn enabling_a_guild_starts_every_channel_at_the_floor_and_disabling_forget
         .expect("off")
         .is_empty());
     assert_eq!(
-        summaries::set_guild_enabled(pool, GUILD, true, 99)
+        summaries::set_guild_enabled(pool, GUILD, true, 99, NOW)
             .await
             .expect("enable"),
         summaries::GuildSwitch {
@@ -810,7 +819,7 @@ async fn enabling_a_guild_starts_every_channel_at_the_floor_and_disabling_forget
         }
     );
     assert!(
-        !summaries::set_guild_enabled(pool, GUILD, true, 99)
+        !summaries::set_guild_enabled(pool, GUILD, true, 99, NOW)
             .await
             .expect("unchanged")
             .changed
@@ -867,23 +876,30 @@ async fn enabling_a_guild_starts_every_channel_at_the_floor_and_disabling_forget
     )
     .await
     .expect("store");
-    summaries::channel_resumed(pool, GENERAL, 7)
-        .await
-        .expect("resume");
-    assert_eq!(
-        count(
-            pool,
-            "SELECT last_message_id FROM channel_summary_cursors WHERE channel_id = 20"
-        )
-        .await,
-        7
-    );
-    assert_eq!(
-        summaries::channel_stopped(pool, GENERAL)
+    let topics = "SELECT COUNT(*) FROM channel_summaries WHERE channel_id = 20";
+    assert_eq!(count(pool, topics).await, 1);
+    for (disabled, topics_left, cursor) in [(1, 0, i64::MAX), (0, 0, 7)] {
+        sqlx::query("UPDATE channels SET summaries_disabled = ? WHERE id = 20")
+            .bind(disabled)
+            .execute(pool)
             .await
-            .expect("stop"),
-        1
-    );
+            .expect("channel switch");
+        assert_eq!(
+            summaries::channel_settled(pool, GENERAL, 7)
+                .await
+                .expect("settled"),
+            disabled == 0
+        );
+        assert_eq!(count(pool, topics).await, topics_left);
+        assert_eq!(
+            count(
+                pool,
+                "SELECT last_message_id FROM channel_summary_cursors WHERE channel_id = 20"
+            )
+            .await,
+            cursor
+        );
+    }
     summaries::store(
         pool,
         &generated(504, &covered, "Sortie"),
@@ -892,7 +908,7 @@ async fn enabling_a_guild_starts_every_channel_at_the_floor_and_disabling_forget
     .await
     .expect("store again");
     assert_eq!(
-        summaries::set_guild_enabled(pool, GUILD, false, 0)
+        summaries::set_guild_enabled(pool, GUILD, false, 0, NOW)
             .await
             .expect("disable"),
         summaries::GuildSwitch {

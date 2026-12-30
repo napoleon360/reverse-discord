@@ -659,6 +659,7 @@
   "companion.ai_reasons.malformed": "The AI engine’s answer was unreadable.",
   "companion.ai_reasons.missing": "No AI is configured on this instance. An administrator can plug one in on the local network with `rcord-cli admin instance-ai`.",
   "companion.ai_reasons.not_official": "Only the instance’s official bot can use its AI.",
+  "companion.ai_reasons.recap_adult": "The messages of an 18+ channel are never sent to the AI. Nothing was sent.",
   "companion.ai_reasons.recap_local": "The AI summary only uses the instance’s AI, and none is plugged in: channel messages are never sent to the provider chosen for /ask.",
   "companion.ai_reasons.status": "The AI engine refused the request.",
   "companion.ai_reasons.timeout": "The AI engine took too long to answer. Try again later.",

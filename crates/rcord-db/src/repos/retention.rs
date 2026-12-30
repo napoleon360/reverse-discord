@@ -2,8 +2,19 @@ use super::{begin_immediate, id_list};
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, Snowflake};
 use sqlx::SqlitePool;
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 const BATCH: i64 = 500;
+const SHORTEST_REST: Duration = Duration::from_millis(30);
+const LONGEST_REST: Duration = Duration::from_millis(300);
+
+fn rest_after(held: Duration) -> Duration {
+    held.clamp(SHORTEST_REST, LONGEST_REST)
+}
+
+pub(super) async fn let_others_write(since: Instant) {
+    tokio::time::sleep(rest_after(since.elapsed())).await;
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExpiredMessages {
@@ -29,6 +40,7 @@ async fn drain(pool: &SqlitePool, statement: &str, days: i64) -> sqlx::Result<u6
     let mut removed = 0u64;
     loop {
         let mut tx = begin_immediate(pool).await?;
+        let held = Instant::now();
         let batch = sqlx::query(statement)
             .bind(&window)
             .bind(BATCH)
@@ -40,7 +52,7 @@ async fn drain(pool: &SqlitePool, statement: &str, days: i64) -> sqlx::Result<u6
         if batch < BATCH as u64 {
             return Ok(removed);
         }
-        tokio::task::yield_now().await;
+        let_others_write(held).await;
     }
 }
 
@@ -54,6 +66,7 @@ async fn drain_listed(
     let mut removed = 0u64;
     loop {
         let mut tx = begin_immediate(pool).await?;
+        let held = Instant::now();
         let rows = sqlx::query_as::<_, (i64, i64, Option<i64>, i64)>(select)
             .bind(window)
             .bind(BATCH)
@@ -84,7 +97,7 @@ async fn drain_listed(
         if (rows.len() as i64) < BATCH {
             return Ok(removed);
         }
-        tokio::task::yield_now().await;
+        let_others_write(held).await;
     }
 }
 
@@ -158,4 +171,17 @@ pub async fn expire_audit_entries(pool: &SqlitePool, days: i64) -> sqlx::Result<
         days,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_batch_rests_as_long_as_it_held_the_database() {
+        for (held, rest) in [(0, 30), (30, 30), (120, 120), (5_000, 300)] {
+            let rested = rest_after(Duration::from_millis(held));
+            assert_eq!(rested, Duration::from_millis(rest), "{held} ms");
+        }
+    }
 }

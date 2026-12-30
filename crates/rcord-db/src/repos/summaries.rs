@@ -1,9 +1,11 @@
 use super::begin_immediate;
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, Snowflake, UserId};
-use rcord_proto::summaries::{snowflake_ms, ChannelSummary};
-use sqlx::{SqliteConnection, SqlitePool};
+use rcord_proto::summaries::{snowflake_ms, ChannelSummary, GuildSummarySettings};
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{ConnectOptions, Connection, SqliteConnection, SqlitePool};
 use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
 
 type SummaryRow = (
     i64,
@@ -27,6 +29,12 @@ const SUMMARY_COLUMNS: &str = "s.id, s.guild_id, s.channel_id, s.topic, s.summar
      EXISTS (SELECT 1 FROM channel_summary_reports r WHERE r.summary_id = s.id AND r.user_id = ?1),
      (SELECT COUNT(*) FROM channel_summary_reports r WHERE r.summary_id = s.id)";
 
+const OPEN_ROOM: &str = "c.kind = 'text' AND c.summaries_disabled = 0 AND c.default_spoiler = 0
+     AND NOT EXISTS (SELECT 1 FROM forum_channels f WHERE f.channel_id = c.id)
+     AND (c.nsfw = 0 OR EXISTS (SELECT 1 FROM guild_summary_settings a
+         WHERE a.guild_id = c.guild_id AND a.adult_rooms = 1))";
+const CLOSED: i64 = i64::MAX;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub guild_id: GuildId,
@@ -38,6 +46,17 @@ pub struct Candidate {
 pub struct GuildSwitch {
     pub changed: bool,
     pub cleared: Vec<ChannelId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AdultSwitch {
+    Changed {
+        settings: GuildSummarySettings,
+        cleared: Vec<ChannelId>,
+    },
+    Unchanged(GuildSummarySettings),
+    ChangedMeanwhile,
+    SummariesOff,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,32 +149,95 @@ pub fn participants(messages: &[SourceMessage]) -> u32 {
     u32::try_from(authors.len()).unwrap_or(u32::MAX)
 }
 
+async fn settings_in(
+    connection: &mut SqliteConnection,
+    guild_id: GuildId,
+) -> sqlx::Result<GuildSummarySettings> {
+    let row = sqlx::query_as::<_, (bool, bool, i64)>(
+        "SELECT g.summaries_enabled, COALESCE(a.adult_rooms, 0), COALESCE(a.updated_at, 0)
+         FROM guilds g LEFT JOIN guild_summary_settings a ON a.guild_id = g.id WHERE g.id = ?",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .fetch_optional(connection)
+    .await?;
+    let (enabled, adult_rooms, updated_at) = row.unwrap_or_default();
+    Ok(GuildSummarySettings {
+        guild_id,
+        enabled,
+        adult_rooms,
+        updated_at,
+    })
+}
+
+pub async fn settings(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<GuildSummarySettings> {
+    let mut connection = pool.acquire().await?;
+    settings_in(&mut connection, guild_id).await
+}
+
+pub async fn guild_enabled(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<bool> {
+    Ok(settings(pool, guild_id).await?.enabled)
+}
+
+async fn write_settings(
+    connection: &mut SqliteConnection,
+    settings: &GuildSummarySettings,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO guild_summary_settings (guild_id, adult_rooms, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT (guild_id) DO UPDATE
+         SET adult_rooms = excluded.adult_rooms, updated_at = excluded.updated_at",
+    )
+    .bind(settings.guild_id.as_u64() as i64)
+    .bind(settings.adult_rooms)
+    .bind(settings.updated_at)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+fn rooms(cleared: BTreeSet<i64>) -> Vec<ChannelId> {
+    cleared
+        .into_iter()
+        .map(|channel_id| ChannelId::from_u64(channel_id as u64))
+        .collect()
+}
+
 pub async fn set_guild_enabled(
     pool: &SqlitePool,
     guild_id: GuildId,
     enabled: bool,
     floor: i64,
+    now: i64,
 ) -> sqlx::Result<GuildSwitch> {
     let guild = guild_id.as_u64() as i64;
     let mut tx = begin_immediate(pool).await?;
     let mut cleared = BTreeSet::new();
-    let changed = sqlx::query(
-        "UPDATE guilds SET summaries_enabled = ? WHERE id = ? AND summaries_enabled <> ?",
-    )
-    .bind(i64::from(enabled))
-    .bind(guild)
-    .bind(i64::from(enabled))
-    .execute(&mut *tx)
-    .await?
-    .rows_affected()
-        == 1;
+    let before = settings_in(&mut tx, guild_id).await?;
+    let changed = before.enabled != enabled
+        && sqlx::query("UPDATE guilds SET summaries_enabled = ? WHERE id = ?")
+            .bind(enabled)
+            .bind(guild)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+            == 1;
+    if changed {
+        let after = GuildSummarySettings {
+            adult_rooms: false,
+            updated_at: now.max(before.updated_at.saturating_add(1)),
+            ..before
+        };
+        write_settings(&mut tx, &after).await?;
+    }
     if changed && enabled {
-        sqlx::query(
+        sqlx::query(&format!(
             "INSERT INTO channel_summary_cursors (channel_id, last_message_id)
-             SELECT id, ? FROM channels WHERE guild_id = ?
-             ON CONFLICT (channel_id) DO UPDATE SET last_message_id = excluded.last_message_id",
-        )
+             SELECT c.id, CASE WHEN {OPEN_ROOM} THEN ?1 ELSE ?2 END
+             FROM channels c WHERE c.guild_id = ?3
+             ON CONFLICT (channel_id) DO UPDATE SET last_message_id = excluded.last_message_id"
+        ))
         .bind(floor)
+        .bind(CLOSED)
         .bind(guild)
         .execute(&mut *tx)
         .await?;
@@ -182,50 +264,154 @@ pub async fn set_guild_enabled(
     tx.commit().await?;
     Ok(GuildSwitch {
         changed,
-        cleared: cleared
-            .into_iter()
-            .map(|channel_id| ChannelId::from_u64(channel_id as u64))
-            .collect(),
+        cleared: rooms(cleared),
     })
 }
 
-pub async fn guild_enabled(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<bool> {
-    let row = sqlx::query_as::<_, (i64,)>("SELECT summaries_enabled FROM guilds WHERE id = ?")
-        .bind(guild_id.as_u64() as i64)
-        .fetch_optional(pool)
+pub async fn set_adult_rooms(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    wanted: bool,
+    read_at: i64,
+    floor: i64,
+    now: i64,
+) -> sqlx::Result<AdultSwitch> {
+    let guild = guild_id.as_u64() as i64;
+    let mut tx = begin_immediate(pool).await?;
+    let before = settings_in(&mut tx, guild_id).await?;
+    if before.updated_at != read_at {
+        return Ok(AdultSwitch::ChangedMeanwhile);
+    }
+    if wanted && !before.enabled {
+        return Ok(AdultSwitch::SummariesOff);
+    }
+    if before.adult_rooms == wanted {
+        return Ok(AdultSwitch::Unchanged(before));
+    }
+    let after = GuildSummarySettings {
+        adult_rooms: wanted,
+        updated_at: now.max(before.updated_at.saturating_add(1)),
+        ..before
+    };
+    write_settings(&mut tx, &after).await?;
+    let cleared = close_adult_rooms(&mut tx, guild).await?;
+    if wanted {
+        sqlx::query(&format!(
+            "UPDATE channel_summary_cursors SET last_message_id = ?1
+             WHERE channel_id IN (
+                 SELECT c.id FROM channels c WHERE c.guild_id = ?2 AND c.nsfw = 1 AND {OPEN_ROOM}
+             )"
+        ))
+        .bind(floor)
+        .bind(guild)
+        .execute(&mut *tx)
         .await?;
-    Ok(row.is_some_and(|(enabled,)| enabled != 0))
+    }
+    tx.commit().await?;
+    Ok(AdultSwitch::Changed {
+        settings: after,
+        cleared,
+    })
 }
 
-pub async fn channel_resumed(
+async fn close_adult_rooms(
+    connection: &mut SqliteConnection,
+    guild: i64,
+) -> sqlx::Result<Vec<ChannelId>> {
+    let cleared = sqlx::query_as::<_, (i64,)>(
+        "DELETE FROM channel_summaries
+         WHERE channel_id IN (SELECT id FROM channels WHERE guild_id = ? AND nsfw = 1)
+         RETURNING channel_id",
+    )
+    .bind(guild)
+    .fetch_all(&mut *connection)
+    .await?
+    .into_iter()
+    .map(|(channel_id,)| channel_id)
+    .collect();
+    sqlx::query(
+        "INSERT INTO channel_summary_cursors (channel_id, last_message_id)
+         SELECT id, ? FROM channels WHERE guild_id = ? AND nsfw = 1
+         ON CONFLICT (channel_id) DO UPDATE SET last_message_id = excluded.last_message_id",
+    )
+    .bind(CLOSED)
+    .bind(guild)
+    .execute(connection)
+    .await?;
+    Ok(rooms(cleared))
+}
+
+pub async fn close_adult_rooms_in(database: &Path) -> sqlx::Result<bool> {
+    let mut connection = SqliteConnectOptions::new()
+        .filename(database)
+        .create_if_missing(false)
+        .connect()
+        .await?;
+    let known: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'guild_summary_settings')",
+    )
+    .fetch_one(&mut connection)
+    .await?;
+    let mut open = Vec::new();
+    if known {
+        let mut tx = connection.begin().await?;
+        open = sqlx::query_as::<_, (i64,)>(
+            "UPDATE guild_summary_settings SET adult_rooms = 0, updated_at = updated_at + 1
+             WHERE adult_rooms = 1 RETURNING guild_id",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        for (guild,) in &open {
+            close_adult_rooms(&mut tx, *guild).await?;
+        }
+        tx.commit().await?;
+    }
+    connection.close().await?;
+    Ok(!open.is_empty())
+}
+
+async fn open_in(connection: &mut SqliteConnection, channel_id: ChannelId) -> sqlx::Result<bool> {
+    sqlx::query_scalar(&format!(
+        "SELECT EXISTS (
+             SELECT 1 FROM channels c JOIN guilds g ON g.id = c.guild_id
+             WHERE c.id = ? AND g.summaries_enabled = 1 AND {OPEN_ROOM}
+         )"
+    ))
+    .bind(channel_id.as_u64() as i64)
+    .fetch_one(connection)
+    .await
+}
+
+pub async fn open(pool: &SqlitePool, channel_id: ChannelId) -> sqlx::Result<bool> {
+    let mut connection = pool.acquire().await?;
+    open_in(&mut connection, channel_id).await
+}
+
+pub async fn channel_settled(
     pool: &SqlitePool,
     channel_id: ChannelId,
     floor: i64,
-) -> sqlx::Result<()> {
+) -> sqlx::Result<bool> {
+    let mut tx = begin_immediate(pool).await?;
+    let open = open_in(&mut tx, channel_id).await?;
+    if !open {
+        sqlx::query("DELETE FROM channel_summaries WHERE channel_id = ?")
+            .bind(channel_id.as_u64() as i64)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query(
-        "INSERT INTO channel_summary_cursors (channel_id, last_message_id) VALUES (?, ?)
-         ON CONFLICT (channel_id) DO UPDATE SET last_message_id = excluded.last_message_id",
+        "INSERT INTO channel_summary_cursors (channel_id, last_message_id) VALUES (?1, ?2)
+         ON CONFLICT (channel_id) DO UPDATE SET last_message_id = excluded.last_message_id
+         WHERE ?2 = ?3 OR last_message_id = ?3",
     )
     .bind(channel_id.as_u64() as i64)
-    .bind(floor)
-    .execute(pool)
+    .bind(if open { floor } else { CLOSED })
+    .bind(CLOSED)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
-}
-
-pub async fn channel_stopped(pool: &SqlitePool, channel_id: ChannelId) -> sqlx::Result<u64> {
-    let mut tx = begin_immediate(pool).await?;
-    let removed = sqlx::query("DELETE FROM channel_summaries WHERE channel_id = ?")
-        .bind(channel_id.as_u64() as i64)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-    sqlx::query("DELETE FROM channel_summary_cursors WHERE channel_id = ?")
-        .bind(channel_id.as_u64() as i64)
-        .execute(&mut *tx)
-        .await?;
     tx.commit().await?;
-    Ok(removed)
+    Ok(open)
 }
 
 pub async fn candidates(pool: &SqlitePool, limit: i64) -> sqlx::Result<Vec<Candidate>> {
@@ -235,10 +421,7 @@ pub async fn candidates(pool: &SqlitePool, limit: i64) -> sqlx::Result<Vec<Candi
          JOIN guilds g ON g.id = c.guild_id
          LEFT JOIN channel_summary_cursors k ON k.channel_id = c.id
          WHERE g.summaries_enabled = 1
-           AND c.summaries_disabled = 0
-           AND c.default_spoiler = 0
-           AND c.kind = 'text'
-           AND NOT EXISTS (SELECT 1 FROM forum_channels f WHERE f.channel_id = c.id)
+           AND {OPEN_ROOM}
            AND EXISTS (
                SELECT 1 FROM messages m
                WHERE m.channel_id = c.id AND m.thread_id IS NULL AND m.deleted = 0
@@ -365,6 +548,9 @@ pub async fn store(
     };
     let limit = i64::try_from(generated.covered.len()).unwrap_or(i64::MAX);
     let mut tx = begin_immediate(pool).await?;
+    if !open_in(&mut tx, generated.channel_id).await? {
+        return Ok(StoreOutcome::Gone);
+    }
     let current = covered_with(&mut tx, generated.channel_id, first, last, limit + 1).await?;
     let stale = fingerprint(&current) != sent_fingerprint;
     sqlx::query(
@@ -414,6 +600,9 @@ pub async fn replace(
     };
     let limit = i64::try_from(generated.covered.len()).unwrap_or(i64::MAX);
     let mut tx = begin_immediate(pool).await?;
+    if !open_in(&mut tx, generated.channel_id).await? {
+        return Ok(StoreOutcome::Gone);
+    }
     let current = covered_with(&mut tx, generated.channel_id, first, last, limit + 1).await?;
     if fingerprint(&current) != sent_fingerprint {
         tx.rollback().await?;

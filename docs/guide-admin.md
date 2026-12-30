@@ -384,7 +384,7 @@ Le serveur doit être arrêté. La restauration remplace la base (et retire ses 
 rcord-cli admin restore <dossier de sauvegarde> --yes
 ```
 
-Sans `--yes`, la commande refuse et rappelle d’arrêter `rcord-server`. Elle affiche `<base restaurée> <fichiers> <version du schéma>`, puis, s’il y en avait, le nombre de salons publics sur le web qu’elle a fermés : une restauration n’en rouvre jamais aucun. Si la sauvegarde contenait votre accord pour un service d’IA extérieur, elle le retire aussi et l’écrit : l’IA reste en pause jusqu’à ce que vous l’acceptiez de nouveau dans le Panneau Admin.
+Sans `--yes`, la commande refuse et rappelle d’arrêter `rcord-server`. Elle affiche `<base restaurée> <fichiers> <version du schéma>`, puis, s’il y en avait, le nombre de salons publics sur le web qu’elle a fermés : une restauration n’en rouvre jamais aucun. Si la sauvegarde contenait votre accord pour un service d’IA extérieur, elle le retire aussi et l’écrit : l’IA reste en pause jusqu’à ce que vous l’acceptiez de nouveau dans le Panneau Admin. Si un serveur résumait ses salons 18+, elle éteint ce réglage, supprime ces résumés et l’écrit aussi.
 
 Sur le Pi (jamais exécuté) : `sudo /opt/rcord/restore.sh /var/lib/rcord/backups/rcord-<horodatage> --yes` arrête `rcord-server`, restaure sous l’utilisateur `rcord`, puis redémarre le service ; il reste arrêté si la restauration échoue. Le dossier doit être lisible par l’utilisateur `rcord`.
 
@@ -838,6 +838,14 @@ Les résumés « Sujets récents » utilisent l’IA de l’instance, la même q
 
 1. Réglez l’IA dans le Panneau Admin (« IA locale de l’instance » : adresse, modèle, puis « Activer l’IA de l’instance (/ask, /recap et résumés) ») ou par `rcord-cli admin instance-ai --enabled true --endpoint http://<machine>:11434 --model <modèle>`.
 2. Les propriétaires et gestionnaires de chaque serveur activent ensuite « Résumés de conversations » dans Paramètres du serveur → Vue d’ensemble (`MANAGE_GUILD`). Un salon peut en être exclu par « Résumer ce salon » dans ses paramètres ; les salons Spoiler, les fils, les messages privés et les conversations secrètes ne sont jamais résumés. L’extrait d’une alerte AutoMod publiée dans un salon résumé n’est jamais envoyé à l’IA.
+
+**Salons 18+ : exclus au départ.** Leur texte n’est pas envoyé à l’IA tant que l’équipe du serveur n’a pas coché « Résumer aussi les salons 18+ » dans le même écran. Ce réglage est éteint partout, y compris sur les serveurs qui utilisaient déjà les résumés.
+
+- **À la mise à jour, les résumés déjà écrits des salons 18+ sont supprimés**, même si vous cochez la case ensuite : seuls les messages écrits après sont résumés.
+- Décocher la case, ou marquer un salon 18+ sans elle, supprime aussi ses résumés ; l’écran le dit avant.
+- Restaurer une sauvegarde remet la case à « éteint » et supprime les résumés qu’elle avait permis ; `rcord-cli` l’écrit à la fin. Les autres résumés restent.
+- Un compte protégé ne peut pas cocher la case.
+- `/recap ia` de Nex n’envoie jamais les messages d’un salon 18+ à l’IA, case cochée ou non.
 
 **L’IA peut tourner sur une autre machine que le Pi.** Un Raspberry Pi 4 fait tourner rcord sans difficulté mais n’a pas la puissance d’un modèle de langage utile. Installez plutôt Ollama, llama.cpp (`llama-server`), LM Studio ou vLLM sur un PC du réseau local doté d’une carte graphique, et donnez son adresse privée à rcord (`http://192.168.1.20:11434` par exemple). Le serveur appelle `<adresse>/v1/chat/completions` au format compatible OpenAI et demande une réponse au format `json_schema` strict : vérifiez que votre serveur accepte ce champ `response_format` (un serveur qui le refuse fait échouer chaque appel, `outcome="status"` dans le journal ; une réponse qui ne suit pas le schéma donne `outcome="malformed"`). Pour Ollama, faites-le écouter sur le réseau (`OLLAMA_HOST=0.0.0.0`) et limitez l’accès au port 11434 au seul Pi par le pare-feu de la machine. Seule une adresse privée est acceptée (boucle locale, RFC 1918, lien local, `.lan`, `.local`…) : rcord n’appelle jamais lui-même un service sur Internet. **La machine appelée peut, elle, transmettre plus loin** : un modèle Ollama dont le nom finit par `-cloud` ou `:cloud` tourne chez ollama.com, et un relais (LiteLLM, par exemple) peut appeler un service en ligne. Depuis J65b, le Panneau Admin dit où partent les messages, et rien ne part vers un service extérieur avant votre accord : en attendant, aucune conversation n’est résumée, les résumés déjà écrits restent lisibles et les salons affichent « En pause » (section 28).
 

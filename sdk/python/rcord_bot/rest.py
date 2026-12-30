@@ -288,7 +288,7 @@ class RestClient:
                 announced = announced_wait(parsed, response_headers.get("retry-after"))
                 windowed = 0.0 if self._window is None else self._window.delay_for(time.monotonic())
                 wait = max(RETRY_FLOOR, announced if announced is not None else max(windowed, RETRY_FLOOR * 2**attempt))
-                global_pause = code != ErrorCodes.SLOWMODE
+                global_pause = code not in (ErrorCodes.SLOWMODE, ErrorCodes.DELETIONS_PACED)
                 if global_pause:
                     self._block(wait)
                 if self._on_rate_limit is not None:

@@ -201,7 +201,11 @@ pub async fn remove(
     if let Some(channel) = channels::get(&state.db.pool, record.channel_id).await? {
         require_channel_manager(&state, &channel, user.id, false).await?;
     }
-    webhooks::delete(&state.db.pool, record.id, now()).await?;
+    super::deletions::paced(&state, record.guild_id, user.id, async {
+        let deleted = webhooks::delete(&state.db.pool, record.id, now()).await?;
+        Ok(deleted.then_some(()))
+    })
+    .await?;
     Audit::new(record.guild_id, user.id, AuditActionType::WebhookDelete)
         .target(record.id)
         .changes(serde_json::json!({ "name": record.name, "channel_id": record.channel_id }))

@@ -171,7 +171,9 @@ pub async fn ban(
 ) -> sqlx::Result<Option<GuildBan>> {
     let mut tx = begin_immediate(pool).await?;
     sqlx::query(
-        "INSERT INTO guild_bans (guild_id, user_id, moderator_id, reason) VALUES (?, ?, ?, ?)
+        "INSERT INTO guild_bans (guild_id, user_id, moderator_id, reason)
+         SELECT ?1, ?2, ?3, ?4
+         WHERE NOT EXISTS (SELECT 1 FROM guilds WHERE id = ?1 AND owner_id = ?2)
          ON CONFLICT (guild_id, user_id) DO UPDATE SET
              moderator_id = excluded.moderator_id,
              reason = excluded.reason",

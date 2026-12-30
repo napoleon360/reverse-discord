@@ -4,6 +4,7 @@ use reqwest::dns::{Name, Resolve, Resolving};
 use reqwest::{Client, Url};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -360,8 +361,17 @@ impl AiClient {
         cleared: &Cleared,
         prompt: &AiPrompt<'_>,
     ) -> Result<AiAnswer, AiError> {
+        self.complete_if(cleared, prompt, async { Ok(()) }).await
+    }
+
+    pub async fn complete_if(
+        &self,
+        cleared: &Cleared,
+        prompt: &AiPrompt<'_>,
+        still_allowed: impl Future<Output = Result<(), AiError>>,
+    ) -> Result<AiAnswer, AiError> {
         let started = Instant::now();
-        let outcome = self.attempt(cleared, prompt).await;
+        let outcome = self.attempt(cleared, prompt, still_allowed).await;
         info!(
             purpose = prompt.purpose,
             outcome = outcome
@@ -374,7 +384,12 @@ impl AiClient {
         outcome
     }
 
-    async fn attempt(&self, cleared: &Cleared, prompt: &AiPrompt<'_>) -> Result<AiAnswer, AiError> {
+    async fn attempt(
+        &self,
+        cleared: &Cleared,
+        prompt: &AiPrompt<'_>,
+        still_allowed: impl Future<Output = Result<(), AiError>>,
+    ) -> Result<AiAnswer, AiError> {
         let settings = cleared.settings();
         if !ask_ready(settings) {
             return Err(AiError::Disabled);
@@ -411,6 +426,7 @@ impl AiClient {
                 },
             },
         });
+        still_allowed.await?;
         let response = client
             .post(target.url)
             .json(&body)

@@ -231,6 +231,12 @@
         {#if $app.safety?.protected === true}
           <p class="ui-hint">Votre compte est protégé : il ne peut pas marquer un salon 18+.</p>
         {/if}
+        {#if takesSummaries && adult && channel?.nsfw !== true}
+          <p class="ui-alert warning" role="status" data-testid="channel-edit-adult-summaries">
+            Enregistrer supprime les résumés existants de ce salon, sauf si « Résumer aussi les salons 18+ » est actif dans les
+            paramètres du serveur.
+          </p>
+        {/if}
       {/if}
       {#if takesSummaries}
         <RcordSwitch
@@ -238,7 +244,9 @@
           label="Résumer ce salon"
           hint={spoilerDefault
             ? "Un salon spoiler n'est jamais résumé, même si ce réglage est actif."
-            : "L'IA de l'instance résume les conversations animées en « Sujets récents ». Désactiver supprime les résumés existants de ce salon."}
+            : adult
+              ? "Un salon 18+ n'est résumé que si « Résumer aussi les salons 18+ » est actif dans les paramètres du serveur."
+              : "L'IA de l'instance résume les conversations animées en « Sujets récents ». Désactiver supprime les résumés existants de ce salon."}
           testid="channel-edit-summaries"
         />
       {/if}
@@ -322,6 +330,9 @@
   }
   .fields {
     gap: 12px;
+  }
+  .fields > :global(*) {
+    flex-shrink: 0;
   }
   .entry {
     display: flex;

@@ -249,6 +249,20 @@ test("the REST gate paces requests, pauses every request after a 429 and retries
   const slow = new RestClient({ baseUrl: "http://127.0.0.1:1", token: "t", rateLimit: false, maxRetryWaitMs: 1_000, fetch: async () => json({ code: 40031, message: "slowmode", retry_after: 30 }, 429) });
   await assert.rejects(slow.post("/channels/1/messages", {}), (error: unknown) => error instanceof Error && "retryAfterMs" in error && error.retryAfterMs === 30_000);
   assert.equal(slow.blockedForMs, 0);
+  let deletions = 0;
+  const told: boolean[] = [];
+  const eraser = new RestClient({
+    baseUrl: "http://127.0.0.1:1",
+    token: "t",
+    rateLimit: false,
+    onRateLimit: (event) => told.push(event.global),
+    fetch: async () => {
+      deletions += 1;
+      return deletions === 1 ? json({ code: 40192, message: "too many", retry_after: 1 }, 429) : new Response(null, { status: 204 });
+    },
+  });
+  await eraser.delete("/channels/1");
+  assert.deepEqual([deletions, told, eraser.blockedForMs], [2, [false], 0]);
 });
 
 test("the cache follows gateway events, stays bounded and falls back to REST", async () => {

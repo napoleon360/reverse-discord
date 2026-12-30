@@ -8,6 +8,7 @@
   import { searchSettings } from "../lib/settingsCatalog";
   import type { SettingsEntry } from "../lib/settingsCatalog";
   import { GROUP_TITLES, SHELL_LABELS, entryOf, groupedEntries, sectionFor } from "../lib/settingsTree";
+  import { lookClears } from "../lib/lookCleared";
   import type { TreeEntry, UserSection } from "../lib/settingsTree";
   import { app, signOut } from "../lib/store";
   import { changePassword, loadAccount } from "../lib/lateActions";
@@ -511,7 +512,9 @@
     {#await loadCustomCss()}
       {@render loading()}
     {:then loaded}
-      <loaded.default ongo={(next: "voice", anchor: string) => goTo(next, anchor)} />
+      {#key $lookClears}
+        <loaded.default ongo={(next: "voice", anchor: string) => goTo(next, anchor)} />
+      {/key}
     {:catch}
       {@render failed()}
     {/await}
@@ -528,7 +531,9 @@
       {#await loadVoice()}
         {@render loading()}
       {:then loaded}
-        <loaded.default ongo={(next: "custom-css", anchor: string) => goTo(next, anchor)} />
+        {#key $lookClears}
+          <loaded.default ongo={(next: "custom-css", anchor: string) => goTo(next, anchor)} />
+        {/key}
       {:catch}
         {@render failed()}
       {/await}

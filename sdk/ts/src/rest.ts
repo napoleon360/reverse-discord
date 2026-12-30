@@ -296,7 +296,7 @@ export class RestClient {
         const announced = announcedWaitMs(parsed, response.headers.get("retry-after"));
         const windowed = this.#window === null ? 0 : this.#window.delayFor(performance.now());
         const wait = Math.max(RETRY_FLOOR_MS, announced ?? Math.max(windowed, RETRY_FLOOR_MS * 2 ** attempt));
-        const global = code !== ErrorCodes.SLOWMODE;
+        const global = code !== ErrorCodes.SLOWMODE && code !== ErrorCodes.DELETIONS_PACED;
         if (global) {
           this.#block(wait);
         }

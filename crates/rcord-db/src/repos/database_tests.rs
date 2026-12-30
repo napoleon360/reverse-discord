@@ -252,7 +252,10 @@ async fn migration_0008_backfills_the_everyone_role_of_existing_guilds() {
             .await
             .expect("legacy guild");
         for user_id in [OWNER, MEMBER] {
-            guilds::add_member(&pool, id, user_id)
+            sqlx::query("INSERT INTO guild_members (guild_id, user_id) VALUES (?, ?)")
+                .bind(id.as_u64() as i64)
+                .bind(user_id.as_u64() as i64)
+                .execute(&pool)
                 .await
                 .expect("legacy member");
         }
@@ -889,7 +892,10 @@ async fn migration_0009_keeps_attachments_and_marks_existing_history_as_read() {
     ] {
         legacy_channel(&pool, &legacy).await;
     }
-    guilds::add_member(&pool, GUILD, MEMBER)
+    sqlx::query("INSERT INTO guild_members (guild_id, user_id) VALUES (?, ?)")
+        .bind(GUILD.as_u64() as i64)
+        .bind(MEMBER.as_u64() as i64)
+        .execute(&pool)
         .await
         .expect("legacy member");
     sqlx::raw_sql(

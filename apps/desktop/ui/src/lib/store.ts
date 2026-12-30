@@ -80,7 +80,7 @@ import type {
 } from "./api";
 import { appearance, isFontScale, setAppearance } from "./appearance";
 import { motion, setAvatarMotion } from "./avatarMotion";
-import { LOOKS_KEY, lookOwner, ownerOf, recall, remember, wearLook } from "./look";
+import { CLEAR_KEY, LOOKS_KEY, lookConfirmed, lookOwner, ownerOf, recall, remember, shutLook, wearLook } from "./look";
 import { adoptIdentityPrefs } from "./identityPrefs";
 import { entranceAllowed, entranceCue, entranceGain } from "./entranceGate";
 import { imageRefusal } from "./imageRefusal";
@@ -628,6 +628,12 @@ if (typeof window !== "undefined") {
     if (current !== undefined && event.key === SIGN_OUTS_KEY && owedSignOuts().includes(current)) {
       dropSession(SIGN_OUT_OWED);
       finishSignOuts();
+    }
+    const look = lookOwner();
+    if (event.key === CLEAR_KEY && look !== null && lookConfirmed() && event.newValue?.includes(JSON.stringify(look))) {
+      shutLook(look);
+      wearLook(look, true);
+      void import("./lookMove").then((mover) => mover.followClear(look)).catch(() => shutLook(null));
     }
     if (current !== undefined && event.key === `rcord.transfers.v1:${current}` && !get(transferEngineLoaded)) {
       reviveTransfers();
@@ -1314,7 +1320,7 @@ const DEVICE_FAILURES: Readonly<Record<string, string>> = {
 
 export function describe(failure: unknown): string {
   if (failure instanceof api.ApiError && failure.retryAfter !== null) {
-    return `Mode lent : réessayez dans ${failure.retryAfter} s`;
+    return `${failure.code === 40192 ? "Trop de suppressions d'affilée" : "Mode lent"} : réessayez dans ${failure.retryAfter} s`;
   }
   if (failure instanceof api.ApiError && failure.code === VOICE_FULL_CODE) {
     return "Ce salon vocal est plein";

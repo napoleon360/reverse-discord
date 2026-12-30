@@ -57,6 +57,7 @@ pub enum Entry {
     Joined,
     Already,
     ApplicationRequired,
+    Banned,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,15 +144,31 @@ pub async fn admit(
     guild_id: GuildId,
     user_id: UserId,
 ) -> sqlx::Result<Entry> {
-    let inserted =
-        sqlx::query("INSERT OR IGNORE INTO guild_members (guild_id, user_id) VALUES (?, ?)")
-            .bind(guild_id.as_u64() as i64)
-            .bind(user_id.as_u64() as i64)
-            .execute(connection)
-            .await;
+    let inserted = sqlx::query(
+        "INSERT OR IGNORE INTO guild_members (guild_id, user_id)
+         SELECT ?1, ?2
+         WHERE NOT EXISTS (SELECT 1 FROM guild_bans WHERE guild_id = ?1 AND user_id = ?2)",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(user_id.as_u64() as i64)
+    .execute(&mut *connection)
+    .await;
     match inserted {
         Ok(done) if done.rows_affected() == 1 => Ok(Entry::Joined),
-        Ok(_) => Ok(Entry::Already),
+        Ok(_) => {
+            let (member,) = sqlx::query_as::<_, (bool,)>(
+                "SELECT EXISTS (SELECT 1 FROM guild_members WHERE guild_id = ? AND user_id = ?)",
+            )
+            .bind(guild_id.as_u64() as i64)
+            .bind(user_id.as_u64() as i64)
+            .fetch_one(connection)
+            .await?;
+            Ok(if member {
+                Entry::Already
+            } else {
+                Entry::Banned
+            })
+        }
         Err(error) if wants_an_application(&error) => Ok(Entry::ApplicationRequired),
         Err(error) => Err(error),
     }
@@ -452,7 +469,9 @@ pub async fn approve(
     tx.commit().await?;
     Ok(match entry {
         Entry::Joined => Verdict::Approved(user_id),
-        Entry::Already | Entry::ApplicationRequired => Verdict::AlreadyMember(user_id),
+        Entry::Already | Entry::ApplicationRequired | Entry::Banned => {
+            Verdict::AlreadyMember(user_id)
+        }
     })
 }
 

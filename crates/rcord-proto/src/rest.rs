@@ -16,6 +16,9 @@ pub const CHANNEL_SLOWMODE_MAX_SECS: u32 = 21_600;
 pub const CHANNEL_USER_LIMIT_MAX: u32 = 99;
 pub const SLOWMODE_CODE: i32 = 40031;
 pub const SLOWMODE_MESSAGE: &str = "slowmode is active in this channel";
+pub const DELETIONS_PACED_CODE: i32 = 40192;
+pub const DELETIONS_PACED: &str =
+    "too many channels, roles or webhooks deleted in a row in this server";
 pub const VOICE_CHANNEL_FULL_CODE: i32 = 40032;
 pub const VOICE_CHANNEL_FULL: &str = "voice channel is full";
 pub const HISTORY_DEFAULT_LIMIT: u32 = 50;
@@ -298,6 +301,14 @@ impl SlowmodeNotice {
         Self {
             code: SLOWMODE_CODE,
             message: SLOWMODE_MESSAGE.to_string(),
+            retry_after,
+        }
+    }
+
+    pub fn deletions(retry_after: u64) -> Self {
+        Self {
+            code: DELETIONS_PACED_CODE,
+            message: DELETIONS_PACED.to_string(),
             retry_after,
         }
     }

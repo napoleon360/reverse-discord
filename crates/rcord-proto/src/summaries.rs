@@ -124,6 +124,20 @@ pub struct GuildSummariesRequest {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildSummarySettings {
+    pub guild_id: GuildId,
+    pub enabled: bool,
+    pub adult_rooms: bool,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdultSummariesRequest {
+    pub adult_rooms: bool,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FriendOnlineEvent {
     pub user_id: UserId,
 }

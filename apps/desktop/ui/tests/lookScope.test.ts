@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { get } from "svelte/store";
 import { PACK_SHA, SERVER, START, THEME_SHA, Tab, fill, own, revokedEvent, scene, settle, until } from "./support/modTab.ts";
 import type { CssBoot, Packs, PluginStore, Studio } from "./support/modTab.ts";
+import { storageEvent } from "./support/dom.ts";
 import type { FakePage } from "./support/dom.ts";
 
 type SafeMode = typeof import("../src/lib/safeMode.ts");
@@ -46,6 +47,7 @@ const DEVICE: ReadonlySet<string> = new Set([
   "rcord.lobby.presets.",
   "rcord.localSets",
   "rcord.looks",
+  "rcord.looks.clear",
   "rcord.looks.erase",
   "rcord.market.checks",
   "rcord.market.lastSync",
@@ -351,4 +353,58 @@ test("every setting kept on the device says whether it follows the account, and 
       }
     }
   });
+});
+
+test("clearing the look of the device takes it off at once, sends nothing to the server and leaves what a reload would show", async () => {
+  await scene(async (page, stored) => {
+    const tab = await dressed(page);
+    const { clearLook } = await tab.load<Move>("lookMove");
+    const { studio, loadStudio } = await tab.load<Studio>("themeStudio");
+    const { packState, loadPacks } = await tab.load<Packs>("mods/soundPacks");
+    const { pluginsState, loadPlugins } = await tab.load<PluginStore>("plugins/pluginStore");
+    const { soundSource } = await tab.load<Engine>("audio/soundEngine");
+    const appearance = await tab.load<Appearance>("appearance");
+    await until(() => soundSource("chat.message") === "pack");
+    page.local.setItem(own("mod_kv:test.horloge"), "{}");
+    const sent = tab.calls.length;
+    const work = clearLook(own("").slice(1));
+    assert.equal(wearing(page), "", "the very same instant");
+    assert.deepEqual([get(studio).themes, get(packState).packs, get(pluginsState).plugins], [[], [], []]);
+    assert.equal(tab.look.writeOwn("rcord.customCss.compiled", ":root{--tard:1}"), false, "nothing is kept meanwhile");
+    assert.equal(await work, true);
+    await Promise.all([loadStudio(), loadPacks(true), loadPlugins(true)]);
+    await settle();
+    const shown = (): unknown[] => [wearing(page), get(studio).themes, get(studio).guided.accent, get(packState).packs, get(pluginsState).plugins, soundSource("chat.message")];
+    assert.deepEqual(shown(), ["", [], null, [], [], "native"]);
+    assert.deepEqual(tab.calls.slice(sent), [], "no other device changes its look");
+    appearance.restoreAppearance();
+    assert.deepEqual(get(appearance.appearance), { theme: "abyssal_cyan", fontScale: 110, accent: 0x336699 });
+    assert.deepEqual([...page.local.values.keys()].filter((key) => key.includes("@")).sort(), [own("rcord.appearance"), own("rcord.avatarMotion"), own("rcord.typingIndicator")]);
+    assert.equal(page.local.getItem("rcord.looks.clear"), null);
+    assert.equal(tab.look.writeOwn("rcord.customCss.guided", null), true, "a new look can be made");
+    assert.deepEqual([...stored.databases.keys()].filter((name) => name.includes("|8")), []);
+  });
+});
+
+test("another tab of the account takes the look off with the one that clears it, and finishes its work", async () => {
+  for (const id of ["7", "8"]) {
+    await scene(async (page, stored) => {
+      const tab = await dressed(page);
+      const { lookClears } = await tab.load<typeof import("../src/lib/lookCleared.ts")>("lookCleared");
+      const debt = JSON.stringify([own("", id).slice(1)]);
+      page.local.setItem("rcord.looks.clear", debt);
+      page.window.dispatchEvent(Object.assign(storageEvent("rcord.looks.clear"), { newValue: debt }));
+      if (id === "8") {
+        await settle();
+        assert.match(wearing(page), /--libre/, "the other accounts keep theirs");
+        return;
+      }
+      assert.equal(tab.look.lookOpen(own("").slice(1)), false);
+      await until(() => get(lookClears) === 1);
+      assert.equal(wearing(page), "");
+      assert.equal(tab.look.lookOpen(own("").slice(1)), true);
+      assert.deepEqual([...stored.databases.keys()].filter((name) => name.startsWith("rcord-") && name.endsWith("|7")), []);
+      assert.equal(page.local.getItem("rcord.looks.clear"), null);
+    });
+  }
 });

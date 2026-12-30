@@ -167,6 +167,7 @@ class ErrorCodes:
     AI_EXTERNAL = 40189
     AUTOMOD_AI_OFF = 40190
     AUTOMOD_AI_HELD = 40191
+    DELETIONS_PACED = 40192
     INTERNAL = 50000
     UNAVAILABLE = 50003
     HASHING_BUSY = 50004
@@ -339,6 +340,7 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     40189: "this AI engine sends what it reads to an external service: it must be confirmed first",
     40190: "AutoMod by AI is not available on this instance",
     40191: "the message was held back because the AI of this server does not answer: try again in a moment",
+    40192: "too many channels, roles or webhooks deleted in a row in this server: wait before the next one",
     50000: "the server failed: see its logs",
     50003: "the service is unavailable: retry later",
     50004: "authentication is busy: retry in a few seconds",

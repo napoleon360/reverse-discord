@@ -38,6 +38,8 @@ const LABELS: Record<string, string> = {
   timeout_secs: "Durée d'exclusion (s)",
   fallback: "Si l'IA ne répond pas",
   adult_channels: "Salons 18+ lus",
+  summaries_enabled: "Résumés de conversations",
+  summaries_adult_rooms: "Résumer aussi les salons 18+",
   mention_limit: "Mentions permises",
   spam_count: "Messages en rafale",
   spam_window_secs: "Fenêtre de la rafale (s)",

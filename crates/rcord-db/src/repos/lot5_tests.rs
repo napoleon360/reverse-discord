@@ -352,7 +352,7 @@ async fn a_change_of_the_instance_ai_reaches_the_rooms_without_a_topic_too() {
         .await
         .expect("off")
         .is_empty());
-    summaries::set_guild_enabled(pool, GUILD, true, 0)
+    summaries::set_guild_enabled(pool, GUILD, true, 0, NOW)
         .await
         .expect("on");
     let told = summaries::summarized_channels(pool).await.expect("on");

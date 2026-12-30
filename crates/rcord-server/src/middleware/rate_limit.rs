@@ -118,6 +118,12 @@ pub const CONNECTION_TIER: Tier = Tier {
     refill_per_sec: 0.2,
 };
 
+pub const DELETION_TIER: Tier = Tier {
+    name: "deletion",
+    burst: 20.0,
+    refill_per_sec: 0.5,
+};
+
 pub fn is_public_media(method: &Method, path: &str) -> bool {
     (method == Method::GET || method == Method::HEAD)
         && PUBLIC_MEDIA_PREFIXES
@@ -262,6 +268,12 @@ impl RateLimiter {
         }
         let wait = (1.0 - bucket.tokens) / refill_per_sec;
         Err(Duration::try_from_secs_f64(wait).unwrap_or(Duration::MAX))
+    }
+
+    pub fn give_back(&self, key: &str, capacity: f64) {
+        if let Some(bucket) = lock(&self.buckets).get_mut(&bounded_key(key)) {
+            bucket.tokens = (bucket.tokens + 1.0).min(capacity);
+        }
     }
 }
 
@@ -815,6 +827,64 @@ mod tests {
                 tier.name
             );
         }
+    }
+
+    fn deletes(limiter: &RateLimiter, key: &str, now: Instant) -> Result<(), Duration> {
+        limiter.take_at(key, DELETION_TIER.burst, DELETION_TIER.refill_per_sec, now)
+    }
+
+    #[test]
+    fn twenty_deletions_pass_in_a_row_then_one_every_two_seconds() {
+        let limiter = RateLimiter::default();
+        let start = Instant::now();
+        for turn in 0..20 {
+            assert!(deletes(&limiter, "deletion:7:1", start).is_ok(), "{turn}");
+        }
+        assert_eq!(
+            deletes(&limiter, "deletion:7:1", start),
+            Err(Duration::from_secs(2))
+        );
+        assert!(deletes(&limiter, "deletion:7:2", start).is_ok());
+        assert!(deletes(&limiter, "deletion:8:1", start).is_ok());
+        let watched = (1..=100)
+            .filter(|tenth| {
+                let now = start + Duration::from_millis(tenth * 100);
+                deletes(&limiter, "deletion:7:1", now).is_ok()
+            })
+            .count();
+        assert!((4..=5).contains(&watched), "{watched}");
+    }
+
+    #[test]
+    fn one_deletion_every_two_seconds_never_waits() {
+        let limiter = RateLimiter::default();
+        let start = Instant::now();
+        for turn in 0..3_600 {
+            let now = start + Duration::from_secs(turn * 2);
+            assert!(deletes(&limiter, "deletion:7:1", now).is_ok(), "{turn}");
+        }
+        let hurried = (0..3_600)
+            .position(|turn| {
+                let now = start + Duration::from_secs(turn);
+                deletes(&limiter, "deletion:7:2", now).is_err()
+            })
+            .expect("one deletion a second waits in the end");
+        assert!((38..=40).contains(&hurried), "{hurried}");
+    }
+
+    #[test]
+    fn a_deletion_that_removed_nothing_is_given_back() {
+        let limiter = RateLimiter::default();
+        let start = Instant::now();
+        for turn in 0..60 {
+            assert!(deletes(&limiter, "deletion:7:1", start).is_ok(), "{turn}");
+            limiter.give_back("deletion:7:1", DELETION_TIER.burst);
+        }
+        limiter.give_back("deletion:7:1", DELETION_TIER.burst);
+        for turn in 0..20 {
+            assert!(deletes(&limiter, "deletion:7:1", start).is_ok(), "{turn}");
+        }
+        assert!(deletes(&limiter, "deletion:7:1", start).is_err());
     }
 
     #[test]

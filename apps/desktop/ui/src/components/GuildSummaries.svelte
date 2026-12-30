@@ -1,18 +1,23 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
+  import { ApiError } from "../lib/api";
   import type { Id } from "../lib/api";
   import { placeBadge, placeLine, readAiPlace } from "../lib/automodAi";
   import type { AiPlace } from "../lib/automodAi";
   import { PAUSE_NOTES } from "../lib/socialText";
   import type { AiPause } from "../lib/socialText";
   import { app, describe, replaceGuild } from "../lib/store";
-  import { setGuildSummaries } from "../lib/summaries";
+  import { guildSummarySettings, setAdultSummaries, setGuildSummaries } from "../lib/summaries";
+  import type { GuildSummarySettings } from "../lib/summaries";
   import { instanceStatus } from "../lib/systemApi";
   import Icon from "./Icon.svelte";
+  import RcordSwitch from "./RcordSwitch.svelte";
 
   type Props = { guildId: Id };
 
   let { guildId }: Props = $props();
+
+  const SETTINGS_CHANGED = 40183;
 
   let available = $state<boolean | null>(null);
   let probeFailed = $state(false);
@@ -22,9 +27,66 @@
   let confirmingOff = $state(false);
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
+  let adult = $state<GuildSummarySettings | null>(null);
+  let adultFailed = $state(false);
+  let confirmingAdult = $state(false);
+  let readings = 0;
 
   const guild = $derived($app.guilds.find((entry) => entry.id === guildId) ?? null);
   const enabled = $derived(guild?.summaries_enabled === true);
+  const shielded = $derived($app.safety?.protected === true);
+
+  $effect(() => {
+    if (guild?.summaries_enabled === true) {
+      untrack(() => void readAdult());
+    }
+  });
+
+  async function readAdult(): Promise<void> {
+    const reading = ++readings;
+    try {
+      const read = await guildSummarySettings(guildId);
+      if (reading === readings) {
+        adult = read;
+        adultFailed = false;
+        confirmingAdult &&= read.adult_rooms;
+      }
+    } catch {
+      if (reading === readings) {
+        adultFailed = adult === null;
+      }
+    }
+  }
+
+  async function applyAdult(next: boolean): Promise<void> {
+    if (busy || adult === null || next === adult.adult_rooms) {
+      return;
+    }
+    if (!next && !confirmingAdult) {
+      confirmingAdult = true;
+      notice = null;
+      return;
+    }
+    busy = true;
+    error = null;
+    notice = null;
+    try {
+      readings += 1;
+      adult = await setAdultSummaries(guildId, next, adult.updated_at);
+      notice = next
+        ? "Les salons 18+ seront résumés à partir de leurs prochains messages."
+        : "Les salons 18+ ne sont plus résumés : leurs résumés ont été supprimés.";
+    } catch (failure) {
+      error =
+        failure instanceof ApiError && failure.code === SETTINGS_CHANGED
+          ? "Quelqu'un d'autre a modifié ce réglage entre-temps : il vient d'être relu, vérifiez-le."
+          : describe(failure);
+      await readAdult();
+    } finally {
+      busy = false;
+      confirmingAdult = false;
+    }
+  }
 
   async function probe(): Promise<void> {
     probeFailed = false;
@@ -148,6 +210,42 @@
       {/if}
     {/if}
   </div>
+  {#if enabled && adult !== null}
+    <RcordSwitch
+      bind:checked={() => adult?.adult_rooms === true, (next) => void applyAdult(next)}
+      label="Résumer aussi les salons 18+"
+      hint={adult.adult_rooms
+        ? "Le texte des salons 18+ est envoyé à l'IA de l'instance."
+        : "Les salons 18+ ne sont pas résumés, et leur texte n'est pas envoyé à l'IA."}
+      disabled={busy || (shielded && !adult.adult_rooms)}
+      testid="guild-summaries-adult"
+    />
+    {#if shielded && !adult.adult_rooms}
+      <p class="ui-hint">Votre compte est protégé : il ne peut pas activer ce réglage.</p>
+    {/if}
+    {#if confirmingAdult}
+      <p class="ui-alert danger" role="alert" data-testid="guild-summaries-adult-confirm">
+        Décocher supprime tous les résumés existants des salons 18+ de ce serveur.
+      </p>
+      <div class="ui-actions">
+        <button type="button" class="button-secondary" disabled={busy} onclick={() => (confirmingAdult = false)}>Annuler</button>
+        <button
+          type="button"
+          class="button-danger"
+          disabled={busy}
+          data-testid="guild-summaries-adult-off"
+          onclick={() => void applyAdult(false)}
+        >
+          Confirmer : ne plus résumer les salons 18+
+        </button>
+      </div>
+    {/if}
+  {:else if enabled && adultFailed}
+    <p class="ui-hint" role="status">
+      Le réglage des salons 18+ n'a pas pu être lu.
+      <button type="button" class="button-quiet ui-compact" onclick={() => void readAdult()}>Réessayer</button>
+    </p>
+  {/if}
   {#if notice !== null}
     <p class="ui-alert success" role="status">{notice}</p>
   {/if}

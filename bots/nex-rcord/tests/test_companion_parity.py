@@ -11,7 +11,7 @@ import unittest
 import zoneinfo
 from typing import Any, ClassVar, cast
 
-from rcord_bot import Permissions
+from rcord_bot import Permissions, RcordApiError
 from rcord_bot.models import Message
 
 from nex_rcord.cogs.help import ALIASES
@@ -365,6 +365,7 @@ class Commands(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.panels = Panels(official=True)
         self.world = self.panels.world
+        self.world.guilds.channel_list.append(ChannelInfo(CHANNEL, "discussion", "text", None))
         self.companion = CompanionStore(self.world.store)
 
     def tearDown(self) -> None:
@@ -549,6 +550,39 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(secret, transcripts[0])
             self.assertNotIn(secret, reply.text)
             self.assertNotIn(secret, counted.text)
+
+    async def test_the_ai_recap_never_reads_an_adult_room(self) -> None:
+        async def messages(channel_id: str, *, around: str | None = None, before: str | None = None, after: str | None = None, limit: int | None = None) -> list[dict[str, object]]:
+            return [{"id": "80001", "channel_id": channel_id, "author_id": MEMBER, "content": "propos entre adultes"}]
+
+        async def official_ai() -> dict[str, object]:
+            return {"enabled": True, "endpoint": "http://127.0.0.1:11434", "model": "mistral"}
+
+        async def unreadable(guild_id: str) -> list[ChannelInfo]:
+            raise RcordApiError(503, None, "unavailable")
+
+        posted: list[bytes] = []
+
+        def poster(target: Engine, address: str, body: bytes) -> bytes:
+            posted.append(body)
+            return json.dumps({"message": {"content": "- Un échange."}}).encode()
+
+        setattr(self.panels.bot.api, "messages", messages)
+        setattr(self.panels.bot.api, "official_ai", official_ai)
+        cog_of(self.panels, ("recap",)).poster = poster
+        listed = self.world.guilds.channels
+        everything = {entry.channel_id for entry in self.world.guilds.channel_list}
+        for adult, reader in ((everything, listed), (set[str](), unreadable)):
+            self.world.guilds.adults_only(*adult)
+            setattr(self.world.guilds, "channels", reader)
+            reply = await self.panels.slash(MEMBER, "recap", nombre="20", ia=True)
+            self.assertIn("ne sont jamais envoyés à l’IA", reply.text)
+            self.assertIn("Résumé", reply.text)
+            self.world.clock.advance(61)
+        self.assertEqual(posted, [])
+        setattr(self.world.guilds, "channels", listed)
+        await self.panels.slash(MEMBER, "recap", nombre="20", ia=True)
+        self.assertEqual(len(posted), 1)
 
     async def test_e10_zero_duration_is_refused(self) -> None:
         reply = await self.panels.slash(MEMBER, "afk activer", raison="Pause", duree="0m")

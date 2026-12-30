@@ -777,6 +777,9 @@ async fn seat_bot(
     if entry == Entry::ApplicationRequired {
         return Err(super::arrivals::application_required());
     }
+    if entry == Entry::Banned {
+        return Err(AppError::Forbidden);
+    }
     rcord_db::repos::roles::assign(pool, guild_id, record.bot_user_id, role.id).await?;
     applications::record_install(
         pool,

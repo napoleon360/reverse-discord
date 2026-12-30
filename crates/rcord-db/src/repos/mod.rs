@@ -214,6 +214,8 @@ mod j65b_tests;
 #[cfg(test)]
 mod lot5_tests;
 #[cfg(test)]
+mod lot6_tests;
+#[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]
 mod preferences_tests;

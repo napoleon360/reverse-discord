@@ -14,6 +14,8 @@
 
   let { ongo }: Props = $props();
 
+  const loadErase = () => import("./LookErase.svelte");
+
   const THEME_LABELS: Readonly<Record<Theme, string>> = {
     dark: "Sombre",
     light: "Clair",
@@ -193,6 +195,18 @@
         <span>Couleurs de fond, police, rayons, image de fond et thèmes CSS, gardés sur cet appareil pour ce compte seulement.</span>
       </button>
     </div>
+  </fieldset>
+  <fieldset class="ui-section" id="settings-anchor-look-erase">
+    <legend>Effacer ma personnalisation de cet appareil</legend>
+    {#await loadErase()}
+      <p class="ui-hint" role="status">Chargement…</p>
+    {:then loaded}
+      <loaded.default />
+    {:catch}
+      <p class="ui-alert danger" role="alert">
+        Cette partie n'a pas pu être chargée. Vérifiez votre connexion, puis rechargez la page.
+      </p>
+    {/await}
   </fieldset>
 </div>
 

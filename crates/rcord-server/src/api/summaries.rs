@@ -6,19 +6,20 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use axum::extract::{Path, Query, State};
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use rcord_common::time::unix_now_secs;
-use rcord_db::repos::summaries::{self, ReportOutcome};
-use rcord_db::repos::{channels, dms, guilds, instance};
+use rcord_db::repos::summaries::{self, AdultSwitch, ReportOutcome};
+use rcord_db::repos::{channels, dms, guilds, instance, safety};
 use rcord_proto::ids::{ChannelId, GuildId, Snowflake, UserId};
 use rcord_proto::instance_ai::{AiPause, InstanceAiSettings};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{Channel, ChannelType, Guild};
+use rcord_proto::safety::{PROTECTED_ACCOUNT, PROTECTED_ACCOUNT_CODE};
 use rcord_proto::summaries::{
-    ChannelSummaries, GuildSummariesRequest, SummaryQuery, SummaryReportOutcome, SummaryState,
-    SUMMARIES_SECRET, SUMMARIES_SECRET_CODE, SUMMARIES_UNAVAILABLE, SUMMARIES_UNAVAILABLE_CODE,
-    SUMMARY_REPORTS_TO_WITHDRAW,
+    AdultSummariesRequest, ChannelSummaries, GuildSummariesRequest, GuildSummarySettings,
+    SummaryQuery, SummaryReportOutcome, SummaryState, SUMMARIES_SECRET, SUMMARIES_SECRET_CODE,
+    SUMMARIES_UNAVAILABLE, SUMMARIES_UNAVAILABLE_CODE, SUMMARY_REPORTS_TO_WITHDRAW,
 };
 use rcord_proto::{Permissions, ProtoError};
 use std::time::Duration;
@@ -29,6 +30,7 @@ const REPORT_LIMIT: u32 = 20;
 const REPORT_WINDOW: Duration = Duration::from_secs(600);
 const SETTING_LIMIT: u32 = 10;
 const SETTING_WINDOW: Duration = Duration::from_secs(60);
+const SUMMARIES_ARE_OFF: &str = "turn on the conversation summaries first";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -41,7 +43,10 @@ pub fn routes() -> Router<AppState> {
             "/channels/{channel_id}/summaries/{summary_id}/report",
             post(report),
         )
-        .route("/guilds/{guild_id}/summaries", patch(set_guild))
+        .route(
+            "/guilds/{guild_id}/summaries",
+            get(show_guild).patch(set_guild).put(set_adult_rooms),
+        )
 }
 
 pub fn unavailable() -> AppError {
@@ -55,14 +60,18 @@ pub fn summarizable_kind(channel: &Channel) -> bool {
     channel.kind == ChannelType::Text
 }
 
-pub fn state_of(ai: Standing, guild_enabled: bool, channel: &Channel) -> SummaryState {
+fn reads(channel: &Channel, adult_rooms: bool) -> bool {
+    !channel.summaries_disabled && (!channel.nsfw || adult_rooms)
+}
+
+pub fn state_of(ai: Standing, guild: &GuildSummarySettings, channel: &Channel) -> SummaryState {
     if !summarizable_kind(channel) {
         SummaryState::Unsupported
     } else if ai == Standing::Off {
         SummaryState::Unavailable
-    } else if !guild_enabled {
+    } else if !guild.enabled {
         SummaryState::GuildOff
-    } else if channel.summaries_disabled {
+    } else if !reads(channel, guild.adult_rooms) {
         SummaryState::ChannelOff
     } else if channel.default_spoiler {
         SummaryState::Spoiler
@@ -127,9 +136,9 @@ pub async fn list(
     }
     let access = channel_access(&state, channel_id, user.id).await?;
     let settings = instance::ai_settings(pool).await?;
-    let guild_enabled = summaries::guild_enabled(pool, access.channel.guild_id).await?;
+    let guild = summaries::settings(pool, access.channel.guild_id).await?;
     let ai = state.engine_watch.standing(&settings, Look::PAGE).await;
-    let shown = state_of(ai, guild_enabled, &access.channel);
+    let shown = state_of(ai, &guild, &access.channel);
     if shown != SummaryState::Active {
         let ai_pause = ai.pause().filter(|_| shown == SummaryState::GuildOff);
         return Ok(Json(empty(shown, ai_pause, &settings)));
@@ -256,8 +265,14 @@ pub async fn set_guild(
         SETTING_WINDOW,
     )?;
     let floor = crate::summaries::window_floor(&settings, crate::summaries::now_ms());
-    let switched =
-        summaries::set_guild_enabled(&state.db.pool, guild_id, body.enabled, floor).await?;
+    let switched = summaries::set_guild_enabled(
+        &state.db.pool,
+        guild_id,
+        body.enabled,
+        floor,
+        unix_now_secs() as i64,
+    )
+    .await?;
     let guild = guilds::get(&state.db.pool, guild_id)
         .await?
         .ok_or(AppError::NotFound)?;
@@ -277,19 +292,88 @@ pub async fn set_guild(
     Ok(Json(guild))
 }
 
+pub async fn show_guild(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+) -> AppResult<Json<GuildSummarySettings>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
+    Ok(Json(summaries::settings(&state.db.pool, guild_id).await?))
+}
+
+pub async fn set_adult_rooms(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+    Json(body): Json<AdultSummariesRequest>,
+) -> AppResult<Json<GuildSummarySettings>> {
+    let pool = &state.db.pool;
+    let guild_id = GuildId::from_u64(guild_id);
+    require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
+    if body.adult_rooms && safety::is_protected(pool, user.id).await? {
+        return Err(AppError::Refused(ProtoError::new(
+            PROTECTED_ACCOUNT_CODE,
+            PROTECTED_ACCOUNT,
+        )));
+    }
+    state.throttle(
+        &format!("summaries-setting:{}", user.id),
+        SETTING_LIMIT,
+        SETTING_WINDOW,
+    )?;
+    let switched = summaries::set_adult_rooms(
+        pool,
+        guild_id,
+        body.adult_rooms,
+        body.updated_at,
+        from_now(),
+        unix_now_secs() as i64,
+    )
+    .await?;
+    let (settings, cleared) = match switched {
+        AdultSwitch::Changed { settings, cleared } => (settings, cleared),
+        AdultSwitch::Unchanged(settings) => return Ok(Json(settings)),
+        AdultSwitch::ChangedMeanwhile => return Err(super::guide::settings_changed()),
+        AdultSwitch::SummariesOff => return Err(AppError::BadRequest(SUMMARIES_ARE_OFF.into())),
+    };
+    if let Some(guild) = guilds::get(pool, guild_id).await? {
+        announce_update(&state, &guild);
+    }
+    for channel_id in cleared {
+        crate::summaries::announce_channel(&state, guild_id, channel_id);
+    }
+    Audit::new(guild_id, user.id, AuditActionType::GuildUpdate)
+        .target(guild_id)
+        .changes(serde_json::json!({
+            "summaries_adult_rooms": { "old": !body.adult_rooms, "new": body.adult_rooms }
+        }))
+        .record(&state)
+        .await;
+    Ok(Json(settings))
+}
+
+fn from_now() -> i64 {
+    rcord_proto::summaries::first_id_at(crate::summaries::now_ms()).saturating_sub(1)
+}
+
 pub async fn channel_changed(state: &AppState, before: &Channel, after: &Channel) -> AppResult<()> {
-    let was = !before.summaries_disabled && !before.default_spoiler;
-    let now = !after.summaries_disabled && !after.default_spoiler;
+    let adult_rooms = (before.nsfw || after.nsfw)
+        && summaries::settings(&state.db.pool, after.guild_id)
+            .await?
+            .adult_rooms;
+    let was = !before.default_spoiler && reads(before, adult_rooms);
+    let now = !after.default_spoiler && reads(after, adult_rooms);
     if was == now {
         return Ok(());
     }
-    if now {
-        let settings = instance::ai_settings(&state.db.pool).await?;
-        let floor = crate::summaries::window_floor(&settings, crate::summaries::now_ms());
-        summaries::channel_resumed(&state.db.pool, after.id, floor).await?;
+    let floor = if before.nsfw || after.nsfw {
+        from_now()
     } else {
-        summaries::channel_stopped(&state.db.pool, after.id).await?;
-    }
+        let settings = instance::ai_settings(&state.db.pool).await?;
+        crate::summaries::window_floor(&settings, crate::summaries::now_ms())
+    };
+    summaries::channel_settled(&state.db.pool, after.id, floor).await?;
     crate::summaries::announce_channel(state, after.guild_id, after.id);
     Ok(())
 }
@@ -309,26 +393,36 @@ mod tests {
         )
     }
 
+    fn guild(enabled: bool, adult_rooms: bool) -> GuildSummarySettings {
+        GuildSummarySettings {
+            guild_id: GuildId::from_u64(1),
+            enabled,
+            adult_rooms,
+            updated_at: 0,
+        }
+    }
+
     #[test]
     fn a_channel_is_summarized_only_when_every_switch_agrees() {
         let channel = text();
+        let on = guild(true, false);
         assert_eq!(
-            state_of(Standing::Ready, true, &channel),
+            state_of(Standing::Ready, &on, &channel),
             SummaryState::Active
         );
         assert_eq!(
-            state_of(Standing::Off, true, &channel),
+            state_of(Standing::Off, &on, &channel),
             SummaryState::Unavailable
         );
         for pause in [AiPause::AwaitingAdmin, AiPause::Unverified] {
             assert_eq!(
-                state_of(Standing::Paused(pause), true, &channel),
+                state_of(Standing::Paused(pause), &on, &channel),
                 SummaryState::Active,
                 "what was written stays readable"
             );
         }
         assert_eq!(
-            state_of(Standing::Ready, false, &channel),
+            state_of(Standing::Ready, &guild(false, false), &channel),
             SummaryState::GuildOff
         );
         let off = Channel {
@@ -336,7 +430,7 @@ mod tests {
             ..text()
         };
         assert_eq!(
-            state_of(Standing::Ready, true, &off),
+            state_of(Standing::Ready, &on, &off),
             SummaryState::ChannelOff
         );
         let spoiled = Channel {
@@ -344,15 +438,31 @@ mod tests {
             ..text()
         };
         assert_eq!(
-            state_of(Standing::Ready, true, &spoiled),
+            state_of(Standing::Ready, &on, &spoiled),
             SummaryState::Spoiler
+        );
+        let adult = Channel {
+            nsfw: true,
+            ..text()
+        };
+        assert_eq!(
+            state_of(Standing::Ready, &on, &adult),
+            SummaryState::ChannelOff
+        );
+        assert_eq!(
+            state_of(Standing::Ready, &guild(true, true), &adult),
+            SummaryState::Active
+        );
+        assert_eq!(
+            state_of(Standing::Ready, &guild(false, true), &adult),
+            SummaryState::GuildOff
         );
         let voice = Channel {
             kind: ChannelType::Voice,
             ..text()
         };
         assert_eq!(
-            state_of(Standing::Ready, true, &voice),
+            state_of(Standing::Ready, &on, &voice),
             SummaryState::Unsupported
         );
         let forum = Channel {
@@ -360,7 +470,7 @@ mod tests {
             ..text()
         };
         assert_eq!(
-            state_of(Standing::Ready, true, &forum),
+            state_of(Standing::Ready, &on, &forum),
             SummaryState::Unsupported
         );
     }

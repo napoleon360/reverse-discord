@@ -709,6 +709,12 @@ async fn administer(
                     "external AI service paused: agree to it again in the admin panel before it reads anything"
                 )?;
             }
+            if report.adult_summaries_closed {
+                writeln!(
+                    out,
+                    "summaries of 18+ channels turned off and erased: each server turns them on again if it wants them"
+                )?;
+            }
             Ok(())
         }
         AdminCommand::Purge => {

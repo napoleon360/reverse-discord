@@ -557,6 +557,117 @@ test("forgetting the account whose move was cut erases what still waited for it"
   assert.deepEqual(JSON.parse(back.page.local.getItem("rcord.market.v1") ?? "{}").revokedHashes, [PLUGIN_SHA]);
 });
 
+const STAYS = Object.fromEntries([...SYNCED, "rcord.display", "rcord.profileLook"].map((key) => [key, FORMER[key]]));
+
+test("the list shown before a look is cleared names everything that leaves, and nothing that stays", async () => {
+  installPage();
+  const { CLEARED, CLEAR_KEEPS } = await moduleOf<typeof import("../src/lib/lookCleared.ts")>("lookCleared", "list");
+  const { KEPT_KEYS, SYNCED_KEYS, TAB_KEYS } = await moduleOf<Move>("lookMove", "list");
+  const { OWN_DATABASES } = await moduleOf<typeof import("../src/lib/ownDatabase.ts")>("ownDatabase", "list");
+  const leaving = CLEARED.flatMap((part) => part.keys);
+  assert.deepEqual([...leaving, ...CLEAR_KEEPS].sort(), [...KEPT_KEYS, ...TAB_KEYS, "rcord.market.installed"].sort());
+  assert.deepEqual(OWN_DATABASES, BASES, "a new base needs its line in the list");
+  assert.deepEqual(CLEAR_KEEPS, Object.keys(STAYS));
+  assert.deepEqual(SYNCED_KEYS.filter((key) => !CLEAR_KEEPS.includes(key)), []);
+});
+
+test("clearing the look of a device keeps the drafts, the keys and the other accounts, and lets a new look be made", async () => {
+  const visit = new Visit(formerDisk(), null);
+  formerStorage(visit.page.local);
+  await visit.open();
+  await visit.settle(ALICE, "7");
+  for (const [base, { version, stores }] of [...visit.disk.databases].filter(([name]) => name.endsWith(`@${ALICE}`))) {
+    visit.disk.databases.set(base.replace(ALICE, BRUNO), { version, stores });
+  }
+  for (const [key, value] of Object.entries(visit.keys(ALICE))) {
+    visit.page.local.setItem(`${key}@${BRUNO}`, value);
+  }
+  const others = [visit.keys(BRUNO), await contents(visit.disk, `@${BRUNO}`)];
+  const kept = ["rcord.drafts.7", "rcord.outbox:onglet:7", "rcord.sealed.v1:7", "rcord.secretDms.v1:7", "rcord.place:7", "rcord.transfers.v1:7"];
+  kept.forEach((key) => visit.page.local.setItem(key, "x"));
+  visit.page.session.setItem(`rcord.market.view@${ALICE}`, "{}");
+  const market = visit.page.local.getItem("rcord.market.v1");
+  assert.equal(await visit.move.clearLook(ALICE), true);
+  assert.deepEqual([visit.keys(ALICE), await contents(visit.disk, `@${ALICE}`)], [STAYS, {}]);
+  assert.equal(visit.page.session.getItem(`rcord.market.view@${ALICE}`), null);
+  assert.deepEqual(kept.map((key) => visit.page.local.getItem(key)), kept.map(() => "x"));
+  assert.deepEqual(Object.keys(SHARED).map((key) => visit.page.local.getItem(key)), Object.values(SHARED));
+  assert.equal(visit.page.local.getItem("rcord.market.v1"), market, "a blocked mod stays blocked");
+  assert.deepEqual([visit.keys(BRUNO), await contents(visit.disk, `@${BRUNO}`)], others);
+  assert.deepEqual([visit.page.local.getItem("rcord.looks"), visit.page.local.getItem("rcord.looks.clear")], ["1", null]);
+  assert.equal(visit.look.writeOwn("rcord.customCss.version", "3"), true);
+});
+
+test("a clearing cut at any moment is taken up again by the next sign-in, whoever it is", async () => {
+  for (let cut = 0; cut < 12; cut += 1) {
+    const visit = new Visit(formerDisk(), null);
+    formerStorage(visit.page.local);
+    await visit.open();
+    await visit.settle(ALICE, "7");
+    await new Promise((done) => setTimeout(done, 5));
+    const stopped = new Promise<void>((resolve) => visit.disk.stopBefore(cut, () => resolve()));
+    await Promise.race([visit.move.clearLook(ALICE), stopped]);
+    visit.disk.losePower();
+    visit.disk.resume();
+    const back = await new Visit(visit.disk, visit.page.local).open();
+    if (back.page.local.getItem("rcord.looks") !== "1") {
+      await back.settle(BRUNO, "7");
+    }
+    await new Promise((done) => setTimeout(done, 5));
+    assert.deepEqual([back.keys(ALICE), await contents(back.disk, `@${ALICE}`)], [STAYS, {}], `cut ${cut}`);
+    assert.deepEqual([back.page.local.getItem("rcord.looks"), back.page.local.getItem("rcord.looks.clear")], ["1", null], `cut ${cut}`);
+  }
+});
+
+test("a clearing that a busy base stops says so, and the next sign-in finishes it", async () => {
+  const visit = new Visit(formerDisk(), null);
+  formerStorage(visit.page.local);
+  await visit.open();
+  await visit.settle(ALICE, "7");
+  visit.disk.refuseDelete = (name) => name.startsWith("rcord-mods@");
+  assert.equal(await visit.move.clearLook(ALICE), false);
+  const told = "L'effacement de votre personnalisation n'est pas terminé";
+  assert.deepEqual(await visit.toasts(), [told]);
+  assert.deepEqual(visit.keys(ALICE), STAYS);
+  assert.equal(visit.look.lookOpen(ALICE), true);
+  const still = await new Visit(visit.disk, visit.page.local).open();
+  assert.equal(await still.settle(ALICE, "7"), true);
+  assert.deepEqual(await still.toasts(), [told]);
+  visit.disk.refuseDelete = null;
+  const back = await new Visit(visit.disk, visit.page.local).open();
+  await back.settle(ALICE, "7");
+  assert.deepEqual([back.keys(ALICE), await contents(back.disk, `@${ALICE}`), await back.toasts()], [STAYS, {}, []]);
+  assert.equal(back.page.local.getItem("rcord.looks"), "1");
+});
+
+test("clearing a look whose move was cut brings back only what the account keeps", async () => {
+  const disk = formerDisk();
+  const first = new Visit(disk, null);
+  formerStorage(first.page.local);
+  await first.open();
+  disk.stopBefore(12, () => disk.losePower());
+  await Promise.race([first.settle(ALICE, "7"), new Promise((done) => setTimeout(done, 100))]);
+  disk.resume();
+  const back = await new Visit(disk, first.page.local).open();
+  assert.equal(await back.move.clearLook(ALICE), true);
+  await back.settle(ALICE, "7");
+  await new Promise((done) => setTimeout(done, 20));
+  assert.deepEqual([leftBehind(back), back.keys(ALICE), await contents(disk, ""), await contents(disk, `@${ALICE}`)], [[], STAYS, {}, {}]);
+});
+
+test("removing the account replaces a clearing that was still owed", async () => {
+  const visit = new Visit(formerDisk(), null);
+  formerStorage(visit.page.local);
+  await visit.open();
+  await visit.settle(ALICE, "7");
+  visit.disk.refuseDelete = () => true;
+  assert.equal(await visit.move.clearLook(ALICE), false);
+  visit.disk.refuseDelete = null;
+  await visit.move.forgetLook(ALICE);
+  assert.deepEqual([visit.keys(ALICE), await contents(visit.disk, `@${ALICE}`)], [{}, {}]);
+  assert.deepEqual([visit.page.local.getItem("rcord.looks"), visit.page.local.getItem("rcord.looks.clear")], ["1", null]);
+});
+
 test("the look worn at the start is the one of the account of the stored session, and of nobody when there is none", async () => {
   const cases: [string, Record<string, string>, string | null][] = [
     ["signed out", { "rcord.activeAccount": "7", "rcord.baseUrl": SERVER }, null],

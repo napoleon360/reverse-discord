@@ -182,7 +182,7 @@ async fn closed(db: Db) {
 }
 
 fn is_ours(row: &str) -> bool {
-    const CHANGED: [&str; 51] = [
+    const CHANGED: [&str; 52] = [
         "table guild_events ",
         "table reports ",
         "table voice_departures",
@@ -210,6 +210,7 @@ fn is_ours(row: &str) -> bool {
         "trigger trg_guild_vanities_on_delete ",
         "trigger trg_invites_never_meet_a_vanity ",
         "table roles ",
+        "table guild_summary_settings ",
         "table messages ",
         "table guild_boosts ",
         "table guild_boost_rests ",

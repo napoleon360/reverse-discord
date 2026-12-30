@@ -204,6 +204,16 @@ class RestGateTest(unittest.IsolatedAsyncioTestCase):
             await slow.post("/channels/1/messages", {})
         self.assertEqual(refused.exception.retry_after, 30.0)
         self.assertEqual(slow.blocked_for, 0.0)
+        deletions: list[str] = []
+
+        def eraser_transport(method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> tuple[int, dict[str, str], str]:
+            deletions.append(method)
+            return answer({"code": 40192, "message": "too many", "retry_after": 1}, 429) if len(deletions) == 1 else (204, {}, "")
+
+        told: list[bool] = []
+        eraser = RestClient("http://127.0.0.1:1", "t", transport=eraser_transport, rate_limit=False, on_rate_limit=lambda info: told.append(info.global_pause))
+        await eraser.delete("/channels/1")
+        self.assertEqual((deletions, told, eraser.blocked_for), (["DELETE", "DELETE"], [False], 0.0))
 
 
 class CacheTest(unittest.IsolatedAsyncioTestCase):

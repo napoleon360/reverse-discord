@@ -414,12 +414,11 @@ pub async fn ban(
         reason.as_deref(),
     )
     .await?
-    .ok_or(AppError::NotFound)?;
+    .ok_or(AppError::Forbidden)?;
     let change = Change::of(&state, Mark::MemberOf(target, guild_id));
-    if member
-        && change
-            .write(guilds::remove_member(&state.db.pool, guild_id, target))
-            .await?
+    if change
+        .write(guilds::remove_member(&state.db.pool, guild_id, target))
+        .await?
     {
         announce_departure(&state, guild_id, target);
         super::applications::after_departure(&state, guild_id, target).await;

@@ -117,7 +117,7 @@ export function codeFailure(failure: unknown): string | null {
   if (!(failure instanceof api.ApiError)) {
     return null;
   }
-  const known = CODE_FAILURES[failure.code ?? 0];
+  const known = failure.retryAfter === null ? CODE_FAILURES[failure.code ?? 0] : describe(failure);
   if (known !== undefined) {
     return known;
   }

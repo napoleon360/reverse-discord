@@ -511,8 +511,8 @@ pub async fn notice(
     let pool = &state.db.pool;
     let mut asking = rules::enabled(pool, guild_id).await?;
     asking.retain(|rule| rule.trigger_type.asks_an_ai());
-    let summarized = summaries::guild_enabled(pool, guild_id).await?;
-    if asking.is_empty() && !summarized {
+    let summarized = summaries::settings(pool, guild_id).await?;
+    if asking.is_empty() && !summarized.enabled {
         return Ok(Json(GuildAiNotice::default()));
     }
     let (settings, opened) = opened(&state, Look::PAGE).await?;
@@ -533,7 +533,7 @@ pub async fn notice(
         .collect();
     let summaries = visible
         .iter()
-        .any(|channel| state_of(ai, summarized, channel) == SummaryState::Active);
+        .any(|channel| state_of(ai, &summarized, channel) == SummaryState::Active);
     let concerned = summaries || !automod_channel_ids.is_empty();
     Ok(Json(GuildAiNotice {
         place: opened.place().filter(|_| concerned),

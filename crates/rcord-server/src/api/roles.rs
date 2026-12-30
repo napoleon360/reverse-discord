@@ -618,10 +618,11 @@ pub async fn delete(
     let role = managed_role(&state, &authority, guild_id, role_id).await?;
     refuse_everyone(&role, "deleted")?;
     let change = Change::of(&state, Mark::Guild(guild_id));
-    let deleted = change.write(roles::delete(&state.db.pool, guild_id, role.id));
-    if !deleted.await? {
-        return Err(AppError::NotFound);
-    }
+    let delete = change.write(async {
+        let deleted = roles::delete(&state.db.pool, guild_id, role.id).await?;
+        Ok(deleted.then_some(()))
+    });
+    super::deletions::paced(&state, guild_id, user.id, delete).await?;
     let _ = state.events.send(GatewayEvent::guild(
         guild_id,
         GUILD_ROLE_DELETE,

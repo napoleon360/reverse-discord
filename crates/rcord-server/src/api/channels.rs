@@ -682,10 +682,8 @@ pub async fn remove(
     super::roles::require_sight(&state, &user, &channel).await?;
     let seen = witnesses(&state, &channel).await?;
     let change = Change::of(&state, Mark::Guild(channel.guild_id));
-    let stored = change
-        .write(channels::delete(&state.db.pool, channel.id))
-        .await?
-        .ok_or(AppError::NotFound)?;
+    let delete = change.write(channels::delete(&state.db.pool, channel.id));
+    let stored = super::deletions::paced(&state, channel.guild_id, user.id, delete).await?;
     voice_state::close_channel(&state, channel.id);
     crate::gateway::activities::close_channel(&state, channel.id);
     announce_removal(&state, &channel, seen);

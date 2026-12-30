@@ -94,6 +94,7 @@ pub async fn take_expired(pool: &SqlitePool, now_secs: i64) -> sqlx::Result<Vani
     let mut removed = 0u64;
     loop {
         let mut tx = begin_immediate(pool).await?;
+        let held = std::time::Instant::now();
         let in_channels =
             vanish_channel_messages(&mut tx, now_secs, &mut channels, &mut stored).await?;
         let in_dms = vanish_dm_messages(&mut tx, now_secs, &mut dms, &mut stored).await?;
@@ -102,7 +103,7 @@ pub async fn take_expired(pool: &SqlitePool, now_secs: i64) -> sqlx::Result<Vani
         if in_channels < SWEEP_BATCH as u64 && in_dms < SWEEP_BATCH as u64 {
             break;
         }
-        tokio::task::yield_now().await;
+        super::retention::let_others_write(held).await;
     }
     Ok(Vanished {
         expired: ExpiredMessages {

@@ -30,6 +30,8 @@ export type ChannelSummaries = {
   burst_messages: number;
 };
 
+export type GuildSummarySettings = { guild_id: Id; enabled: boolean; adult_rooms: boolean; updated_at: number };
+
 export type SummaryQuery = { before?: Id; after?: Id; limit?: number };
 
 export type ReportOutcome = { withdrawn: boolean; reports: number };
@@ -75,6 +77,14 @@ export function withdrawSummary(channelId: Id, summaryId: Id): Promise<void> {
 
 export function setGuildSummaries(guildId: Id, enabled: boolean): Promise<Guild> {
   return request<Guild>("PATCH", `/guilds/${idSegment(guildId)}/summaries`, { enabled });
+}
+
+export function guildSummarySettings(guildId: Id): Promise<GuildSummarySettings> {
+  return request<GuildSummarySettings>("GET", `/guilds/${idSegment(guildId)}/summaries`);
+}
+
+export function setAdultSummaries(guildId: Id, adultRooms: boolean, readAt: number): Promise<GuildSummarySettings> {
+  return request<GuildSummarySettings>("PUT", `/guilds/${idSegment(guildId)}/summaries`, { adult_rooms: adultRooms, updated_at: readAt });
 }
 
 export function inactiveGroups(days: number): Promise<InactiveGroups> {

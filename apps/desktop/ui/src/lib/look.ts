@@ -26,12 +26,14 @@ export type LookKey =
   | `mod_kv:${string}`;
 
 export const LOOKS_KEY = "rcord.looks";
+export const CLEAR_KEY = "rcord.looks.clear";
 
 const watchers = new Map<() => void, boolean>();
 export let lookTurn = 0;
 let owner: string | null = null;
 let confirmed = false;
 let opened: string | null = null;
+let shut: string | null = null;
 
 export function recall(key: string): string | null {
   try {
@@ -67,11 +69,15 @@ export function lookConfirmed(): boolean {
 }
 
 export function lookOpen(at: string | null): boolean {
-  return at !== null && (at === opened || recall(LOOKS_KEY)?.[0] === "1");
+  return at !== null && at !== shut && (at === opened || recall(LOOKS_KEY)?.[0] === "1");
 }
 
 export function openLook(at: string): void {
   opened = at;
+}
+
+export function shutLook(at: string | null): void {
+  shut = at;
 }
 
 export function ownName(name: string, at = owner): string {

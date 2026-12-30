@@ -201,6 +201,7 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
       { label: "Couleur d'accentuation", anchor: "accent" },
       { label: "Icône de l'application", anchor: "app-icon" },
       { label: "Indicateur de saisie", anchor: "typing" },
+      { label: "Effacer ma personnalisation de cet appareil", anchor: "look-erase" },
     ],
   },
   {

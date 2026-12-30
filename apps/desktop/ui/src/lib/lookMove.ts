@@ -1,7 +1,8 @@
 import { ACTIVE_KEY } from "./accountVault";
-import { LOOKS_KEY, lookOpen, lookOwner, openLook, ownName, recall, remember, wearLook } from "./look";
+import { LOOKS_KEY, lookOpen, lookOwner, openLook, ownName, recall, remember, shutLook, wearLook } from "./look";
 import type { LookKey } from "./look";
-import { keepErasures, lookMoved, movedMark, oweErasure, owedErasures } from "./lookDebt";
+import { dropClears, keepErasures, lookMoved, movedMark, oweClear, oweErasure, owedClears, owedErasures } from "./lookDebt";
+import { CLEAR_KEEPS, lookClears } from "./lookCleared";
 import { OWN_DATABASES, STORE_WAIT_MS, SlowStore, namesIn, openNamed, openShaped } from "./ownDatabase";
 import type { OwnDatabase, StoreShape } from "./ownDatabase";
 import { dismissToast, pushToast } from "./toasts";
@@ -245,8 +246,10 @@ function dropInstalled(): void {
   }
 }
 
-function dropFormerKeys(): void {
-  Object.keys(snapshot(true)).forEach((key) => remember(key, null));
+function dropFormerKeys(kept: readonly string[] = []): void {
+  Object.keys(snapshot(true))
+    .filter((key) => !kept.includes(key))
+    .forEach((key) => remember(key, null));
   dropInstalled();
 }
 
@@ -427,16 +430,28 @@ function eraseTraces(id: string): void {
   }
 }
 
-async function erase(owner: string): Promise<boolean> {
-  eraseTraces(owner.slice(owner.lastIndexOf("|") + 1));
-  for (const key of storedNames().filter((name) => name.endsWith(`@${owner}`))) {
-    remember(key, null);
-  }
+function dropOwn(owner: string, kept: readonly string[]): boolean {
+  const tail = `@${owner}`;
+  const leaves = (name: string): boolean => name.endsWith(tail) && !kept.includes(name.slice(0, -tail.length));
+  storedNames()
+    .filter(leaves)
+    .forEach((key) => remember(key, null));
   try {
     namesIn(sessionStorage)
-      .filter((name) => name.endsWith(`@${owner}`))
+      .filter(leaves)
       .forEach((name) => sessionStorage.removeItem(name));
   } catch {
+    return false;
+  }
+  return !storedNames().some(leaves);
+}
+
+async function erase(owner: string, kept: readonly string[] = []): Promise<boolean> {
+  const whole = kept.length === 0;
+  if (whole) {
+    eraseTraces(owner.slice(owner.lastIndexOf("|") + 1));
+  }
+  if (!dropOwn(owner, kept)) {
     return false;
   }
   if (typeof indexedDB === "undefined") {
@@ -448,10 +463,13 @@ async function erase(owner: string): Promise<boolean> {
     try {
       const heir = (await transact(db, PAGES, "readonly", (rows) => answer(rows.get(HEIR)))) as Heir | undefined;
       if (heir?.owner === owner) {
-        dropFormerKeys();
+        dropFormerKeys(kept);
         targets.push(...OWN_DATABASES);
-        await transact(db, PAGES, "readwrite", (rows) => answer(rows.put({ id: HEIR, owner: NOBODY, keys: {}, done: true } satisfies Heir)));
-        if (recall(LOOKS_KEY) === owner) {
+        const left: Heir = whole
+          ? { id: HEIR, owner: NOBODY, keys: {}, done: true }
+          : { ...heir, keys: Object.fromEntries(Object.entries(heir.keys).filter(([key]) => kept.includes(key))) };
+        await transact(db, PAGES, "readwrite", (rows) => answer(rows.put(left)));
+        if (whole && recall(LOOKS_KEY) === owner) {
           remember(LOOKS_KEY, null);
         }
       }
@@ -459,7 +477,8 @@ async function erase(owner: string): Promise<boolean> {
       db.close();
     }
   }
-  return (await Promise.all(targets.map(removeDatabase))).every((gone) => gone);
+  const gone = (await Promise.all(targets.map(removeDatabase))).every((removed) => removed);
+  return dropOwn(owner, kept) && gone;
 }
 
 async function payErasures(asked: readonly string[] = []): Promise<void> {
@@ -471,6 +490,16 @@ async function payErasures(asked: readonly string[] = []): Promise<void> {
     }
   }
   keepErasures([...new Set([...owedErasures(), ...due])].filter((owner) => !paid.includes(owner)));
+}
+
+async function payClears(asked: readonly string[] = []): Promise<void> {
+  for (const owner of new Set([...owedClears(), ...asked])) {
+    if (await erase(owner, CLEAR_KEEPS).catch(() => false)) {
+      dropClears([owner]);
+    } else {
+      oweClear(owner);
+    }
+  }
 }
 
 function alone<T>(work: () => Promise<T>): Promise<T> {
@@ -485,6 +514,18 @@ function tellWaiting(): void {
       body: "Elle reste conservée sur cet appareil. Fermez les autres onglets de rcord et libérez de l'espace si le stockage est plein, puis rechargez la page.",
       tone: "warning",
       action: { label: "Recharger", testid: "look-reload", run: () => window.location.reload() },
+    },
+    TOLD_MS,
+  );
+}
+
+function tellLeft(): void {
+  pushToast(
+    {
+      title: "L'effacement de votre personnalisation n'est pas terminé",
+      body: "Il en reste une partie sur cet appareil. Fermez les autres onglets de rcord, puis rechargez la page. Ce que vous personnalisez d'ici là sera effacé aussi.",
+      tone: "warning",
+      action: { label: "Recharger", testid: "look-clear-reload", run: () => window.location.reload() },
     },
     TOLD_MS,
   );
@@ -511,7 +552,11 @@ function settle(owner: string, recent: boolean): Promise<void> {
     if (owedErasures().includes(owner)) {
       throw new Error(LOOKS_KEY);
     }
+    await payClears();
     await moveLook(owner, recent);
+    if (owedClears().includes(owner)) {
+      tellLeft();
+    }
   }).then(
     () => {
       if (late !== null) {
@@ -556,4 +601,33 @@ export async function settleLook(owner: string, id: string, last: string | null,
 export async function forgetLook(owner: string): Promise<void> {
   oweErasure(owner);
   await alone(() => payErasures([owner]));
+}
+
+async function clearHere(owner: string, pay: () => Promise<void>): Promise<boolean> {
+  try {
+    await alone(pay);
+  } finally {
+    shutLook(null);
+    if (lookOwner() === owner) {
+      wearLook(owner, true);
+    }
+  }
+  return !owedClears().includes(owner);
+}
+
+export async function clearLook(owner: string): Promise<boolean> {
+  oweClear(owner);
+  shutLook(owner);
+  dropOwn(owner, CLEAR_KEEPS);
+  wearLook(owner, true);
+  const cleared = await clearHere(owner, () => payClears([owner]));
+  if (!cleared) {
+    tellLeft();
+  }
+  return cleared;
+}
+
+export async function followClear(owner: string): Promise<void> {
+  await clearHere(owner, () => payClears());
+  lookClears.update((count) => count + 1);
 }

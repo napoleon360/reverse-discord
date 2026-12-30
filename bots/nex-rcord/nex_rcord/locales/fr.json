@@ -659,6 +659,7 @@
   "companion.ai_reasons.malformed": "La réponse du moteur d’IA était illisible.",
   "companion.ai_reasons.missing": "Aucune IA n’est configurée sur cette instance. Un administrateur peut en brancher une sur le réseau local avec `rcord-cli admin instance-ai`.",
   "companion.ai_reasons.not_official": "Seul le robot officiel de l’instance peut utiliser son IA.",
+  "companion.ai_reasons.recap_adult": "Les messages d’un salon 18+ ne sont jamais envoyés à l’IA. Rien n’a été envoyé.",
   "companion.ai_reasons.recap_local": "Le résumé par IA n’utilise que l’IA de l’instance, et aucune n’est branchée : les messages d’un salon ne sont jamais envoyés au fournisseur choisi pour /ask.",
   "companion.ai_reasons.status": "Le moteur d’IA a refusé la demande.",
   "companion.ai_reasons.timeout": "Le moteur d’IA a mis trop de temps à répondre. Réessayez plus tard.",

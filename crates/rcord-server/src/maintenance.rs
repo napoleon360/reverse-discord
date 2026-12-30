@@ -7,7 +7,7 @@ use anyhow::Context;
 use rcord_db::repos::retention::ExpiredMessages;
 use rcord_db::repos::{
     attachments, channels, devices, dms, emojis, guild_events, instance, link_previews, public_web,
-    reminders, retention, sessions, sounds, throttle, voice_places,
+    reminders, retention, sessions, sounds, summaries, throttle, voice_places,
 };
 use rcord_db::Db;
 use rcord_proto::admin::{BackupReport, PurgeReport};
@@ -69,6 +69,7 @@ pub struct RestoreReport {
     pub schema_version: i64,
     pub public_rooms_closed: u64,
     pub external_ai_to_confirm: bool,
+    pub adult_summaries_closed: bool,
 }
 
 pub fn avatar_dir(config: &Config) -> PathBuf {
@@ -392,6 +393,9 @@ pub async fn restore(config: &Config, source: &Path) -> anyhow::Result<RestoreRe
     let external_ai_to_confirm = instance::forget_external_ai_in(&database)
         .await
         .context("the external AI agreement of the backup cannot be cleared")?;
+    let adult_summaries_closed = summaries::close_adult_rooms_in(&database)
+        .await
+        .context("the 18+ rooms of the backup cannot be kept out of the summaries")?;
     let archive = source.join(ARCHIVE_FILE);
     let dirs = FileDirs::of(config);
     let files = tokio::task::spawn_blocking(move || extract_archive(&archive, &dirs)).await??;
@@ -402,6 +406,7 @@ pub async fn restore(config: &Config, source: &Path) -> anyhow::Result<RestoreRe
         schema_version: manifest.schema_version,
         public_rooms_closed,
         external_ai_to_confirm,
+        adult_summaries_closed,
     })
 }
 

@@ -421,6 +421,13 @@ class CompanionCog:
         embed = self.companion_card(f"{ASK_EMOJI} {ctx.t('companion.ask_title')}", answer.text, [Field(ctx.t("companion.field_question"), clip(question, 200))], footer=footer)
         await ctx.answer("", embeds=[embed], ephemeral=private, allowed=AllowedMentions.nobody())
 
+    async def open_to_ai(self, guild_id: str, channel_id: str) -> bool:
+        try:
+            listed = await self.guilds.channels(guild_id)
+        except RcordApiError:
+            return False
+        return any(entry.channel_id == channel_id and not entry.nsfw for entry in listed)
+
     async def slash_recap(self, ctx: Context, args: Args) -> None:
         count = int(args.text("nombre") or RECAP_CHOICES[1])
         wants_ai = bool(args.boolean("ia"))
@@ -453,7 +460,9 @@ class CompanionCog:
         start = f"[{ctx.t('companion.jump')}]({self.link(ctx.guild_id, ctx.channel_id, digest.first)})" if digest.first else "—"
         description = ctx.t("companion.recap_text", count=digest.messages, channel=f"<#{ctx.channel_id}>", start=start)
         embeds = [self.companion_card(f"{RECAP_EMOJI} {ctx.t('companion.recap_title')}", description, fields)]
-        if wants_ai:
+        if wants_ai and not await self.open_to_ai(ctx.guild_id, ctx.channel_id):
+            embeds.append(self.unavailable(ctx.t, "recap_adult"))
+        elif wants_ai:
             names = {entry.user_id: entry.display_name or entry.username for entry in await self.guilds.roster(ctx.guild_id)}
             try:
                 answer = await self.ask_engine(RECAP_PROMPT, transcript(fetched, names))

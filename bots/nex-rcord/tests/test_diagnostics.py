@@ -28,7 +28,7 @@ from nex_rcord.core.tempvoice_gaps import tempvoice_gaps
 from nex_rcord.core.tempvoice_store import TempVoiceStore
 from nex_rcord.core.toolchain import Toolchain, ffmpeg_version, js_state, probe, probe_environment, report
 from nex_rcord.core.ytdlp import ERROR_TAIL, RunResult, WebMusic, error_key, error_tail
-from tests.slash import Panels, Reply
+from tests.slash import CHANNEL, Panels, Reply
 from tests.support import BOT, BOT_ROLE, CATEGORY, CHIEF, GUILD, LOGS, MEMBER, OTHER, OWNER, role
 
 STEP = 11.0
@@ -521,6 +521,7 @@ class ExternalAsk(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.panels = Panels(official=True)
         self.world = self.panels.world
+        self.world.guilds.channel_list.append(ChannelInfo(CHANNEL, "discussion", "text", None))
         self.panels.host.tools = FULL
         self.panels.host.external_ai = ExternalAi("https://api.exemple.org/v1/chat/completions", "petit-modele", KEY)
         self.panels.host.resolver = lambda host, port: [PUBLIC]
