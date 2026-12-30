@@ -11,7 +11,7 @@ import type {
 } from "./oauth";
 import { describe } from "./store";
 
-export type RefusalKind = "unknown-site" | "unknown-address" | "account" | "other";
+export type RefusalKind = "unknown-site" | "unknown-address" | "account" | "request" | "other";
 
 export type Decision = {
   accepted: boolean;
@@ -36,6 +36,9 @@ export function refusalKind(failure: unknown): RefusalKind {
   }
   if (failure.code === 40194) {
     return "account";
+  }
+  if (failure.code === 40183) {
+    return "request";
   }
   if (failure.code === 40193) {
     return "unknown-address";
@@ -64,14 +67,15 @@ export async function previewSignIn(query: AuthorizationQuery): Promise<Authoriz
 
 export async function answerSignIn(
   asking: SignInRequest,
-  accountId: string,
+  shown: AuthorizationPreview,
   decision: Decision,
 ): Promise<AuthorizationOutcome> {
   const same = sameAccount();
   const outcome = await request<AuthorizationOutcome>("POST", "/oauth2/authorize", {
     ...asking.query,
     ...(asking.state === null ? {} : { state: asking.state }),
-    account_id: accountId,
+    account_id: shown.account_id,
+    shown: { name: shown.name, icon_url: shown.icon_url, verified: shown.verified },
     accepted: decision.accepted,
     share_email: decision.shareEmail,
     share_guilds: decision.shareGuilds,

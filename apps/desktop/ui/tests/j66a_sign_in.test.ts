@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { before, test } from "node:test";
+import { before, mock, test } from "node:test";
 import type { AuthorizationPreview, OauthScope } from "../src/lib/oauth.ts";
 import { installPage } from "./support/dom.ts";
 import { parseMarkup } from "./support/markup.ts";
@@ -58,6 +58,8 @@ test("the request is read as the site wrote it, and a doubled, unknown or oversi
     permissions: 0,
   });
   assert.equal(oauth.readRequest("?client_id=5&scope=bot&permissions=8195&guild_id=7")?.permissions, 8195);
+  assert.equal(oauth.readRequest("?client_id=5&scope=bot&permissions=2147485696")?.permissions, 2048, "a permission that rcord cannot name is never sent");
+  assert.equal(oauth.readRequest(`?client_id=5&scope=bot&permissions=${2n ** 64n - 1n}`)?.permissions, 2 ** 24 - 1);
   assert.equal(oauth.readRequest("?client_id=5&scope=bot&guild_id=7")?.guildId, "7");
   assert.equal(oauth.readRequest("?client_id=5&scope=bot&guild_id=7&disable_guild_select=true")?.onlyThatGuild, true);
   assert.equal(oauth.readRequest("?client_id=5&scope=bot&disable_guild_select=true")?.onlyThatGuild, false);
@@ -68,7 +70,9 @@ test("the request is read as the site wrote it, and a doubled, unknown or oversi
 });
 
 test("the screen names the account, the site, the exact address, each right and what stays closed, before any click", async () => {
-  const page = await consent({ preview: PREVIEW, shareEmail: true, shareGuilds: true });
+  const early = await consent({ preview: PREVIEW });
+  assert.ok(off(early.one("oauth-accept")) && !off(early.one("oauth-refuse")), "a click meant for something else grants nothing");
+  const page = await consent({ preview: PREVIEW, shareEmail: true, shareGuilds: true, steady: true });
   assert.match(page.one("oauth-account").words(), /Nora\s*@nora/);
   assert.equal(page.one("oauth-host").words(), "site.example");
   assert.equal(page.one("oauth-address").words(), RETURN);
@@ -117,16 +121,16 @@ test("a robot is added to a chosen server with permissions that can be unticked,
   const guilds = [{ id: "7", name: "Atelier" }, { id: "8", name: "Pris", installed: true }];
   const address = window.location;
   Object.defineProperty(window, "location", { configurable: true, writable: true, value: { ...address, search: "?client_id=5&scope=bot&permissions=2048" } });
-  const page = await consent({ preview, robot: { id: "5", name: "Tableau", guilds, reads_messages: true } });
+  const page = await consent({ preview, steady: true, robot: { id: "5", name: "Tableau", guilds, reads_messages: true } });
   Object.defineProperty(window, "location", { configurable: true, writable: true, value: address });
   assert.equal(off(page.one("oauth-accept")), false);
   assert.match(page.one("oauth-permissions").words(), /Administrateur/);
   assert.match(page.one("oauth-robot-reading").words(), /tous les messages/);
   assert.equal(page.all('[data-testid="oauth-identify"]').length, 0);
-  const none = await consent({ preview, robot: { id: "5", name: "Tableau", guilds: [guilds[1]] } });
+  const none = await consent({ preview, steady: true, robot: { id: "5", name: "Tableau", guilds: [guilds[1]] } });
   assert.equal(off(none.one("oauth-accept")), true);
   assert.match(none.one("oauth-no-guild").words(), /Aucun serveur possible/);
-  const both = await consent({ preview: { ...preview, scopes: ["identify", "bot"] }, robot: { id: "5", name: "Tableau", guilds: [guilds[1]] } });
+  const both = await consent({ preview: { ...preview, scopes: ["identify", "bot"] }, steady: true, robot: { id: "5", name: "Tableau", guilds: [guilds[1]] } });
   assert.equal(off(both.one("oauth-accept")), false, "a robot that is already there does not prevent the person from signing in");
   assert.match(both.one("oauth-robot-there").words(), /permissions ne changent pas/);
 });
@@ -137,9 +141,60 @@ test("the screen keeps nothing on the device, always waits for a click and leave
   assert.doesNotMatch(kept, /localStorage|sessionStorage|indexedDB|document\.cookie|console\./);
   assert.deepEqual([...screen.matchAll(/window\.location\.\w+\(([^)]*)\)/g)].map(([, to]) => to), ["outcome.location"]);
   assert.deepEqual([...screen.matchAll(/void answer\((true|false)\)/g)].map(([, yes]) => yes), ["false", "false", "true"]);
-  assert.match(screen, /answerSignIn\(asking, preview\.account_id/);
+  assert.match(screen, /answerSignIn\(asking, preview, /);
+  assert.match(source("../src/lib/oauthApi.ts"), /shown: \{ name: shown\.name, icon_url: shown\.icon_url, verified: shown\.verified \}/);
+  assert.match(screen, /\(!same \|\| shareEmail\)[\s\S]*\(!same \|\| shareGuilds\)/, "a right that was unticked stays unticked when the request is read again");
+  for (const agreement of [screen, source("../src/components/BotInvite.svelte"), source("../src/components/EmbeddedActivityFrame.svelte")]) {
+    assert.match(agreement, /whenSteady\(\(ready\) => \(steady = ready\)\)/);
+    assert.match(agreement, /disabled=\{!steady( \|\||\})/);
+  }
   const shell = source("../src/App.svelte");
   assert.match(shell, /\{#if signInRequest && !signedOut\}\s+\{#await import\("\.\/components\/OAuth2AuthorizeView\.svelte"\) then loaded\}/);
+});
+
+test("an agreement waits until the page has been in front, alone and untouched for a second", async (context) => {
+  const { STEADY_MS, whenSteady } = await sharedModule<typeof import("../src/lib/steady.ts")>("lib/steady");
+  mock.timers.enable({ apis: ["setTimeout"] });
+  context.after(() => mock.timers.reset());
+  const page = document as unknown as EventTarget & { hasFocus: () => boolean; visibilityState: string };
+  let focused = true;
+  page.hasFocus = () => focused;
+  let steady = false;
+  const tell = (target: EventTarget, name: string): boolean => target.dispatchEvent(new Event(name));
+  const stop = whenSteady((ready) => (steady = ready));
+  mock.timers.tick(STEADY_MS - 1);
+  assert.equal(steady, false, "the screen has just appeared");
+  tell(window, "pointerdown");
+  mock.timers.tick(STEADY_MS - 1);
+  assert.equal(steady, false, "clicks that follow each other never reach the button");
+  mock.timers.tick(1);
+  assert.equal(steady, true);
+  tell(window, "pointerdown");
+  assert.equal(steady, true, "the click of the person counts");
+  focused = false;
+  tell(window, "blur");
+  mock.timers.tick(STEADY_MS * 5);
+  assert.equal(steady, false, "another window is in front");
+  focused = true;
+  tell(window, "focus");
+  assert.equal(steady, false, "that window has just closed under the pointer");
+  mock.timers.tick(STEADY_MS);
+  assert.equal(steady, true);
+  page.visibilityState = "hidden";
+  tell(page, "visibilitychange");
+  mock.timers.tick(STEADY_MS * 5);
+  assert.equal(steady, false, "the tab is not shown");
+  page.visibilityState = "visible";
+  focused = false;
+  tell(page, "visibilitychange");
+  mock.timers.tick(STEADY_MS * 5);
+  assert.equal(steady, false);
+  tell(window, "pointerdown");
+  mock.timers.tick(STEADY_MS);
+  assert.equal(steady, true, "a browser that never says it has the focus is not locked out");
+  stop();
+  tell(window, "blur");
+  assert.equal(steady, true, "nothing listens any more");
 });
 
 test("the link of the portal carries the rights that go together and never an address the site has not saved", () => {

@@ -9,6 +9,7 @@
   import { avatarPicture, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
   import { PERMISSION_FLAGS } from "../lib/permissionFlags";
+  import { whenSteady } from "../lib/steady";
   import { selectGuild } from "../lib/store";
   import RcordSelect from "./RcordSelect.svelte";
 
@@ -22,6 +23,7 @@
   let failure = $state<string | null>(target === null ? "Ce lien d'installation est invalide." : null);
   let guildId = $state("");
   let busy = $state(false);
+  let steady = $state(false);
   let done = $state<{ guildId: string; guildName: string; permissions: number } | null>(null);
 
   const requested = $derived(
@@ -38,6 +40,8 @@
   const chosen = $derived(guildId === "" ? (choices.find((choice) => !choice.disabled)?.value ?? "") : guildId);
   const icon = $derived(avatarPicture(preview?.icon_url ?? null, { motion: $motion, always: true }));
 
+  $effect(() => (preview === null ? undefined : whenSteady((ready) => (steady = ready))));
+
   function reason(error: unknown): string {
     if (error instanceof ApiError) {
       if (error.status === 404) {
@@ -52,7 +56,7 @@
   }
 
   async function authorize(): Promise<void> {
-    if (target === null || preview === null || chosen === "") {
+    if (target === null || preview === null || chosen === "" || !steady) {
       return;
     }
     busy = true;
@@ -151,7 +155,7 @@
           <button
             type="button"
             class="button-primary"
-            disabled={busy || chosen === ""}
+            disabled={!steady || busy || chosen === ""}
             onclick={() => void authorize()}
             data-testid="bot-invite-authorize"
           >

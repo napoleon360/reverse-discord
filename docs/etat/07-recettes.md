@@ -1276,3 +1276,4 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - Une nouvelle portée : `OauthScope`, sa phrase dans `lib/oauth.ts`, son effet dans `api/oauth2.rs`, la fiche de parité et la documentation du portail.
 - Une route appelée par le navigateur d’un site s’ajoute à `is_open_to_every_site` ; elle ne doit jamais lire de cookie.
 - L’écran d’autorisation ne garde rien sur l’appareil et ne part que vers l’adresse rendue par le serveur.
+- **Un bouton qui donne un droit attend `whenSteady`** (`lib/steady.ts`) : la page doit être au premier plan, sans clic, depuis une seconde. Sans cela, le second clic d’un double clic fait ailleurs tombe sur « Autoriser ». Utilisé par l’écran d’autorisation, par `/bot-invite/` et par la demande d’identité d’une application lancée dans un salon vocal.

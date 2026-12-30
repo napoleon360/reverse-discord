@@ -749,6 +749,53 @@ async fn a_bad_request_stays_in_rcord_until_the_person_clicks() {
 }
 
 #[tokio::test]
+async fn an_application_that_changed_since_it_was_shown_is_read_again_before_any_agreement() {
+    let server = spawn_server("relue").await;
+    let dev = server.register("dev_j66a_relue").await;
+    let alice = server.register("alice_j66a_relue").await;
+    let site = server.site(&dev, false).await;
+    let asked = server.asked(&site, "identify");
+    let shown = async || {
+        let read = server
+            .post("/oauth2/authorize/preview", &alice, asked.clone())
+            .await;
+        json!({ "name": read["name"], "icon_url": read["icon_url"], "verified": read["verified"] })
+    };
+    let before = shown().await;
+    let path = format!("/applications/{}", site.id);
+    let renamed = Some(json!({ "name": "Banque" }));
+    server.ok(Method::PATCH, &path, &dev, renamed).await;
+    let late = server
+        .decided(&alice, asked.clone(), json!({ "shown": before }))
+        .await;
+    assert_eq!(late.status, StatusCode::FORBIDDEN, "{late:?}");
+    assert_eq!(late.json()["code"], 40183);
+    let mut promoted = shown().await;
+    promoted["verified"] = json!(true);
+    let late = server
+        .decided(&alice, asked.clone(), json!({ "shown": promoted }))
+        .await;
+    assert_eq!(late.json()["code"], 40183, "{late:?}");
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM oauth_grants")
+        .fetch_one(&server.state.db.pool)
+        .await
+        .expect("grants");
+    assert_eq!(left, 0);
+    let refusal = json!({ "shown": before, "accepted": false });
+    let refusal = server.decided(&alice, asked.clone(), refusal).await;
+    let location = refusal.json()["location"].as_str().map(str::to_string);
+    let location = location.expect("a refusal always goes through");
+    assert_eq!(
+        returned(&location, "error").as_deref(),
+        Some("access_denied")
+    );
+    let read_again = json!({ "shown": shown().await });
+    let given = server.decided(&alice, asked.clone(), read_again).await;
+    assert_eq!(given.status, StatusCode::OK, "{given:?}");
+    server.cleanup().await;
+}
+
+#[tokio::test]
 async fn a_code_serves_once_to_the_client_the_address_and_the_challenge_it_was_made_for() {
     let server = spawn_server("codes").await;
     let dev = server.register("dev_j66a_codes").await;

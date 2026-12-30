@@ -600,12 +600,18 @@ pub async fn replace_password(
     kept_token: Option<&str>,
 ) -> sqlx::Result<Option<u64>> {
     let mut tx = super::begin_immediate(pool).await?;
-    let updated =
-        sqlx::query("UPDATE users SET password_hash = ? WHERE id = ? AND deleted_at IS NULL")
-            .bind(password_hash)
-            .bind(id.as_u64() as i64)
-            .execute(&mut *tx)
-            .await?;
+    let kept = kept_token.map(super::sessions::token_hash);
+    let updated = sqlx::query(
+        "UPDATE users SET password_hash = ?1
+         WHERE id = ?2 AND deleted_at IS NULL
+           AND (?3 IS NULL OR EXISTS (SELECT 1 FROM sessions s
+                                      WHERE s.user_id = ?2 AND s.token_hash = ?3 AND s.revoked = 0))",
+    )
+    .bind(password_hash)
+    .bind(id.as_u64() as i64)
+    .bind(kept.as_deref())
+    .execute(&mut *tx)
+    .await?;
     if updated.rows_affected() != 1 {
         tx.rollback().await?;
         return Ok(None);
@@ -616,7 +622,7 @@ pub async fn replace_password(
            AND expires_at > CAST(strftime('%s', 'now') AS INTEGER)",
     )
     .bind(id.as_u64() as i64)
-    .bind(kept_token.map(super::sessions::token_hash))
+    .bind(kept)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

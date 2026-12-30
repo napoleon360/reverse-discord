@@ -297,6 +297,13 @@ pub struct AuthorizationPreview {
     pub sheltered: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownApplication {
+    pub name: String,
+    pub icon_url: Option<String>,
+    pub verified: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthorizationDecision {
     #[serde(flatten)]
@@ -305,6 +312,8 @@ pub struct AuthorizationDecision {
     pub state: Option<String>,
     pub account_id: UserId,
     pub accepted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<ShownApplication>,
     #[serde(default)]
     pub share_email: bool,
     #[serde(default)]

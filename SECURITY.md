@@ -108,6 +108,7 @@ Une application tierce s’affiche dans une iframe du client web ; elle est trai
 ## Se connecter avec rcord (J66a)
 
 - Une application reçoit seulement ce que la personne a accepté sur un écran de rcord, toujours montré, après un clic. Elle ne lit jamais de message, de conversation secrète, de mot de passe ni l’administration.
+- « Autoriser » ne répond qu’après une seconde au premier plan sans autre clic, pour qu’un double clic commencé sur un autre site n’accorde rien. Si le nom, l’image ou la marque de l’application change entre l’affichage et le clic, la demande est relue.
 - Jetons `rcord_oat_` (1 heure) et `rcord_ort_` (30 jours, usage unique), codes de 60 secondes et secrets `rcord_ocs_` : tirés au hasard sur 256 bits, gardés en empreinte SHA-256, comparés à temps constant. Rejouer un code ou un ancien jeton de rafraîchissement ferme la connexion.
 - Un jeton OAuth n’ouvre que `/api/v1/oauth2/users/@me…` ; les sessions, les robots, le gateway, la voix, les fichiers et `/metrics` le refusent. Un essai le vérifie sur la liste réelle des routes.
 - Révoquer, changer de mot de passe, suspendre ou supprimer le compte, l’application ou son propriétaire coupe les accès dans la même écriture ; un échange en cours n’en recrée aucun. Une sauvegarde restaurée n’en ramène aucun.

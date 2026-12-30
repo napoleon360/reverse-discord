@@ -9,6 +9,7 @@
   import type { AuthorizationPreview, OauthScope } from "../lib/oauth";
   import { answerSignIn, previewSignIn, refusalKind, refusalText } from "../lib/oauthApi";
   import { accountSwitcher } from "../lib/profileModal";
+  import { whenSteady } from "../lib/steady";
   import { app, selectGuild } from "../lib/store";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
@@ -25,7 +26,8 @@
   let robot = $state<InstallPreview | null>(null);
   let refused = $state<string | null>(asking === null ? "Ce lien de connexion est incomplet ou mal écrit." : null);
   let failure = $state<string | null>(null);
-  let changed = $state(false);
+  let changed = $state<"account" | "request" | null>(null);
+  let steady = $state(false);
   let retryable = $state(false);
   let shareEmail = $state(false);
   let shareGuilds = $state(false);
@@ -35,8 +37,10 @@
   let leaving = $state(false);
   let joined = $state<{ id: string; name: string } | null>(null);
   let turn = 0;
+  let reader: string | null = null;
 
   const user = $derived($app.user);
+  const holder = $derived($app.user?.id ?? null);
   const icon = $derived(avatarPicture(preview?.icon_url ?? null, { motion: $motion, always: true }));
   const face = $derived(avatarPicture(user?.avatar_url ?? null, { motion: $motion, always: true }));
   const asksRobot = $derived(has("bot"));
@@ -72,9 +76,14 @@
   );
 
   $effect(() => {
-    if (user !== null && asking !== null) {
+    if (holder !== null && asking !== null) {
       untrack(() => void load());
     }
+  });
+
+  $effect(() => {
+    steady = false;
+    return preview === null || $accountSwitcher ? undefined : whenSteady((ready) => (steady = ready));
   });
 
   function has(scope: OauthScope): boolean {
@@ -98,8 +107,10 @@
       if (mine !== turn) {
         return;
       }
-      shareEmail = read.email !== undefined && !read.sheltered;
-      shareGuilds = !read.sheltered;
+      const same = reader === read.account_id;
+      reader = read.account_id;
+      shareEmail = read.email !== undefined && !read.sheltered && (!same || shareEmail);
+      shareGuilds = !read.sheltered && (!same || shareGuilds);
       robot = bot;
       preview = read;
     } catch (error) {
@@ -111,8 +122,8 @@
 
   function explain(error: unknown): void {
     const kind = refusalKind(error);
-    if (kind === "account") {
-      changed = true;
+    if (kind === "account" || kind === "request") {
+      changed = kind;
       void load();
     } else if (kind === "unknown-site") {
       preview = null;
@@ -129,15 +140,15 @@
   }
 
   async function answer(accepted: boolean): Promise<void> {
-    if (asking === null || preview === null || busy) {
+    if (asking === null || preview === null || busy || (accepted && !steady)) {
       return;
     }
     const mine = ++turn;
     busy = true;
     failure = null;
-    changed = false;
+    changed = null;
     try {
-      const outcome = await answerSignIn(asking, preview.account_id, {
+      const outcome = await answerSignIn(asking, preview, {
         accepted,
         shareEmail: accepted && shareEmail,
         shareGuilds: accepted && shareGuilds,
@@ -197,8 +208,10 @@
           </button>
         </div>
       {/if}
-      {#if changed}
-        <p class="ui-alert warning" role="status" data-testid="oauth-changed">Le compte a changé. Relisez la demande avant de répondre.</p>
+      {#if changed !== null}
+        <p class="ui-alert warning" role="status" data-testid="oauth-changed">
+          {changed === "account" ? "Le compte a changé." : "Cette application vient de changer."} Relisez la demande avant de répondre.
+        </p>
       {/if}
       {#if refused !== null}
         <h2 id="oauth-title">Connexion impossible</h2>
@@ -351,7 +364,7 @@
             <button
               type="button"
               class="button-primary"
-              disabled={busy || leaving || (asksRobot && chosen === "")}
+              disabled={!steady || busy || leaving || (asksRobot && chosen === "")}
               onclick={() => void answer(true)}
               data-testid="oauth-accept"
             >

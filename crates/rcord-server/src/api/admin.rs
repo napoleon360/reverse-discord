@@ -510,12 +510,14 @@ pub async fn reset_password(
     throttle(&state, &admin)?;
     let owned = applications::list_for_owner(&state.db.pool, target).await?;
     let hash = hash_blocking(body.new_password).await?;
-    let ended = users::replace_password(&state.db.pool, target, &hash, None)
+    let ended = Change::of(&state, Mark::Person(target))
+        .write(users::replace_password(&state.db.pool, target, &hash, None))
         .await?
         .ok_or(AppError::NotFound)?;
+    let cut = cut_off(&state, target, &owned).await;
     security::disable(&state.db.pool, target).await?;
     devices::forget_user(&state.db.pool, target).await?;
-    let revoked_sessions = ended + cut_off(&state, target, &owned).await?;
+    let revoked_sessions = ended + cut?;
     crate::system::notify(&state, target, crate::system::Notice::PasswordReset);
     Ok(Json(RevokedSessions {
         revoked_sessions,

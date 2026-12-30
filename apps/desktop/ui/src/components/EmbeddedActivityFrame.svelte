@@ -19,6 +19,7 @@
   import type { ApprovedEntry, BridgeLayout, ContextChannel, ContextUser } from "../lib/embeddedBridge";
   import { onDispatch } from "../lib/panels";
   import { DESKTOP } from "../lib/platform";
+  import { whenSteady } from "../lib/steady";
   import { app, dmTitle, findUser } from "../lib/store";
   import { sendGatewayOp } from "../lib/sharedActions";
   import Icon from "./Icon.svelte";
@@ -49,6 +50,7 @@
   let greeted = $state(false);
   let stalled = $state(false);
   let consent = $state<Consent | null>(null);
+  let steady = $state(false);
   let granted = false;
   let loads = 0;
   let mounts = 0;
@@ -268,6 +270,8 @@
     void open();
   });
 
+  $effect(() => (consent === null ? undefined : whenSteady((ready) => (steady = ready))));
+
   onDestroy(() => {
     if (view.status === "mounted") {
       view.host.emit("closed", { reason: "left" });
@@ -300,7 +304,7 @@
         <button type="button" class="button-quiet ui-compact" data-testid="activity-consent-deny" onclick={() => consent?.settle(false)}>
           Refuser
         </button>
-        <button type="button" class="button-primary ui-compact" data-testid="activity-consent-allow" onclick={() => consent?.settle(true)}>
+        <button type="button" class="button-primary ui-compact" data-testid="activity-consent-allow" disabled={!steady} onclick={() => consent?.settle(true)}>
           Autoriser
         </button>
       </div>

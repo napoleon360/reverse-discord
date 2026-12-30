@@ -116,7 +116,7 @@ pub async fn change_password(
             Some(&token),
         ))
         .await?
-        .ok_or(AppError::NotFound)?;
+        .ok_or(AppError::Unauthorized)?;
     announce_revocation(&state, user.id, Cut::Others(user.session_id));
     let device_token = super::auth::renew_devices(&state, user.id).await?;
     crate::system::notify(

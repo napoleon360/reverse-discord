@@ -29,10 +29,10 @@ use rcord_proto::oauth::{
     AppOauthSettings, AuthorizationDecision, AuthorizationFault, AuthorizationOutcome,
     AuthorizationPreview, AuthorizationQuery, AuthorizedApp, AuthorizedReturn, OauthGuild,
     OauthMember, OauthScope, OauthScopes, OauthSecretReset, OauthTokens, OauthUser,
-    ResetOauthSecretRequest, UpdateAppOauthRequest, OAUTH_ACCESS_TTL_SECS, OAUTH_ACCOUNT_CHANGED,
-    OAUTH_ACCOUNT_CHANGED_CODE, OAUTH_AUTHORIZATIONS_UPDATE, OAUTH_GRANTS_FULL,
-    OAUTH_GRANTS_FULL_CODE, OAUTH_REDIRECTS_MAX, OAUTH_REDIRECT_MAX_CHARS, OAUTH_REDIRECT_REFUSED,
-    OAUTH_REDIRECT_REFUSED_CODE,
+    ResetOauthSecretRequest, ShownApplication, UpdateAppOauthRequest, OAUTH_ACCESS_TTL_SECS,
+    OAUTH_ACCOUNT_CHANGED, OAUTH_ACCOUNT_CHANGED_CODE, OAUTH_AUTHORIZATIONS_UPDATE,
+    OAUTH_GRANTS_FULL, OAUTH_GRANTS_FULL_CODE, OAUTH_REDIRECTS_MAX, OAUTH_REDIRECT_MAX_CHARS,
+    OAUTH_REDIRECT_REFUSED, OAUTH_REDIRECT_REFUSED_CODE,
 };
 use rcord_proto::voice::constant_time_eq;
 use rcord_proto::{Permissions, ProtoError};
@@ -372,6 +372,14 @@ fn location(uri: &str, fields: &[(&str, &str)]) -> AppResult<String> {
     Ok(url.into())
 }
 
+fn as_shown(client: &Client) -> ShownApplication {
+    ShownApplication {
+        name: client.name.clone(),
+        icon_url: client.icon_url.clone(),
+        verified: client.verified,
+    }
+}
+
 fn consented(asked: OauthScopes, decision: &AuthorizationDecision) -> OauthScopes {
     let mut scopes = asked.within(OauthScopes::PERSONAL);
     if !decision.share_email {
@@ -404,6 +412,13 @@ pub async fn decide(
         return Err(AppError::BadRequest("state is too long".into()));
     }
     let demand = read_demand(&state, &decision.request).await?;
+    let read_as_it_is = decision
+        .shown
+        .as_ref()
+        .is_none_or(|shown| *shown == as_shown(&demand.client));
+    if decision.accepted && !read_as_it_is {
+        return Err(settings_changed());
+    }
     let issuer = issuer(&state, &headers);
     let mut fields: Vec<(&str, &str)> = Vec::new();
     if let Some(state) = decision.state.as_deref() {
@@ -657,19 +672,16 @@ async fn trade_code(state: &AppState, client: &Client, sent: &Sent) -> OauthResu
         },
         now: now(),
     };
-    finished(
-        state,
-        oauth::exchange(&state.db.pool, &exchange).await?,
-        tokens,
-    )
+    let exchanged = oauth::exchange(&state.db.pool, &exchange).await?;
+    if let Exchanged::Issued { user_id, .. } = exchanged {
+        announce(state, user_id);
+    }
+    finished(state, exchanged, tokens)
 }
 
 fn finished(state: &AppState, exchanged: Exchanged, tokens: FreshTokens) -> OauthResult<Response> {
     match exchanged {
-        Exchanged::Issued { user_id, scopes } => {
-            announce(state, user_id);
-            Ok(granted(tokens, scopes))
-        }
+        Exchanged::Issued { scopes, .. } => Ok(granted(tokens, scopes)),
         Exchanged::BeyondTheAgreement => Err(OauthError::new(
             axum::http::StatusCode::BAD_REQUEST,
             "invalid_scope",

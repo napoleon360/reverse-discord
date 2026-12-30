@@ -71,6 +71,7 @@ export const CHALLENGE_PLACEHOLDER = "DEFI_PKCE_DE_VOTRE_SITE";
 export const STATE_PLACEHOLDER = "VALEUR_ALEATOIRE_DE_VOTRE_SITE";
 
 const STATE_CHARS = 1_024;
+const NAMED_PERMISSIONS = BigInt(PERMISSION_FLAGS.reduce((all, flag) => all | flag.bit, 0));
 const READ_ONCE = [
   "client_id",
   "redirect_uri",
@@ -154,7 +155,7 @@ export function readRequest(search: string): SignInRequest | null {
     state,
     guildId,
     onlyThatGuild: guildId !== null && read("disable_guild_select") === "true",
-    permissions: /^\d{1,16}$/.test(permissions) ? Number(permissions) : 0,
+    permissions: /^\d{1,20}$/.test(permissions) ? Number(BigInt(permissions) & NAMED_PERMISSIONS) : 0,
   };
 }
 

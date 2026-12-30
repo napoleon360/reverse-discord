@@ -53,6 +53,7 @@ Marques : **identique**, **adapté à rcord** (avec la raison), **non fait** (av
 | Nom, icône et badge de l'application, compte connecté, changement de compte | Idem | identique |
 | Droits demandés en langage courant, et ce que l'application ne pourra pas faire | Idem, toujours visibles sans clic | identique |
 | Adresse de retour | Adresse complète et domaine en grand, en forme `xn--` s'il contient des lettres étrangères | adapté à rcord : la personne reconnaît le site avant d'accepter |
+| Bouton d'accord | « Autoriser » attend une seconde au premier plan, sans autre clic ; une application renommée ou modifiée entre-temps est relue | adapté à rcord : un double clic fait ailleurs n'accorde rien |
 | Droits accordés en bloc | L'adresse e-mail et la liste des serveurs se décochent | adapté à rcord : vie privée |
 | Compte de mineur | Ces deux droits sont décochés et verrouillés ; le site reçoit la même réponse que pour un refus | adapté à rcord : le site ne doit pas apprendre que le compte est protégé |
 | Personne non connectée : connexion puis retour à la demande | Idem | identique |

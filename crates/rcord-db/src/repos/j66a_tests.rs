@@ -1,6 +1,6 @@
 use super::j61a_tests::{opened, scratch, up_to};
 use super::oauth::{self, Agreed, Agreement, CodeExchange, Exchanged, Issued, Renewal, Saved};
-use super::{safety, users};
+use super::{safety, sessions, users};
 use crate::Db;
 use rcord_proto::ids::{ApplicationId, SessionId, Snowflake, UserId};
 use rcord_proto::oauth::{
@@ -197,6 +197,29 @@ async fn an_answer_sent_from_a_closed_session_or_to_a_closed_client_gives_nothin
         Agreed::UnknownClient
     );
     assert_eq!(count(&db.pool, "oauth_grants").await, 0);
+}
+
+#[tokio::test]
+async fn a_password_change_still_under_way_never_undoes_a_reset() {
+    let db = seeded().await;
+    sqlx::query("UPDATE sessions SET token_hash = ?")
+        .bind(sessions::token_hash("jeton"))
+        .execute(&db.pool)
+        .await
+        .expect("session");
+    for (hash, kept, ended) in [
+        ("choisi", Some("jeton"), Some(0)),
+        ("inconnu", Some("autre"), None),
+        ("refait", None, Some(1)),
+        ("en retard", Some("jeton"), None),
+    ] {
+        let replaced = users::replace_password(&db.pool, ALICE, hash, kept)
+            .await
+            .expect("password");
+        assert_eq!(replaced, ended, "{hash}");
+    }
+    let held = users::password_hash(&db.pool, ALICE).await.expect("hash");
+    assert_eq!(held.as_deref(), Some("refait"));
 }
 
 #[tokio::test]
