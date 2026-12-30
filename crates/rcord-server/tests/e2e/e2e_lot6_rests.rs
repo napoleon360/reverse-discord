@@ -293,6 +293,22 @@ impl TestServer {
         assert!(status.is_success(), "{status} {answer}");
     }
 
+    async fn robot(&self, owner: &Account, guild: Snowflake) -> Account {
+        let body = json!({ "name": "Lecteur", "description": "Lit un salon" });
+        let created = self.post("/applications", owner, body).await;
+        let application = &created["application"];
+        let token = created["token"].as_str().expect("bot token").to_string();
+        let robot = Account {
+            authorization: format!("Bot {token}"),
+            identify: token,
+            id: id_of(&application["bot"]["id"]),
+        };
+        let path = format!("/applications/{}/install", id_of(&application["id"]));
+        let body = json!({ "guild_id": guild, "permissions": Permissions::VIEW_CHANNEL });
+        self.post(&path, owner, body).await;
+        robot
+    }
+
     async fn webhook(&self, owner: &Account, guild: Snowflake, room: Snowflake) -> Snowflake {
         let body = json!({ "channel_id": room, "name": "Relais" });
         let created = self
@@ -549,6 +565,70 @@ async fn a_room_that_becomes_adult_during_a_pass_is_neither_sent_nor_written() {
 }
 
 #[tokio::test]
+async fn a_room_that_is_no_longer_adult_keeps_its_past_whatever_the_order() {
+    let server = spawn_server("ordre").await;
+    let (ai, address) = FakeAi::start().await;
+    let owner = server.adult("owner_lot6_ordre").await;
+    let guild = server.guild(&owner, &[]).await;
+    let quiet = server.room(&owner, guild, "discret").await;
+    let paused = server.room(&owner, guild, "pause").await;
+    server.summarized(&owner, guild, &address).await;
+    for (room, word) in [(quiet, "intime"), (paused, "prive")] {
+        server.mark(&owner, room, true).await;
+        server.talk(&owner, room, word).await;
+    }
+
+    let path = format!("/channels/{quiet}");
+    server
+        .patch(&path, &owner, json!({ "summaries_disabled": true }))
+        .await;
+    server.mark(&owner, quiet, false).await;
+    server
+        .patch(&path, &owner, json!({ "summaries_disabled": false }))
+        .await;
+    assert_eq!(server.pass().await, 0);
+
+    let path = format!("/guilds/{guild}/summaries");
+    server
+        .patch(&path, &owner, json!({ "enabled": false }))
+        .await;
+    server.mark(&owner, paused, false).await;
+    server
+        .patch(&path, &owner, json!({ "enabled": true }))
+        .await;
+    assert_eq!(server.pass().await, 0);
+    assert_eq!(ai.calls(), 0, "nothing said in an adult room is sent later");
+
+    for (room, word) in [(quiet, "marche"), (paused, "jardin")] {
+        server.talk(&owner, room, word).await;
+    }
+    assert_eq!(server.pass().await, 2);
+    assert!(ai.read("marche") && ai.read("jardin"));
+
+    let robot = server.robot(&owner, guild).await;
+    let ordinary = server.room(&owner, guild, "ordinaire").await;
+    let path = format!("/channels/{quiet}");
+    let shown = server.get(&path, &robot).await;
+    assert_eq!(shown["name"], "discret");
+    let history = server.get(&format!("{path}/messages"), &owner).await;
+    let last = history
+        .as_array()
+        .expect("history")
+        .iter()
+        .filter(|said| said["content"].as_str().expect("text").contains("intime"))
+        .map(|said| id_of(&said["id"]))
+        .max_by_key(|id| id.as_u64())
+        .expect("what was said before");
+    assert_eq!(id_of(&shown["adult_until"]), last);
+    for (path, account) in [(path, &owner), (format!("/channels/{ordinary}"), &robot)] {
+        let shown = server.get(&path, account).await;
+        assert!(shown["adult_until"].is_null(), "{shown}");
+    }
+    assert!(!ai.read("intime") && !ai.read("prive"));
+    server.cleanup().await;
+}
+
+#[tokio::test]
 async fn twenty_deletions_pass_in_a_row_and_the_next_one_waits_without_harm() {
     let server = spawn_server("suppressions").await;
     let owner = server.register("owner_lot6_suppr").await;
@@ -616,6 +696,16 @@ async fn twenty_deletions_pass_in_a_row_and_the_next_one_waits_without_harm() {
     server.erase_until_paced(&others, &second).await;
     let (after, _, _) = server.erase(&unseen, &second).await;
     assert_eq!(after, before, "a full count tells nothing of a hidden room");
+    let changes = format!("role-change:{}", second.id);
+    let minute = Duration::from_secs(60);
+    while server.state.throttle(&changes, 60, minute).is_ok() {}
+    let seen = others.last().expect("a room that stays");
+    let (hurried, _, answer) = server.erase(seen, &second).await;
+    assert_eq!(hurried, StatusCode::TOO_MANY_REQUESTS);
+    assert_ne!(answer["code"], PACED, "{answer}");
+    let absent = server.erase("/channels/1", &second).await;
+    assert_eq!(absent.0, StatusCode::NOT_FOUND);
+    assert_eq!(server.erase(&unseen, &second).await, absent);
 
     tokio::time::sleep(Duration::from_secs(wait)).await;
     let (status, _, answer) = server.erase(held, &owner).await;

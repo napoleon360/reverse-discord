@@ -966,8 +966,9 @@ pub(super) async fn require_sight(
 pub(super) async fn managed_or_owned(
     state: &AppState,
     channel_id: u64,
-    user_id: UserId,
+    caller: &Caller,
 ) -> AppResult<(Channel, bool)> {
+    let user_id = caller.id;
     let channel = channels::get(&state.db.pool, ChannelId::from_u64(channel_id))
         .await?
         .ok_or(AppError::NotFound)?;
@@ -981,6 +982,7 @@ pub(super) async fn managed_or_owned(
     .await
     {
         Ok(()) => {
+            require_sight(state, caller, &channel).await?;
             throttle_changes(state, user_id)?;
             Ok((channel, false))
         }

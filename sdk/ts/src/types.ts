@@ -79,6 +79,7 @@ export interface Channel {
   summaries_disabled?: boolean;
   voice_encrypted?: boolean;
   nsfw?: boolean;
+  adult_until?: Snowflake;
   public_web?: boolean;
   permission_overwrites?: PermissionOverwrite[];
 }

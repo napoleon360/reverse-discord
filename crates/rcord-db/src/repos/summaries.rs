@@ -318,11 +318,20 @@ async fn close_adult_rooms(
     connection: &mut SqliteConnection,
     guild: i64,
 ) -> sqlx::Result<Vec<ChannelId>> {
-    let cleared = sqlx::query_as::<_, (i64,)>(
-        "DELETE FROM channel_summaries
-         WHERE channel_id IN (SELECT id FROM channels WHERE guild_id = ? AND nsfw = 1)
-         RETURNING channel_id",
+    let (dated,) = sqlx::query_as::<_, (bool,)>(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('channels') WHERE name = 'adult_until')",
     )
+    .fetch_one(&mut *connection)
+    .await?;
+    let past = if dated { "c.adult_until" } else { "0" };
+    let cleared = sqlx::query_as::<_, (i64,)>(&format!(
+        "DELETE FROM channel_summaries
+         WHERE guild_id = ? AND EXISTS (
+             SELECT 1 FROM channels c WHERE c.id = channel_summaries.channel_id
+                 AND (c.nsfw = 1 OR channel_summaries.first_message_id <= {past})
+         )
+         RETURNING channel_id"
+    ))
     .bind(guild)
     .fetch_all(&mut *connection)
     .await?
@@ -416,7 +425,7 @@ pub async fn channel_settled(
 
 pub async fn candidates(pool: &SqlitePool, limit: i64) -> sqlx::Result<Vec<Candidate>> {
     let rows = sqlx::query_as::<_, (i64, i64, i64)>(&format!(
-        "SELECT c.guild_id, c.id, COALESCE(k.last_message_id, 0)
+        "SELECT c.guild_id, c.id, MAX(COALESCE(k.last_message_id, 0), c.adult_until)
          FROM channels c
          JOIN guilds g ON g.id = c.guild_id
          LEFT JOIN channel_summary_cursors k ON k.channel_id = c.id
@@ -425,7 +434,8 @@ pub async fn candidates(pool: &SqlitePool, limit: i64) -> sqlx::Result<Vec<Candi
            AND EXISTS (
                SELECT 1 FROM messages m
                WHERE m.channel_id = c.id AND m.thread_id IS NULL AND m.deleted = 0
-                 AND m.id > COALESCE(k.last_message_id, 0) AND {NOT_AN_ALERT}
+                 AND m.id > MAX(COALESCE(k.last_message_id, 0), c.adult_until)
+                 AND {NOT_AN_ALERT}
            )
          ORDER BY c.id
          LIMIT ?"

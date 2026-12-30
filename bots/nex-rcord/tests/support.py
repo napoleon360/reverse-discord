@@ -106,6 +106,7 @@ class FakeGuilds:
         self.histories: dict[str, list[HistoryMessage]] = {}
         self.created: int = 0
         self.banners: dict[str, str] = {}
+        self.adult_until: dict[str, int] = {}
 
     @property
     def bot_id(self) -> str:
@@ -113,6 +114,10 @@ class FakeGuilds:
 
     def adults_only(self, *channel_ids: str) -> None:
         self.channel_list = [dataclasses.replace(entry, nsfw=entry.channel_id in channel_ids) for entry in self.channel_list]
+
+    async def ordinary_after(self, channel_id: str) -> int | None:
+        room = next((entry for entry in self.channel_list if entry.channel_id == channel_id), None)
+        return None if room is None or room.nsfw else self.adult_until.get(channel_id, 0)
 
     async def guild_name(self, guild_id: str) -> str:
         return "Café des modos"

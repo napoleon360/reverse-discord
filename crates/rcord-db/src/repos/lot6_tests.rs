@@ -1,7 +1,7 @@
 use super::admission::Entry;
 use super::j61a_tests::{opened, scratch, up_to};
 use super::summaries::{self, AdultSwitch, Generated, SourceMessage, StoreOutcome};
-use super::{guilds, moderation};
+use super::{channels, guilds, moderation};
 use crate::Db;
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, Snowflake, UserId};
 use sqlx::SqlitePool;
@@ -100,7 +100,7 @@ async fn the_migration_erases_only_the_summaries_of_adult_rooms_and_leaves_the_b
     assert!(!summaries::close_adult_rooms_in(&path)
         .await
         .expect("older base"));
-    up_to(84).run(&pool).await.expect("0084");
+    up_to(85).run(&pool).await.expect("0085");
     assert_eq!(list(&pool, "SELECT id FROM channel_summaries").await, [500]);
     assert_eq!(
         list(&pool, "SELECT summary_id FROM channel_summary_reports").await,
@@ -224,6 +224,117 @@ async fn two_changes_of_one_room_settle_on_its_last_state_in_any_order() {
     assert!(!settled(pool, ORDINARY, 150).await);
     assert_eq!(cursor(pool, ORDINARY).await, CLOSED);
     assert_eq!(list(pool, "SELECT id FROM channel_summaries").await, [501]);
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Gesture {
+    Adult(bool),
+    Quiet(bool),
+    Spoiler(bool),
+    Guild(bool),
+}
+
+async fn done(pool: &SqlitePool, gesture: Gesture) {
+    let mut room = channels::get(pool, ADULT)
+        .await
+        .expect("room")
+        .expect("known");
+    match gesture {
+        Gesture::Adult(on) => room.nsfw = on,
+        Gesture::Quiet(on) => room.summaries_disabled = on,
+        Gesture::Spoiler(on) => room.default_spoiler = on,
+        Gesture::Guild(on) => {
+            summaries::set_guild_enabled(pool, GUILD, on, 0, NOW)
+                .await
+                .expect("guild switch");
+            return;
+        }
+    }
+    assert!(channels::update(pool, &room).await.expect("updated"));
+    let from_now = matches!(gesture, Gesture::Adult(_));
+    settled(pool, ADULT, if from_now { 201 } else { 0 }).await;
+}
+
+#[tokio::test]
+async fn a_room_that_is_no_longer_adult_never_gives_its_past_in_any_order_of_gestures() {
+    use Gesture::{Adult, Guild, Quiet, Spoiler};
+    let orders: [&[Gesture]; 9] = [
+        &[Adult(false)],
+        &[Quiet(true), Adult(false), Quiet(false)],
+        &[Spoiler(true), Adult(false), Spoiler(false)],
+        &[Guild(false), Adult(false), Guild(true)],
+        &[Adult(false), Guild(false), Guild(true)],
+        &[Adult(false), Quiet(true), Quiet(false)],
+        &[Adult(false), Adult(true), Adult(false)],
+        &[
+            Guild(false),
+            Adult(false),
+            Adult(true),
+            Adult(false),
+            Guild(true),
+        ],
+        &[
+            Quiet(true),
+            Guild(false),
+            Adult(false),
+            Quiet(false),
+            Guild(true),
+        ],
+    ];
+    for order in orders {
+        let db = seeded().await;
+        let pool = &db.pool;
+        assert!(!settled(pool, ADULT, 0).await);
+        for gesture in order {
+            done(pool, *gesture).await;
+        }
+        let asked = |found: Vec<summaries::Candidate>| {
+            found
+                .into_iter()
+                .find(|candidate| candidate.channel_id == ADULT)
+        };
+        let found = summaries::candidates(pool, 10).await.expect("candidates");
+        assert_eq!(asked(found), None, "{order:?}");
+        let until = channels::adult_until(pool, ADULT).await.expect("mark");
+        assert_eq!(until, Some(MessageId::from_u64(201)), "{order:?}");
+        run(
+            pool,
+            "INSERT INTO messages (id, channel_id, author_id, content) VALUES (300, 21, 1, 'cinq')",
+        )
+        .await;
+        let found = summaries::candidates(pool, 10).await.expect("candidates");
+        let candidate = asked(found).unwrap_or_else(|| panic!("{order:?}"));
+        let told = summaries::pending(pool, ADULT, candidate.cursor, 10)
+            .await
+            .expect("pending");
+        let told: Vec<u64> = told.iter().map(|message| message.id.as_u64()).collect();
+        assert_eq!(told, [300], "{order:?}");
+    }
+}
+
+#[tokio::test]
+async fn closing_the_box_also_erases_what_was_written_before_a_room_stopped_being_adult() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    let AdultSwitch::Changed { settings, .. } = switched(pool, true, 0, 199).await else {
+        panic!("the box is turned on");
+    };
+    let told = covered(pool, ADULT, 200).await;
+    let print = summaries::fingerprint(&told);
+    summaries::store(pool, &generated(502, ADULT, &told), print)
+        .await
+        .expect("stored");
+    done(pool, Gesture::Adult(false)).await;
+    assert_eq!(
+        list(pool, "SELECT id FROM channel_summaries ORDER BY id").await,
+        [500, 502]
+    );
+    let AdultSwitch::Changed { cleared, .. } = switched(pool, false, settings.updated_at, 0).await
+    else {
+        panic!("the box is turned off");
+    };
+    assert_eq!(cleared, [ADULT]);
+    assert_eq!(list(pool, "SELECT id FROM channel_summaries").await, [500]);
 }
 
 #[tokio::test]

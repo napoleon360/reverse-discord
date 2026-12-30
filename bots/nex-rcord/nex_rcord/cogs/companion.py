@@ -11,7 +11,7 @@ from rcord_bot import ForbiddenError, Permissions, RcordApiError
 from rcord_bot.builders import ActionRowBuilder, EmbedBuilder
 from rcord_bot.models import Message
 
-from ..core.ai import ASK_MAX_CHARS, ASK_PROMPT, RECAP_PROMPT, AiUnavailable, Answer, Engine, consult, engine_external, engine_from, post_pinned
+from ..core.ai import AI_PAUSES, ASK_MAX_CHARS, ASK_PROMPT, RECAP_PROMPT, AiUnavailable, Answer, Engine, consult, engine_external, engine_from, post_pinned
 from ..core.commands import Args, Command, Context, Param
 from ..core.community import ZoneBook
 from ..core.community_store import CommunityStore
@@ -42,6 +42,7 @@ FLUSH_EVERY: Final = 60.0
 PURGE_EVERY: Final = 3600.0
 ASK_PER_MINUTE: Final = 5
 ASK_WINDOW: Final = 60
+NEVER_ASKED: Final = frozenset(("missing", "disabled", "recap_adult", *AI_PAUSES))
 MANAGE_GUILD: Final = Permissions.MANAGE_GUILD
 RECAP_CHOICES: Final = tuple(str(count) for count in RECAP_COUNTS)
 NOTICE_SECONDS_MIN: Final = 5
@@ -402,6 +403,10 @@ class CompanionCog:
         recent.append(now)
         self.asked[user_id] = recent
 
+    def give_back(self, user_id: str, reason: str) -> None:
+        if reason in NEVER_ASKED and self.asked.get(user_id):
+            self.asked[user_id].pop()
+
     async def slash_ask(self, ctx: Context, args: Args) -> None:
         question = (args.text("question") or "").strip()
         if not question:
@@ -413,6 +418,7 @@ class CompanionCog:
         try:
             answer = await self.ask_engine(ASK_PROMPT, question[:ASK_MAX_CHARS], allow_external=True)
         except AiUnavailable as error:
+            self.give_back(ctx.author_id, error.reason)
             await ctx.show(Panel([self.unavailable(ctx.t, error.reason)]), ephemeral=private)
             return
         external = self.host.external_ai
@@ -421,12 +427,12 @@ class CompanionCog:
         embed = self.companion_card(f"{ASK_EMOJI} {ctx.t('companion.ask_title')}", answer.text, [Field(ctx.t("companion.field_question"), clip(question, 200))], footer=footer)
         await ctx.answer("", embeds=[embed], ephemeral=private, allowed=AllowedMentions.nobody())
 
-    async def open_to_ai(self, guild_id: str, channel_id: str) -> bool:
+    async def open_to_ai(self, channel_id: str, fetched: list[Message]) -> list[Message]:
         try:
-            listed = await self.guilds.channels(guild_id)
+            since = await self.guilds.ordinary_after(channel_id)
         except RcordApiError:
-            return False
-        return any(entry.channel_id == channel_id and not entry.nsfw for entry in listed)
+            return []
+        return [] if since is None else [entry for entry in fetched if int(entry["id"]) > since]
 
     async def slash_recap(self, ctx: Context, args: Args) -> None:
         count = int(args.text("nombre") or RECAP_CHOICES[1])
@@ -460,16 +466,19 @@ class CompanionCog:
         start = f"[{ctx.t('companion.jump')}]({self.link(ctx.guild_id, ctx.channel_id, digest.first)})" if digest.first else "—"
         description = ctx.t("companion.recap_text", count=digest.messages, channel=f"<#{ctx.channel_id}>", start=start)
         embeds = [self.companion_card(f"{RECAP_EMOJI} {ctx.t('companion.recap_title')}", description, fields)]
-        if wants_ai and not await self.open_to_ai(ctx.guild_id, ctx.channel_id):
+        names = {entry.user_id: entry.display_name or entry.username for entry in await self.guilds.roster(ctx.guild_id)} if wants_ai else {}
+        told = await self.open_to_ai(ctx.channel_id, fetched) if wants_ai else []
+        if wants_ai and not told:
+            self.give_back(ctx.author_id, "recap_adult")
             embeds.append(self.unavailable(ctx.t, "recap_adult"))
         elif wants_ai:
-            names = {entry.user_id: entry.display_name or entry.username for entry in await self.guilds.roster(ctx.guild_id)}
             try:
-                answer = await self.ask_engine(RECAP_PROMPT, transcript(fetched, names))
+                answer = await self.ask_engine(RECAP_PROMPT, transcript(told, names))
                 source = ctx.t("companion.recap_footer_relay" if answer.relayed else "companion.ask_footer")
                 footer = f"{ctx.t('companion.ask_truncated')} {source}" if answer.truncated else source
                 embeds.append(self.companion_card(f"{ASK_EMOJI} {ctx.t('companion.recap_ai_title')}", answer.text, footer=footer))
             except AiUnavailable as error:
+                self.give_back(ctx.author_id, error.reason)
                 local_only = self.host.external_ai is not None and error.reason in ("missing", "disabled")
                 embeds.append(self.unavailable(ctx.t, "recap_local" if local_only else error.reason))
         await ctx.show(Panel(embeds))

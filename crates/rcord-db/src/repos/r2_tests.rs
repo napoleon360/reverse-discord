@@ -277,7 +277,9 @@ async fn an_update_erases_the_notes_of_secret_reminders_from_a_copy_and_changes_
             let row = row.replace("'sujet périmé'|'résumé périmé'", "'-'|'-'");
             if row.starts_with("roles: ") {
                 format!("{row}|NULL|'solid'")
-            } else if ["channels: ", "attachments: ", "messages: "]
+            } else if row.starts_with("channels: ") {
+                format!("{row}|0|0")
+            } else if ["attachments: ", "messages: "]
                 .iter()
                 .any(|table| row.starts_with(table))
             {

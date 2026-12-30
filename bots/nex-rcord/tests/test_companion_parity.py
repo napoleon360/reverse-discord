@@ -553,14 +553,15 @@ class Commands(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_ai_recap_never_reads_an_adult_room(self) -> None:
         async def messages(channel_id: str, *, around: str | None = None, before: str | None = None, after: str | None = None, limit: int | None = None) -> list[dict[str, object]]:
-            return [{"id": "80001", "channel_id": channel_id, "author_id": MEMBER, "content": "propos entre adultes"}]
+            return [{"id": str(entry), "channel_id": channel_id, "author_id": MEMBER, "content": content} for entry, content in said]
 
         async def official_ai() -> dict[str, object]:
             return {"enabled": True, "endpoint": "http://127.0.0.1:11434", "model": "mistral"}
 
-        async def unreadable(guild_id: str) -> list[ChannelInfo]:
+        async def unreadable(channel_id: str) -> int | None:
             raise RcordApiError(503, None, "unavailable")
 
+        said = [(80_001, "propos entre adultes")]
         posted: list[bytes] = []
 
         def poster(target: Engine, address: str, body: bytes) -> bytes:
@@ -570,19 +571,24 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         setattr(self.panels.bot.api, "messages", messages)
         setattr(self.panels.bot.api, "official_ai", official_ai)
         cog_of(self.panels, ("recap",)).poster = poster
-        listed = self.world.guilds.channels
+        known = self.world.guilds.ordinary_after
         everything = {entry.channel_id for entry in self.world.guilds.channel_list}
-        for adult, reader in ((everything, listed), (set[str](), unreadable)):
+        for adult, until, reader in ((everything, 0, known), (set[str](), 80_001, known), (set[str](), 0, unreadable)):
             self.world.guilds.adults_only(*adult)
-            setattr(self.world.guilds, "channels", reader)
+            self.world.guilds.adult_until[CHANNEL] = until
+            setattr(self.world.guilds, "ordinary_after", reader)
             reply = await self.panels.slash(MEMBER, "recap", nombre="20", ia=True)
             self.assertIn("ne sont jamais envoyés à l’IA", reply.text)
             self.assertIn("Résumé", reply.text)
             self.world.clock.advance(61)
         self.assertEqual(posted, [])
-        setattr(self.world.guilds, "channels", listed)
+        setattr(self.world.guilds, "ordinary_after", known)
+        self.world.guilds.adult_until[CHANNEL] = 80_001
+        said.append((80_002, "propos de tous les jours"))
         await self.panels.slash(MEMBER, "recap", nombre="20", ia=True)
         self.assertEqual(len(posted), 1)
+        self.assertIn("propos de tous les jours", posted[0].decode())
+        self.assertNotIn("entre adultes", posted[0].decode())
 
     async def test_e10_zero_duration_is_refused(self) -> None:
         reply = await self.panels.slash(MEMBER, "afk activer", raison="Pause", duree="0m")
@@ -797,9 +803,10 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         setattr(self.panels.bot.api, "official_ai", disabled)
         reply = await self.panels.dm_slash(MEMBER, "ask", question="Quelle heure est-il ?")
         self.assertIn("instance-ai", reply.text)
-        self.world.clock.advance(61)
-        guild = await self.panels.slash(MEMBER, "ask", question="Quelle heure est-il ?")
-        self.assertIn("instance-ai", guild.text)
+        for _ in range(7):
+            self.world.clock.advance(5)
+            guild = await self.panels.slash(MEMBER, "ask", question="Quelle heure est-il ?")
+            self.assertIn("instance-ai", guild.text)
 
     async def test_the_diagnostic_reports_companion_problems(self) -> None:
         async def refused() -> dict[str, object]:

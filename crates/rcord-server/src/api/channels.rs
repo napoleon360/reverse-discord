@@ -17,7 +17,7 @@ use rcord_proto::gateway::{
     ChannelDeleteEvent, ChannelPermissionsSyncEvent, CHANNEL_CREATE, CHANNEL_DELETE,
     CHANNEL_PERMISSIONS_SYNC, CHANNEL_UPDATE,
 };
-use rcord_proto::ids::{ChannelId, GuildId, UserId};
+use rcord_proto::ids::{ChannelId, GuildId, MessageId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{
     Channel, ChannelPlacement, ChannelType, CreateChannelRequest, UpdateChannelRequest,
@@ -526,13 +526,29 @@ pub async fn create(
     Ok(Json(ch))
 }
 
+#[derive(serde::Serialize)]
+pub struct ShownChannel {
+    #[serde(flatten)]
+    channel: Channel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    adult_until: Option<MessageId>,
+}
+
 pub async fn show(
     State(state): State<AppState>,
     user: Caller,
     Path(channel_id): Path<u64>,
-) -> AppResult<Json<Channel>> {
+) -> AppResult<Json<ShownChannel>> {
     let channel = super::roles::listed_channel(&state, channel_id, user.id).await?;
-    Ok(Json(with_overwrites(&state, channel).await?))
+    let adult_until = if user.is_bot() {
+        channels::adult_until(&state.db.pool, channel.id).await?
+    } else {
+        None
+    };
+    Ok(Json(ShownChannel {
+        channel: with_overwrites(&state, channel).await?,
+        adult_until,
+    }))
 }
 
 static CHANNEL_TURNS: [tokio::sync::Mutex<()>; CHANNEL_TURN_STRIPES] =
@@ -550,7 +566,7 @@ pub async fn update(
     Path(channel_id): Path<u64>,
     Json(body): Json<UpdateChannelRequest>,
 ) -> AppResult<Json<Channel>> {
-    let (known, owner_only) = managed_or_owned(&state, channel_id, user.id).await?;
+    let (known, owner_only) = managed_or_owned(&state, channel_id, &user).await?;
     let turn = channel_turn(known.guild_id).await;
     let current = channels::get(&state.db.pool, known.id)
         .await?
@@ -678,7 +694,7 @@ pub async fn remove(
     user: Caller,
     Path(channel_id): Path<u64>,
 ) -> AppResult<&'static str> {
-    let (channel, _) = managed_or_owned(&state, channel_id, user.id).await?;
+    let (channel, _) = managed_or_owned(&state, channel_id, &user).await?;
     super::roles::require_sight(&state, &user, &channel).await?;
     let seen = witnesses(&state, &channel).await?;
     let change = Change::of(&state, Mark::Guild(channel.guild_id));

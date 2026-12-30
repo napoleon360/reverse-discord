@@ -469,9 +469,8 @@ pub async fn approve(
     tx.commit().await?;
     Ok(match entry {
         Entry::Joined => Verdict::Approved(user_id),
-        Entry::Already | Entry::ApplicationRequired | Entry::Banned => {
-            Verdict::AlreadyMember(user_id)
-        }
+        Entry::Already | Entry::ApplicationRequired => Verdict::AlreadyMember(user_id),
+        Entry::Banned => Verdict::Unavailable,
     })
 }
 

@@ -106,6 +106,7 @@ class Channel(TypedDict):
     summaries_disabled: NotRequired[bool]
     voice_encrypted: NotRequired[bool]
     nsfw: NotRequired[bool]
+    adult_until: NotRequired[Snowflake]
     public_web: NotRequired[bool]
     permission_overwrites: NotRequired[list[PermissionOverwrite]]
 

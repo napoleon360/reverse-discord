@@ -186,10 +186,10 @@ async fn migration_0069_adds_the_withdrawal_mark_and_keeps_published_mods() {
         .await
         .expect("migration 0069 on a 0068 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 84);
+    assert_eq!(crate::pool::latest_migration(), 85);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        84
+        85
     );
     let kept = repo::get(pool, Snowflake::from_u64(10))
         .await
