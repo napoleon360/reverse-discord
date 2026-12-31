@@ -10,6 +10,7 @@ use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
@@ -37,6 +38,7 @@ const PASSWORD: &str = "j67b correct horse battery";
 const TOTP_KEY: &str = "j67b sharding administrator totp sealing key 0123456789abcdef";
 const TOO_MANY_SESSIONS: u16 = 4014;
 const BACKOFF: u16 = 4013;
+const SESSION_LATE: u16 = 4010;
 const SHARD_REFUSED: u16 = 4015;
 const SHARD_REPLACED: u16 = 4016;
 const SHARD_CONFLICT: u16 = 4017;
@@ -828,10 +830,532 @@ async fn a_replaced_session_cannot_come_back() {
         .resume(&bot, &old.session(), old.seq)
         .await
         .expect("an answer");
-    back.rejected().await;
+    let (code, reason) = back.closing().await;
+    assert_eq!(code, SHARD_REPLACED, "{reason}");
     server.says(&alice, &homes[0], "encore").await;
     new.message("encore").await;
     assert_eq!(new.contents("encore").len(), 1);
+}
+
+#[tokio::test]
+async fn of_two_copies_the_one_that_comes_back_does_not_chase_the_one_that_runs() {
+    let server = spawn_server(16).await;
+    let alice = server.register("alice_copies").await;
+    let bot = server.application(&alice, "Copies").await;
+    let homes = server.homes(&alice, &bot, 2).await;
+    let first = server.shard(&bot, 1, 2).await;
+    let (lost, seq) = (first.session(), first.seq);
+    first.leave().await;
+    server.gone(&bot, Shard { id: 1, count: 2 }).await;
+    let mut second = server.shard(&bot, 1, 2).await;
+    for _ in 0..3 {
+        let mut back = server.resume(&bot, &lost, seq).await.expect("an answer");
+        assert_eq!(back.closing().await.0, SHARD_REPLACED);
+    }
+    server.says(&alice, &homes[1], "une seule copie").await;
+    second.message("une seule copie").await;
+    let (running, last) = (second.session(), second.seq);
+    second.leave().await;
+    server.gone(&bot, Shard { id: 1, count: 2 }).await;
+    let mut alone = server.resume(&bot, &lost, seq).await.expect("an answer");
+    alone.rejected().await;
+    alone.seq = 0;
+    alone
+        .send(
+            OP_IDENTIFY,
+            json!({ "token": bot.account.token, "shard": [1, 2] }),
+        )
+        .await;
+    alone.event("READY", |_| true).await;
+    let mut late = server
+        .resume(&bot, &running, last)
+        .await
+        .expect("an answer");
+    assert_eq!(late.closing().await.0, SHARD_REPLACED);
+    server.says(&alice, &homes[1], "la derniere").await;
+    alone.message("la derniere").await;
+}
+
+#[tokio::test]
+async fn a_connection_resumed_before_the_old_one_falls_keeps_presence_and_voice() {
+    for shard in [None, Some([0, 1])] {
+        let server = spawn_server(16).await;
+        let alice = server.register("alice_relais_seul").await;
+        let bot = server.application(&alice, "Relais seul").await;
+        let homes = server.homes(&alice, &bot, 1).await;
+        let mut watcher = server.person(&alice).await;
+        let mut identify = json!({ "token": bot.account.token });
+        if let Some(shard) = shard {
+            identify["shard"] = json!(shard);
+        }
+        let mut link = server.identify(identify).await.expect("a robot");
+        let session = link.session();
+        link.send(
+            OP_VOICE,
+            json!({ "guild_id": homes[0].guild, "channel_id": homes[0].voice }),
+        )
+        .await;
+        link.event("VOICE_SERVER_UPDATE", |_| true).await;
+        for _ in 0..10 {
+            let mut next = server
+                .resume(&bot, &session, link.seq)
+                .await
+                .expect("resumed");
+            next.event("RESUMED", |_| true).await;
+            link.closing().await;
+            until(|| {
+                server.state.bots.open_sessions(bot.application_id)
+                    + server.state.bots.open_shards(bot.application_id)
+                    == 1
+            })
+            .await;
+            link = next;
+        }
+        let kept = server.state.voice.get_in(bot.account.id, homes[0].guild);
+        assert!(kept.is_some(), "{shard:?}: the place in voice was lost");
+        server.says(&alice, &homes[0], "calme").await;
+        watcher.message("calme").await;
+        let told: Vec<&Value> = watcher
+            .seen
+            .iter()
+            .filter(|frame| frame["t"] == "PRESENCE_UPDATE")
+            .map(|frame| &frame["d"])
+            .filter(|data| data["user_id"] == json!(bot.account.id))
+            .map(|data| &data["status"])
+            .collect();
+        assert_eq!(told, ["online"], "{shard:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_robot_alone_misses_nothing_while_its_first_state_is_read() {
+    const ROUNDS: usize = 12;
+    let server = Arc::new(spawn_server(16).await);
+    let alice = server.register("alice_premier").await;
+    let bot = server.application(&alice, "Premier etat").await;
+    let mut homes = Vec::new();
+    for _ in 0..10 {
+        let home = server.found(&alice, "Maison").await;
+        server.install(&alice, &bot, &home).await;
+        homes.push(home);
+    }
+    let model = rcord_db::repos::channels::get(&server.state.db.pool, homes[0].room)
+        .await
+        .expect("a readable room")
+        .expect("a room");
+    let made = Arc::new(tokio::sync::Mutex::new(BTreeSet::new()));
+    let over = Arc::new(AtomicBool::new(false));
+    let building = {
+        let (server, made, over) = (Arc::clone(&server), Arc::clone(&made), Arc::clone(&over));
+        tokio::spawn(async move {
+            while !over.load(Ordering::Acquire) {
+                let mut made = made.lock().await;
+                let id = server.state.next_id().await;
+                let room = rcord_proto::rest::Channel {
+                    id,
+                    name: format!("piece-{}", made.len()),
+                    ..model.clone()
+                };
+                rcord_db::repos::channels::insert(&server.state.db.pool, &room)
+                    .await
+                    .expect("a new room");
+                let event = rcord_server::gateway::dispatcher::GatewayEvent::channel(
+                    room.guild_id,
+                    room.id,
+                    "CHANNEL_CREATE",
+                    json!(room),
+                );
+                let _ = server.state.events.send(event);
+                made.insert(id);
+                drop(made);
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+    };
+    for round in 0..ROUNDS {
+        server.state.bots.forget(bot.application_id);
+        let mut link = server
+            .identify(json!({ "token": bot.account.token }))
+            .await
+            .expect("a robot alone");
+        let known = {
+            let made = made.lock().await;
+            server.emits(&homes[0], &format!("repere{round}"));
+            made.clone()
+        };
+        link.message(&format!("repere{round}")).await;
+        let mut listed: BTreeSet<Snowflake> = link.ready["channels"]
+            .as_array()
+            .expect("channels")
+            .iter()
+            .map(|room| id_of(&room["id"]))
+            .collect();
+        let told: Vec<Snowflake> = link
+            .seen
+            .iter()
+            .filter(|frame| frame["t"] == "CHANNEL_CREATE")
+            .map(|frame| id_of(&frame["d"]["id"]))
+            .collect();
+        let once: BTreeSet<Snowflake> = told.iter().copied().collect();
+        assert_eq!(once.len(), told.len(), "a room was told twice");
+        listed.extend(once);
+        let missing = known.difference(&listed).count();
+        assert_eq!(missing, 0, "round {round}: {missing} of {}", known.len());
+        link.leave().await;
+        until(|| server.state.bots.open_sessions(bot.application_id) == 0).await;
+    }
+    over.store(true, Ordering::Release);
+    building.await.expect("the rooms");
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Noted {
+    Message(Snowflake, u64),
+    Joined(Snowflake),
+    Left(Snowflake),
+    Told,
+}
+
+#[derive(Clone, Copy)]
+enum Accident {
+    Cut,
+    Overlap,
+    Twin,
+    Stall,
+    Late,
+}
+
+struct Follower {
+    server: Arc<TestServer>,
+    bot: Bot,
+    shard: [u32; 2],
+    ticks: Arc<AtomicU64>,
+    link: Link,
+    session: String,
+    noted: Vec<Noted>,
+    ended: BTreeSet<Snowflake>,
+    late: usize,
+}
+
+impl Follower {
+    async fn start(
+        server: &Arc<TestServer>,
+        bot: &Bot,
+        shard: [u32; 2],
+        ticks: &Arc<AtomicU64>,
+    ) -> Self {
+        let link = server.shard(bot, shard[0], shard[1]).await;
+        Self {
+            server: Arc::clone(server),
+            bot: bot.clone(),
+            shard,
+            ticks: Arc::clone(ticks),
+            session: link.session(),
+            link,
+            noted: Vec::new(),
+            ended: BTreeSet::new(),
+            late: 0,
+        }
+    }
+
+    fn note(&mut self, frame: &Value) {
+        let data = &frame["d"];
+        match frame["t"].as_str() {
+            Some("READY") => {
+                self.session = data["session_id"].as_str().expect("a session").into();
+                self.noted.push(Noted::Told);
+            }
+            Some("GUILD_CREATE") => self.noted.push(Noted::Joined(id_of(&data["guild"]["id"]))),
+            Some("GUILD_DELETE") => self.noted.push(Noted::Left(id_of(&data["id"]))),
+            Some("MESSAGE_CREATE") => {
+                let guild = id_of(&data["guild_id"]);
+                match data["n"].as_u64() {
+                    Some(n) => self.noted.push(Noted::Message(guild, n)),
+                    None => {
+                        self.ended.insert(guild);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    async fn step(&mut self) {
+        match self.link.frame().await {
+            Ok(frame) => self.note(&frame),
+            Err((code, reason)) => {
+                assert_ne!(code, SHARD_REPLACED, "{reason}");
+                self.late += usize::from(code == SESSION_LATE);
+                self.back().await;
+            }
+        }
+    }
+
+    async fn back(&mut self) {
+        let identify = json!({ "token": self.bot.account.token, "shard": self.shard });
+        let mut link = self
+            .server
+            .resume(&self.bot, &self.session, self.link.seq)
+            .await
+            .expect("an answer");
+        loop {
+            let Ok(frame) = link.frame().await else {
+                let (session, seq) = (self.session.clone(), link.seq);
+                link = self
+                    .server
+                    .resume(&self.bot, &session, seq)
+                    .await
+                    .expect("an answer");
+                continue;
+            };
+            if frame["op"] == OP_INVALID_SESSION {
+                link.seq = 0;
+                link.send(OP_IDENTIFY, identify.clone()).await;
+                continue;
+            }
+            self.note(&frame);
+            if frame["t"] == "RESUMED" || (frame["t"] == "READY" && frame["s"] == 1) {
+                break;
+            }
+        }
+        self.link = link;
+    }
+
+    async fn after(&self, ticks: u64) {
+        let wanted = self.ticks.load(Ordering::Acquire) + ticks;
+        until(|| self.ticks.load(Ordering::Acquire) >= wanted).await;
+    }
+
+    async fn read_for(&mut self, ticks: u64) {
+        let wanted = self.ticks.load(Ordering::Acquire) + ticks;
+        while self.ticks.load(Ordering::Acquire) < wanted {
+            self.step().await;
+        }
+    }
+
+    async fn level_with(&mut self, guild: Snowflake) {
+        while self.late == 0 {
+            self.step().await;
+        }
+        let wanted = self.ticks.load(Ordering::Acquire);
+        while !matches!(self.noted.last(), Some(Noted::Message(from, n)) if *from == guild && *n >= wanted)
+        {
+            self.step().await;
+        }
+    }
+
+    async fn suffer(&mut self, accident: Accident) {
+        match accident {
+            Accident::Cut => {
+                let _ = self.link.socket.close(None).await;
+                self.after(20).await;
+                self.back().await;
+            }
+            Accident::Overlap => {
+                let (socket, _) = connect_async(&self.server.ws).await.expect("a spare");
+                let seq = self.link.seq;
+                let spare = Link {
+                    socket,
+                    seen: Vec::new(),
+                    ready: Value::Null,
+                    seq,
+                };
+                let old = std::mem::replace(&mut self.link, spare);
+                self.back().await;
+                drop(old);
+            }
+            Accident::Twin => {
+                let next = self.server.shard(&self.bot, self.shard[0], self.shard[1]);
+                let next = next.await;
+                loop {
+                    match self.link.frame().await {
+                        Ok(frame) => self.note(&frame),
+                        Err((code, reason)) => {
+                            assert_eq!(code, SHARD_REPLACED, "{reason}");
+                            break;
+                        }
+                    }
+                }
+                self.session = next.session();
+                self.link = next;
+            }
+            Accident::Stall => self.after(400).await,
+            Accident::Late => {
+                let _ = self.link.socket.close(None).await;
+                self.after(300).await;
+                self.back().await;
+            }
+        }
+    }
+
+    fn numbers(&self, guild: Snowflake) -> Vec<Option<u64>> {
+        self.noted
+            .iter()
+            .filter_map(|noted| match noted {
+                Noted::Message(from, n) if *from == guild => Some(Some(*n)),
+                Noted::Told => Some(None),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn holes(numbers: &[Option<u64>]) -> Vec<(u64, u64)> {
+    let (mut last, mut told, mut holes) = (None, false, Vec::new());
+    for number in numbers {
+        let Some(number) = *number else {
+            told = true;
+            continue;
+        };
+        if let Some(last) = last {
+            assert!(number > last, "{number} came after {last}");
+            if number != last + 1 && !told {
+                holes.push((last, number));
+            }
+        }
+        (last, told) = (Some(number), false);
+    }
+    holes
+}
+
+#[tokio::test]
+async fn a_long_flood_is_counted_once_and_in_order_through_every_accident() {
+    use Accident::{Cut, Late, Overlap, Stall, Twin};
+    let server = Arc::new(spawn_server(16).await);
+    let alice = server.register("alice_deluge").await;
+    let bot = server.application(&alice, "Deluge").await;
+    let homes = server.homes(&alice, &bot, 3).await;
+    let guest = loop {
+        let home = server.found(&alice, "Invitee").await;
+        if home.shard(3) == 1 {
+            break home;
+        }
+    };
+    let ticks = Arc::new(AtomicU64::new(0));
+    let over = Arc::new(AtomicBool::new(false));
+    let burst = Arc::new(AtomicBool::new(false));
+    let scripts = [
+        vec![Cut, Overlap, Cut, Overlap, Overlap, Cut],
+        vec![Twin, Cut, Twin, Overlap, Twin, Twin],
+        vec![Stall, Cut, Late, Twin, Stall, Late],
+    ];
+    let mut followers = Vec::new();
+    for id in 0..3 {
+        followers.push(Follower::start(&server, &bot, [id, 3], &ticks).await);
+    }
+    let flood = {
+        let bus = server.state.events.clone();
+        let (ticks, over, burst) = (Arc::clone(&ticks), Arc::clone(&over), Arc::clone(&burst));
+        let every = [homes[0], homes[1], homes[2], guest];
+        let pad = "x".repeat(6_000);
+        tokio::spawn(async move {
+            let say = |home: &Home, n: u64| {
+                let event = rcord_server::gateway::dispatcher::GatewayEvent::channel(
+                    home.guild,
+                    home.room,
+                    "MESSAGE_CREATE",
+                    json!({ "guild_id": home.guild, "channel_id": home.room, "content": "",
+                            "n": n, "pad": pad }),
+                );
+                let _ = bus.send(event);
+            };
+            let mut n = 0;
+            while !over.load(Ordering::Acquire) {
+                let times = if burst.swap(false, Ordering::AcqRel) {
+                    2_000
+                } else {
+                    4
+                };
+                for _ in 0..times {
+                    for home in &every {
+                        say(home, n);
+                    }
+                    n += 1;
+                }
+                ticks.store(n, Ordering::Release);
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+            n
+        })
+    };
+    let mut running = Vec::new();
+    let busy = Arc::new(AtomicU64::new(3));
+    for (mut follower, script) in followers.into_iter().zip(scripts) {
+        let busy = Arc::clone(&busy);
+        running.push(tokio::spawn(async move {
+            follower.read_for(20).await;
+            for accident in script {
+                follower.suffer(accident).await;
+                follower.read_for(40).await;
+            }
+            busy.fetch_sub(1, Ordering::AcqRel);
+            while busy.load(Ordering::Acquire) > 0 {
+                follower.step().await;
+            }
+            follower
+        }));
+    }
+    server.install(&alice, &bot, &guest).await;
+    let mut followers = Vec::new();
+    for follower in running {
+        followers.push(follower.await.expect("a shard that goes on"));
+    }
+    for id in [0, 1] {
+        let quiet = followers[id].numbers(homes[id].guild);
+        assert!(
+            quiet.iter().all(Option::is_some),
+            "shard {id} started again"
+        );
+        assert_eq!(quiet.first(), Some(&Some(0)), "shard {id}");
+        assert_eq!(holes(&quiet), []);
+    }
+    server
+        .made(
+            Method::DELETE,
+            &format!("/guilds/{}/members/{}", guest.guild, bot.account.id),
+            &alice,
+            Value::Null,
+        )
+        .await;
+    while !followers[1].noted.contains(&Noted::Left(guest.guild)) {
+        followers[1].step().await;
+    }
+    burst.store(true, Ordering::Release);
+    let settled = followers
+        .iter_mut()
+        .zip(&homes)
+        .map(|(follower, home)| follower.level_with(home.guild));
+    futures_util::future::join_all(settled).await;
+    over.store(true, Ordering::Release);
+    let total = flood.await.expect("the flood ends");
+    for home in &homes {
+        server.emits(home, "fin");
+    }
+    for (id, follower) in followers.iter_mut().enumerate() {
+        while !follower.ended.contains(&homes[id].guild) {
+            follower.step().await;
+        }
+        let numbers = follower.numbers(homes[id].guild);
+        assert_eq!(holes(&numbers), [], "shard {id}");
+        assert_eq!(numbers.last(), Some(&Some(total - 1)), "shard {id}");
+        assert!(follower.late > 0, "shard {id} never fell behind");
+        for (other, home) in homes.iter().enumerate().filter(|(other, _)| *other != id) {
+            let strays = follower.numbers(home.guild);
+            assert!(strays.iter().all(Option::is_none), "{other} reached {id}");
+        }
+        let visits = follower.noted.iter().filter(|noted| {
+            matches!(noted, Noted::Joined(guild) | Noted::Left(guild) if *guild == guest.guild)
+        });
+        let expected: &[Noted] = if id == 1 {
+            &[Noted::Joined(guest.guild), Noted::Left(guest.guild)]
+        } else {
+            &[]
+        };
+        assert!(visits.eq(expected), "shard {id}");
+    }
+    let guest_numbers = followers[1].numbers(guest.guild);
+    assert!(guest_numbers.iter().flatten().count() > 0);
+    assert_eq!(holes(&guest_numbers), []);
 }
 
 #[tokio::test]

@@ -95,6 +95,7 @@ pub enum ShardRefusal {
     Spent(Duration),
     Full,
     Superseded,
+    Expired,
 }
 
 pub struct ShardSeat {
@@ -173,9 +174,31 @@ impl Fleets {
         })
     }
 
-    fn start(&mut self, robot: Robot, shard: Shard, now: Instant) -> Result<(), ShardRefusal> {
-        let total = session_starts_total(self.max_shards);
-        let interval = self.interval;
+    fn pace(&self, robot: Robot, shard: Shard, now: Instant) -> Result<(), ShardRefusal> {
+        let Some(starts) = self.starts.get(&robot.application_id) else {
+            return Ok(());
+        };
+        let elapsed = now.saturating_duration_since(starts.opened);
+        if elapsed >= STARTS_WINDOW {
+            return Ok(());
+        }
+        if starts.used >= session_starts_total(self.max_shards) {
+            return Err(ShardRefusal::Spent(STARTS_WINDOW - elapsed));
+        }
+        let lane = shard.id % SESSION_START_CONCURRENCY;
+        let elapsed = starts
+            .lanes
+            .get(&lane)
+            .map(|last| now.saturating_duration_since(*last));
+        match elapsed {
+            Some(elapsed) if elapsed < self.interval => {
+                Err(ShardRefusal::TooSoon(self.interval - elapsed))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn start(&mut self, robot: Robot, shard: Shard, now: Instant) {
         self.starts
             .retain(|_, starts| now.saturating_duration_since(starts.opened) < STARTS_WINDOW);
         let starts = self
@@ -186,20 +209,10 @@ impl Fleets {
                 used: 0,
                 lanes: HashMap::new(),
             });
-        if starts.used >= total {
-            let elapsed = now.saturating_duration_since(starts.opened);
-            return Err(ShardRefusal::Spent(STARTS_WINDOW.saturating_sub(elapsed)));
-        }
-        let lane = shard.id % SESSION_START_CONCURRENCY;
-        if let Some(last) = starts.lanes.get(&lane) {
-            let elapsed = now.saturating_duration_since(*last);
-            if elapsed < interval {
-                return Err(ShardRefusal::TooSoon(interval - elapsed));
-            }
-        }
-        starts.lanes.insert(lane, now);
+        starts
+            .lanes
+            .insert(shard.id % SESSION_START_CONCURRENCY, now);
         starts.used += 1;
-        Ok(())
     }
 
     fn seat(
@@ -246,15 +259,13 @@ impl BotRegistry {
         lock(&self.fleets).max_shards
     }
 
-    pub fn claim_shard<T>(
-        self: &Arc<Self>,
-        robot: Robot,
-        shard: Shard,
-        session_id: &str,
-        (intents, now): (Intents, Instant),
-        open: impl FnOnce(usize) -> T,
-    ) -> Result<(ShardSeat, T), ShardRefusal> {
-        let mut fleets = lock(&self.fleets);
+    pub fn may_claim(&self, robot: Robot, shard: Shard, now: Instant) -> Result<(), ShardRefusal> {
+        let fleets = lock(&self.fleets);
+        self.vet(&fleets, robot, shard)?;
+        fleets.pace(robot, shard, now)
+    }
+
+    fn vet(&self, fleets: &Fleets, robot: Robot, shard: Shard) -> Result<(), ShardRefusal> {
         if self.open_sessions(robot.application_id) > 0 {
             return Err(ShardRefusal::WithoutShard);
         }
@@ -264,7 +275,21 @@ impl BotRegistry {
         if fleets.crowded(robot, shard) {
             return Err(ShardRefusal::Full);
         }
-        fleets.start(robot, shard, now)?;
+        Ok(())
+    }
+
+    pub fn claim_shard<T>(
+        self: &Arc<Self>,
+        robot: Robot,
+        shard: Shard,
+        session_id: &str,
+        (intents, now): (Intents, Instant),
+        open: impl FnOnce(usize) -> T,
+    ) -> Result<(ShardSeat, T), ShardRefusal> {
+        let mut fleets = lock(&self.fleets);
+        self.vet(&fleets, robot, shard)?;
+        fleets.pace(robot, shard, now)?;
+        fleets.start(robot, shard, now);
         let (ticket, fate) = fleets.seat(robot, shard, session_id, SUCCEEDED);
         lock(&self.intents).insert(robot.application_id, intents);
         let opened = open(fleets.max_shards as usize * PLACES_PER_OWNER);
@@ -286,16 +311,16 @@ impl BotRegistry {
         attach: impl FnOnce() -> Option<T>,
     ) -> Result<(ShardSeat, T), ShardRefusal> {
         let mut fleets = lock(&self.fleets);
-        if self.open_sessions(robot.application_id) > 0
-            || fleets.conflict(robot, shard).is_some()
-            || fleets.is_superseded(robot.application_id, shard, session_id)
-        {
+        if self.open_sessions(robot.application_id) > 0 || fleets.conflict(robot, shard).is_some() {
+            return Err(ShardRefusal::Expired);
+        }
+        if fleets.is_superseded(robot.application_id, shard, session_id) {
             return Err(ShardRefusal::Superseded);
         }
         if fleets.crowded(robot, shard) {
             return Err(ShardRefusal::Full);
         }
-        let attached = attach().ok_or(ShardRefusal::Superseded)?;
+        let attached = attach().ok_or(ShardRefusal::Expired)?;
         let (ticket, fate) = fleets.seat(robot, shard, session_id, MOVED);
         let seat = ShardSeat {
             registry: Arc::clone(self),
@@ -426,7 +451,7 @@ mod tests {
         let stale = registry.return_to_shard(bot, shard, "old", || Some(()));
         assert_eq!(stale.err(), Some(ShardRefusal::Superseded));
         let lost = registry.return_to_shard(bot, shard, "new", || None::<()>);
-        assert_eq!(lost.err(), Some(ShardRefusal::Superseded));
+        assert_eq!(lost.err(), Some(ShardRefusal::Expired));
         assert!(!new.is_replaced(), "a failed return disturbs nobody");
         let (back, ()) = registry
             .return_to_shard(bot, shard, "new", || Some(()))
@@ -446,7 +471,15 @@ mod tests {
         let whole = registry.occupy(bot.application_id).expect("a single");
         let refused = claim(&registry, bot, (0, 2), "a", now).err();
         assert_eq!(refused, Some(ShardRefusal::WithoutShard));
+        let shard = Shard { id: 0, count: 2 };
+        assert_eq!(
+            registry.may_claim(bot, shard, now),
+            Err(ShardRefusal::WithoutShard)
+        );
         drop(whole);
+        assert_eq!(registry.may_claim(bot, shard, now), Ok(()));
+        let limit = registry.start_limit(bot.application_id, now);
+        assert_eq!(limit.remaining, limit.total, "a question costs nothing");
         let first = claim(&registry, bot, (0, 2), "a", now).expect("first");
         let refused = claim(&registry, bot, (0, 3), "b", now).err();
         assert_eq!(
@@ -488,6 +521,12 @@ mod tests {
         let soon = now + Duration::from_secs(2);
         let refused = claim(&registry, bot, (2, 4), "c", soon).err();
         assert_eq!(refused, Some(ShardRefusal::TooSoon(Duration::from_secs(3))));
+        assert_eq!(
+            registry
+                .may_claim(bot, Shard { id: 2, count: 4 }, soon)
+                .err(),
+            refused
+        );
         let other = robot(5, 5);
         assert!(claim(&registry, other, (2, 4), "d", soon).is_ok());
         let later = now + START_INTERVAL;

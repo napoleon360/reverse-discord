@@ -4,6 +4,7 @@ use rcord_proto::ids::UserId;
 use rcord_proto::sharding::Shard;
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -12,16 +13,35 @@ const REPLAY_CAPACITY: usize = 256;
 const REPLAY_BYTES_PER_SESSION: usize = 4 * 1024 * 1024;
 const REPLAY_BYTES_FLOOR: usize = 64 * 1024;
 const REPLAY_BYTES_TOTAL: usize = 128 * 1024 * 1024;
+const REPLAY_BYTES_LANES: usize = 32 * 1024 * 1024;
 const OUTBOUND_CAPACITY: usize = 256;
 const NODE_BYTES: usize = 32;
 const RESUME_WINDOW: Duration = Duration::from_secs(120);
 const MAX_SESSIONS_PER_USER: usize = 8;
+const ENDED_SESSIONS_KEPT: usize = 16;
+
+static LANES: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Lane {
     pub shard: Shard,
     pub requested: Intents,
     pub owner_id: UserId,
+}
+
+struct LaneShare;
+
+impl LaneShare {
+    fn take() -> Self {
+        LANES.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for LaneShare {
+    fn drop(&mut self) {
+        LANES.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 pub struct SessionReplay {
@@ -35,6 +55,8 @@ pub struct SessionReplay {
     detached_at: Option<Instant>,
     gapped: bool,
     lane: Option<Lane>,
+    ended: Vec<String>,
+    _share: Option<LaneShare>,
 }
 
 pub struct SessionLink {
@@ -77,8 +99,16 @@ fn weight_of(value: &Value) -> usize {
     NODE_BYTES + inside
 }
 
-fn allowance(sessions: usize) -> usize {
-    (REPLAY_BYTES_TOTAL / sessions.max(1)).clamp(REPLAY_BYTES_FLOOR, REPLAY_BYTES_PER_SESSION)
+fn share(total: usize, sessions: usize) -> usize {
+    (total / sessions.max(1)).clamp(REPLAY_BYTES_FLOOR, REPLAY_BYTES_PER_SESSION)
+}
+
+fn allowance(sessions: usize, lanes: usize, in_lane: bool) -> usize {
+    if in_lane {
+        share(REPLAY_BYTES_LANES, lanes)
+    } else {
+        share(REPLAY_BYTES_TOTAL, sessions.saturating_sub(lanes))
+    }
 }
 
 static SESSIONS: OnceLock<Mutex<HashMap<String, SessionReplay>>> = OnceLock::new();
@@ -127,8 +157,22 @@ fn evict_lanes(table: &mut HashMap<String, SessionReplay>, owner_id: UserId, mos
     }
 }
 
+fn ended_by(table: &HashMap<String, SessionReplay>, user_id: UserId, shard: Shard) -> Vec<String> {
+    let before = || {
+        table.iter().filter(|(_, session)| {
+            session.user_id == user_id && session.lane.is_some_and(|lane| lane.shard == shard)
+        })
+    };
+    before()
+        .map(|(id, _)| id)
+        .chain(before().flat_map(|(_, session)| &session.ended))
+        .take(ENDED_SESSIONS_KEPT)
+        .cloned()
+        .collect()
+}
+
 pub fn open(session_id: &str, user_id: UserId) -> SessionLink {
-    opened(session_id, user_id, None)
+    opened(session_id, user_id, None, Vec::new())
 }
 
 pub fn open_shard(
@@ -138,14 +182,20 @@ pub fn open_shard(
     most_per_owner: usize,
 ) -> SessionLink {
     let shard = lane.shard;
+    let ended = ended_by(&sessions(), user_id, shard);
     drop_detached(user_id, |other| {
         other.is_none_or(|other| other.count != shard.count || other.id == shard.id)
     });
     evict_lanes(&mut sessions(), lane.owner_id, most_per_owner);
-    opened(session_id, user_id, Some(lane))
+    opened(session_id, user_id, Some(lane), ended)
 }
 
-fn opened(session_id: &str, user_id: UserId, lane: Option<Lane>) -> SessionLink {
+fn opened(
+    session_id: &str,
+    user_id: UserId,
+    lane: Option<Lane>,
+    ended: Vec<String>,
+) -> SessionLink {
     let (outbound, inbox) = mpsc::channel(OUTBOUND_CAPACITY);
     let mut table = sessions();
     if lane.is_none() {
@@ -164,6 +214,8 @@ fn opened(session_id: &str, user_id: UserId, lane: Option<Lane>) -> SessionLink 
             detached_at: None,
             gapped: false,
             lane,
+            ended,
+            _share: lane.map(|_| LaneShare::take()),
         },
     );
     SessionLink {
@@ -176,8 +228,9 @@ fn opened(session_id: &str, user_id: UserId, lane: Option<Lane>) -> SessionLink 
 
 pub fn record(session_id: &str, mut frame: GatewayFrame) -> Option<u64> {
     let mut table = sessions();
-    let allowed = allowance(table.len());
+    let held = table.len();
     let session = table.get_mut(session_id)?;
+    let allowed = allowance(held, LANES.load(Ordering::Relaxed), session.lane.is_some());
     session.seq += 1;
     let seq = session.seq;
     frame.s = Some(seq);
@@ -245,6 +298,14 @@ pub fn lane_of(session_id: &str, user_id: UserId) -> Option<Lane> {
         .get(session_id)
         .filter(|session| session.user_id == user_id)
         .and_then(|session| session.lane)
+}
+
+pub fn has_live_heir(session_id: &str, user_id: UserId) -> bool {
+    sessions().values().any(|session| {
+        session.user_id == user_id
+            && session.detached_at.is_none()
+            && session.ended.iter().any(|ended| ended == session_id)
+    })
 }
 
 pub fn drop_detached(user_id: UserId, stale: impl Fn(Option<Shard>) -> bool) {
@@ -419,9 +480,23 @@ mod tests {
             attach("resume-test-heavy", user, 19 - kept).is_none(),
             "a client that missed more starts again from a full snapshot"
         );
-        assert_eq!(allowance(1), REPLAY_BYTES_PER_SESSION);
-        assert_eq!(allowance(1_024), REPLAY_BYTES_TOTAL / 1_024);
-        assert_eq!(allowance(1_000_000), REPLAY_BYTES_FLOOR);
+        let apart = |sessions: usize| allowance(sessions, 0, false);
+        assert_eq!(apart(1), REPLAY_BYTES_PER_SESSION);
+        assert_eq!(apart(1_024), REPLAY_BYTES_TOTAL / 1_024);
+        assert_eq!(apart(1_000_000), REPLAY_BYTES_FLOOR);
+    }
+
+    #[test]
+    fn the_shards_of_robots_take_no_memory_from_the_other_sessions() {
+        for people in [1, 30, 200, 5_000] {
+            let alone = allowance(people, 0, false);
+            for lanes in [1, 64, 256] {
+                assert_eq!(allowance(people + lanes, lanes, false), alone);
+            }
+        }
+        assert_eq!(allowance(300, 64, true), REPLAY_BYTES_LANES / 64);
+        assert_eq!(allowance(300, 1, true), REPLAY_BYTES_PER_SESSION);
+        assert_eq!(allowance(300, 256, true), REPLAY_BYTES_LANES / 256);
     }
 
     #[test]
@@ -479,6 +554,11 @@ mod tests {
         open_shard("lane-3", bot, lane(2, 3, 41_100), 8);
         assert!(!sweep("lane-1"), "another number of shards ends the rest");
         assert!(sweep("lane-0-bis"), "a session in use is left alone");
+        assert!(has_live_heir("lane-0", bot));
+        assert!(!has_live_heir("lane-0", UserId::from_u64(1)));
+        assert!(!has_live_heir("lane-1", bot), "nobody took that shard");
+        detach("lane-0-bis", awake.epoch);
+        assert!(!has_live_heir("lane-0", bot), "the heir sleeps too");
         drop(awake);
         for id in ["lane-0-bis", "lane-3"] {
             close(id);

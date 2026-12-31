@@ -31,7 +31,7 @@ Une ligne marquée « non sourcé » décrit l’usage connu de Discord sans pag
 | 2.4 | Au-delà de 2 500 serveurs par part, `4011` impose les parts | Jamais imposées | adapté à rcord : une instance n’a pas ce volume |
 | 2.5 | Aucun plafond publié de `num_shards` | 64 au plus, réglable par `RCORD_BOT_MAX_SHARDS` (1 à 256) | adapté à rcord : protège une petite machine |
 | 2.6 | Plusieurs sessions sur la même part, ou des `num_shards` différents en même temps, sont permis et reçoivent tout en double | Une seule connexion par part, un seul `num_shards` à la fois | adapté à rcord : aucun événement n’arrive deux fois |
-| 2.7 | — | Une nouvelle connexion sur la même part remplace l’ancienne, fermée en `4016` après son dernier événement | adapté à rcord : suite de 2.6 |
+| 2.7 | — | Une nouvelle connexion sur la même part remplace l’ancienne, fermée en `4016` après son dernier événement ; une copie coupée du réseau pendant ce temps reçoit `4016` à son retour | adapté à rcord : suite de 2.6, et deux copies ne se chassent pas sans fin |
 | 2.8 | Changer de `num_shards` se fait en doublant les connexions (non sourcé) | Refusé en `4017` tant qu’une ancienne connexion vit ; fermez-les d’abord | adapté à rcord : suite de 2.6, et une erreur de réglage ne coupe pas un robot qui marche |
 | 2.9 | `max_concurrency` départs par 5 secondes, par groupe `shard_id % max_concurrency` | Même règle, `max_concurrency` de 2 | identique |
 | 2.10 | Un départ trop rapide reçoit `Invalid Session` (opcode 9) | Ferme en `4013` avec `retry_after=` en secondes | adapté à rcord : règle des robots depuis J31, et l’attente est dite |
@@ -60,7 +60,7 @@ Une ligne marquée « non sourcé » décrit l’usage connu de Discord sans pag
 
 | N° | Discord | rcord | Marque |
 |---|---|---|---|
-| 4.1 | Chaque part reprend sa session seule (`RESUME`) | Même règle, 120 secondes et 256 événements | identique |
+| 4.1 | Chaque part reprend sa session seule (`RESUME`) | Même règle, 120 secondes et 256 événements, dans une réserve de mémoire commune aux parts | identique |
 | 4.2 | Une reprise impossible rend `Invalid Session` | Même chose (`d` à `false`) | identique |
 | 4.3 | Chaque part a sa présence (non sourcé) | Une présence pour le robot entier : en ligne tant qu’une part vit, une seule annonce | adapté à rcord : personne ne voit un robot clignoter quand une part se reconnecte |
 | 4.4 | Commande vers une part absente : « L’application ne répond plus » (non sourcé) | Refus immédiat `40041`, décidé pour la part concernée | adapté à rcord : règle des robots depuis J31 |

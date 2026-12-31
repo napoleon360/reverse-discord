@@ -231,6 +231,7 @@ fn shard_refusal(refusal: ShardRefusal) -> Refusal {
         ),
         ShardRefusal::Full => (admission::CLOSE_TRY_AGAIN_LATER, SHARDS_FULL.into()),
         ShardRefusal::Superseded => (CLOSE_SHARD_REPLACED, SHARD_REPLACED.into()),
+        ShardRefusal::Expired => return Refusal::Unauthorized,
     };
     Refusal::Closed(code, reason)
 }
@@ -390,11 +391,8 @@ async fn shelter(state: &AppState, user_id: UserId) {
     presence::shelter(user_id, protected);
 }
 
-async fn announce(state: &AppState, user_id: UserId, seat: SessionId) {
-    shelter(state, user_id).await;
-    let chosen = chosen_status(state, user_id).await;
-    let custom = stored_custom(state, user_id).await;
-    if presence::connect(user_id, seat, chosen, custom).is_some() {
+async fn announce(state: &AppState, user_id: UserId, announced: Option<PresenceStatus>) {
+    if announced.is_some() {
         presence::broadcast(state, user_id).await;
         crate::online_alerts::arrived(state, user_id);
     }
@@ -631,6 +629,12 @@ async fn arrival(state: &AppState, user_id: UserId, seat: SessionId) -> Arrival 
     }
 }
 
+impl Arrival {
+    fn enter(self, user_id: UserId) -> Option<PresenceStatus> {
+        presence::connect(user_id, self.seat, self.chosen, self.custom)
+    }
+}
+
 fn open_part(
     state: &AppState,
     auth: &BotAuth,
@@ -643,7 +647,7 @@ fn open_part(
     let open = |most_per_owner: usize| {
         let events = state.events.subscribe();
         let link = resume::open_shard(session_id, user_id, lane, most_per_owner);
-        let announced = presence::connect(user_id, arrival.seat, arrival.chosen, arrival.custom);
+        let announced = arrival.enter(user_id);
         let _ = state
             .events
             .send(GatewayEvent::handover(user_id, lane.shard, session_id));
@@ -689,11 +693,15 @@ async fn identify_part(
     shard: Shard,
 ) -> Result<(Session, Option<PresenceStatus>), Refusal> {
     let user_id = auth.bot_user_id;
+    let robot = robot_of(state, &auth).await?;
+    state
+        .bots
+        .may_claim(robot, shard, std::time::Instant::now())
+        .map_err(shard_refusal)?;
     let user = users::find_by_id(&state.db.pool, user_id)
         .await
         .map_err(|_| Refusal::Unreadable)?
         .ok_or(Refusal::Unauthorized)?;
-    let robot = robot_of(state, &auth).await?;
     let requested = identify.intents.unwrap_or_else(Intents::all);
     let lane = Lane {
         shard,
@@ -741,11 +749,12 @@ async fn identify_whole(
         .await
         .map_err(|_| Refusal::Unreadable)?
         .ok_or(Refusal::Unauthorized)?;
+    let early = bot.as_ref().map(|_| state.events.subscribe());
     let snapshot = load_snapshot(state, user_id, None)
         .await
         .ok_or(Refusal::Unreadable)?;
     let session_id = uuid::Uuid::new_v4().to_string();
-    let events = state.events.subscribe();
+    let events = early.unwrap_or_else(|| state.events.subscribe());
     let discretion = match bot {
         Some(_) => None,
         None => Some(
@@ -755,8 +764,7 @@ async fn identify_whole(
         ),
     };
     let link = resume::open(&session_id, user_id);
-    let Arrival { chosen, custom, .. } = arrival(state, user_id, seat).await;
-    let announced = presence::connect(user_id, seat, chosen, custom);
+    let announced = arrival(state, user_id, seat).await.enter(user_id);
     let human = bot.is_none();
     let session = Starting {
         user,
@@ -1064,19 +1072,30 @@ async fn fresh_ready(state: &AppState, active: &Session) -> Option<GatewayFrame>
     ))
 }
 
+struct Return {
+    link: resume::SessionLink,
+    announced: Option<PresenceStatus>,
+}
+
+fn attach(user_id: UserId, request: &Resume, arrival: Arrival) -> Option<Return> {
+    let link = resume::attach(&request.session_id, user_id, request.seq)?;
+    let announced = arrival.enter(user_id);
+    Some(Return { link, announced })
+}
+
 async fn return_part(
     state: &AppState,
     auth: &BotAuth,
     lane: Lane,
-    request: &Resume,
-) -> Result<(BotSession, resume::SessionLink), ResumeError> {
+    (request, arrival): (&Resume, Arrival),
+) -> Result<(BotSession, Return), ResumeError> {
     let robot = robot_of(state, auth).await.map_err(ResumeError::Full)?;
-    let attach = || resume::attach(&request.session_id, auth.bot_user_id, request.seq);
-    let (seat, link) = state
+    let attach = || attach(auth.bot_user_id, request, arrival);
+    let (seat, back) = state
         .bots
         .return_to_shard(robot, lane.shard, &request.session_id, attach)
         .map_err(|refusal| match refusal {
-            ShardRefusal::Superseded => ResumeError::Expired,
+            ShardRefusal::Expired => ResumeError::Expired,
             other => ResumeError::Full(shard_refusal(other)),
         })?;
     let session = BotSession {
@@ -1084,13 +1103,20 @@ async fn return_part(
         since: std::time::Instant::now(),
         seat: BotSeat::Part(seat, lane.requested),
     };
-    Ok((session, link))
+    Ok((session, back))
+}
+
+struct Resumed {
+    session: Session,
+    missed: Vec<GatewayFrame>,
+    fresh: bool,
+    announced: Option<PresenceStatus>,
 }
 
 async fn resume_session(
     state: &AppState,
     data: Option<serde_json::Value>,
-) -> Result<(Session, Vec<GatewayFrame>, bool), ResumeError> {
+) -> Result<Resumed, ResumeError> {
     let request = data
         .and_then(|value| serde_json::from_value::<Resume>(value).ok())
         .ok_or(ResumeError::Unauthorized)?;
@@ -1099,9 +1125,13 @@ async fn resume_session(
         .map_err(|_| ResumeError::Unreadable)?
         .ok_or(ResumeError::Unauthorized)?;
     let (user_id, seat) = (principal.user_id, principal.seat);
-    let part = match &principal.bot {
+    let arrival = arrival(state, user_id, seat).await;
+    let lane = match &principal.bot {
         Some(auth) => match resume::lane_of(&request.session_id, user_id) {
-            Some(lane) => Some(return_part(state, auth, lane, &request).await?),
+            Some(lane) => Some((auth, lane)),
+            None if resume::has_live_heir(&request.session_id, user_id) => {
+                return Err(ResumeError::Full(shard_refusal(ShardRefusal::Superseded)))
+            }
             None if state.bots.open_shards(auth.application_id) > 0 => {
                 return Err(ResumeError::Expired)
             }
@@ -1109,8 +1139,11 @@ async fn resume_session(
         },
         None => None,
     };
-    let (admitted, bot, link) = match part {
-        Some((bot, link)) => (Admitted::apart(), Some(bot), link),
+    let (admitted, bot, back) = match lane {
+        Some((auth, lane)) => {
+            let (bot, back) = return_part(state, auth, lane, (&request, arrival)).await?;
+            (Admitted::apart(), Some(bot), back)
+        }
         None => {
             let admitted =
                 admit(state, user_id, principal.bot.is_some()).map_err(ResumeError::Full)?;
@@ -1128,11 +1161,11 @@ async fn resume_session(
                 }
                 None => None,
             };
-            let link = resume::attach(&request.session_id, user_id, request.seq)
-                .ok_or(ResumeError::Expired)?;
-            (admitted, bot, link)
+            let back = attach(user_id, &request, arrival).ok_or(ResumeError::Expired)?;
+            (admitted, bot, back)
         }
     };
+    let Return { link, announced } = back;
     let line = open_line(state, user_id, seat, &request.token);
     let session = Session {
         id: request.session_id,
@@ -1144,7 +1177,12 @@ async fn resume_session(
         line,
         _admitted: admitted,
     };
-    Ok((session, link.missed, link.fresh))
+    Ok(Resumed {
+        session,
+        missed: link.missed,
+        fresh: link.fresh,
+        announced,
+    })
 }
 
 fn presence_bucket(user_id: UserId, request: &StatusUpdateRequest) -> (String, u32, Duration) {
@@ -1407,10 +1445,7 @@ async fn on_frame(
         }
         (Opcode::IDENTIFY, None) => match identify(state, frame.d).await {
             Ok((identified, announced)) => {
-                if announced.is_some() {
-                    presence::broadcast(state, identified.user_id).await;
-                    crate::online_alerts::arrived(state, identified.user_id);
-                }
+                announce(state, identified.user_id, announced).await;
                 if identified.bot.is_none() {
                     activities::reconnected(state, identified.user_id);
                 }
@@ -1420,13 +1455,14 @@ async fn on_frame(
             Err(refusal) => refusal_flow(refusal),
         },
         (Opcode::RESUME, None) => match resume_session(state, frame.d).await {
-            Ok((resumed, missed, fresh)) => {
+            Ok(back) => {
+                let resumed = session.insert(back.session);
                 let session_id = resumed.id.clone();
                 let user_id = resumed.user_id;
                 let bot_session = resumed.bot.is_some();
-                announce(state, resumed.user_id, resumed.seat).await;
-                if fresh {
-                    let Some(ready) = fresh_ready(state, &resumed).await else {
+                announce(state, user_id, back.announced).await;
+                if back.fresh {
+                    let Some(ready) = fresh_ready(state, resumed).await else {
                         resume::close(&session_id);
                         return unreadable();
                     };
@@ -1434,8 +1470,7 @@ async fn on_frame(
                         return Flow::Disconnect;
                     }
                 }
-                *session = Some(resumed);
-                for replayed in &missed {
+                for replayed in &back.missed {
                     if replayed.t.as_deref() == Some(SESSIONS_REVOKED) {
                         continue;
                     }

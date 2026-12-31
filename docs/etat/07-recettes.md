@@ -1314,7 +1314,11 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 
 - **Un nouvel événement de robot s’ajoute à `BOT_EVENTS`** (`rcord-proto/src/sharding.rs`) et à la table de `docs/protocol/gateway.md` : `event_gate` lit cette table d’abord, un événement absent n’est jamais envoyé à un robot, et l’essai `every_bot_event_and_its_shard_are_documented_and_nothing_else_is` compare les deux dans les deux sens.
 - **Le relais d’une part passe par un repère dans le bus** : sous le verrou de `Fleets`, la nouvelle connexion s’abonne, ouvre sa file de reprise, prend la présence, puis envoie `Scope::Handover`. L’ancienne s’arrête au repère, la nouvelle commence après. Ne jamais s’abonner hors de ce verrou, ni envoyer un état entre l’abonnement et le repère : c’est ce qui garde chaque événement une fois et une seule.
-- **Ordre des verrous** : `Fleets`, puis `resume::SESSIONS`, puis le bus. Jamais l’inverse, et jamais d’attente (`await`) sous l’un d’eux.
+- **Une reprise prend la présence en même temps que la session** (`connection::attach`) : le statut est lu avant, puis `resume::attach` et `presence::connect` se suivent sans `await`. Sinon l’ancienne connexion, réveillée par la reprise, tombe la première : le robot paraît hors ligne un instant et perd son salon vocal.
+- **Une session remplacée ne laisse rien derrière elle, c’est l’héritière qui la connaît** (`SessionReplay::ended`) : `resume::has_live_heir` fait répondre `4016` au `Resume` d’une copie revenue après coup, et `Invalid Session` si l’héritière n’est plus connectée.
+- **Un robot sans part s’abonne avant `load_snapshot`** (`identify_whole`) ; une personne garde l’ordre d’avant : l’effet d’un changement sur ses compteurs de non-lus n’a pas été vérifié.
+- **Un départ se refuse avant les autres lectures en base** (`BotRegistry::may_claim`), puis de nouveau sous le verrou (`claim_shard`).
+- **Ordre des verrous** : `Fleets`, puis `resume::SESSIONS`, puis la présence, puis le bus. Jamais l’inverse, et jamais d’attente (`await`) sous l’un d’eux.
 - **La part se vérifie avant tout droit** : `Audience::accepts` commence par `is_for(shard)`. Un événement adressé à un robot sans `guild_id` part à la part 0 : mettre `guild_id` dans les données d’un événement de serveur.
 - **« Robot hors ligne » se demande avec `BotRegistry::reaches(robot, serveur)`**, jamais avec la présence : une autre part peut vivre seule.
 - **`bot_voice::update` reste la porte d’un robot sans part** ; une part passe par `update_from_shard`, qui refuse un serveur d’une autre part (`40203`).

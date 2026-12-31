@@ -925,7 +925,7 @@ export const REST_ROUTES: readonly DocRoute[] = [
 export const GATEWAY_OPCODES: readonly DocRow[] = [
   { name: "0 Dispatch", detail: "Événement serveur → client (READY, MESSAGE_CREATE, INTERACTION_CREATE…), avec son numéro de séquence s." },
   { name: "1 Heartbeat", detail: "Battement envoyé toutes les heartbeat_interval ms avec la dernière séquence ; deux intervalles manqués ferment en 4009." },
-  { name: "2 Identify", detail: "{ token: \"Bot <jeton>\", intents, shard? } dans les 10 secondes qui suivent Hello. shard: [numéro, nombre] ouvre une part : elle reçoit les serveurs où (guild_id >> 22) % nombre vaut son numéro, et la part 0 reçoit aussi les messages privés et les commandes personnelles. 64 parts au plus par défaut." },
+  { name: "2 Identify", detail: "{ token: \"Bot <jeton>\", intents, shard? } dans les 3 secondes qui suivent Hello. shard: [numéro, nombre] ouvre une part : elle reçoit les serveurs où (guild_id >> 22) % nombre vaut son numéro, et la part 0 reçoit aussi les messages privés et les commandes personnelles. 64 parts au plus par défaut." },
   { name: "4 Voice State Update", detail: "{ guild_id, channel_id, self_mute, self_deaf } : rejoindre, changer de salon ou quitter (channel_id: null) ; réponse VOICE_SERVER_UPDATE ou VOICE_STATE_REFUSED. Avec des parts, sur la connexion du serveur visé (40203 sinon)." },
   { name: "6 Resume", detail: "{ token, session_id, seq } : rejoue les événements manqués pendant 120 secondes." },
   { name: "7 Reconnect", detail: "Le serveur va fermer : rouvrir puis reprendre (Resume)." },
@@ -941,7 +941,7 @@ export const CLOSE_CODES: readonly DocRow[] = [
   { name: "4013", detail: "Identify trop rapprochés : attendre retry_after secondes (raison de la fermeture)." },
   { name: "4014", detail: "Deux sessions déjà ouvertes pour ce robot (seize sockets pour un compte humain), ou robot déjà connecté avec des parts : ne pas réessayer en boucle." },
   { name: "4015", detail: "Part refusée : numéro ou nombre hors limites, ou réglage que rcord ne suit pas. La raison dit lequel ; ne pas réessayer sans le corriger." },
-  { name: "4016", detail: "Une autre connexion a pris cette part : s'arrêter, elle reçoit la suite sans perte." },
+  { name: "4016", detail: "Une autre connexion a pris cette part, à l'instant ou pendant une coupure : s'arrêter, elle reçoit la suite sans perte." },
   { name: "4017", detail: "Ce robot est encore connecté avec un autre nombre de parts, ou sans part : fermer ces connexions, puis réessayer après retry_after secondes." },
 ];
 
