@@ -101,6 +101,7 @@ pub async fn set_status(
                 posted: false,
                 spoiler: false,
                 written: None,
+                files: &[],
             },
         )
         .await?;
@@ -200,6 +201,7 @@ pub(super) async fn remove_temporary(state: &AppState, channel: &Channel) -> App
     crate::gateway::activities::close_channel(state, channel.id);
     announce_removal(state, channel, seen);
     local_fs::remove_all(&state.config.attachment_dir, &stored).await;
+    tokio::spawn(crate::maintenance::erase_set_aside(state.clone()));
     Ok(true)
 }
 

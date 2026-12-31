@@ -1,4 +1,5 @@
 export const STEADY_MS = 1_000;
+export const STEADY_REASON = "Ce bouton s'active après une seconde d'affichage, pour éviter un clic par erreur.";
 
 export function whenSteady(settle: (steady: boolean) => void): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;

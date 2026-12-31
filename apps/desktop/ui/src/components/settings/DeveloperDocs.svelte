@@ -41,7 +41,7 @@
   const snippet = $derived(quickstart(language, base));
 </script>
 
-<div class="docs" data-testid="developer-docs">
+<div class="docs code-samples" data-testid="developer-docs">
   <section class="block">
     <h3>Créer son premier bot en 5 minutes</h3>
     <p class="ui-hint">

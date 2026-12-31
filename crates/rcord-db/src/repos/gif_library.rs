@@ -202,10 +202,11 @@ pub async fn recent_gif_attachments(
     sqlx::query_scalar(
         "SELECT a.id FROM attachments a
          LEFT JOIN messages m ON m.id = a.message_id
+         LEFT JOIN channels c ON c.id = m.channel_id
          LEFT JOIN dm_messages d ON d.id = a.dm_message_id
          WHERE a.uploader_id = ? AND a.content_type = 'image/gif' AND a.spoiler = 0
            AND a.encrypted = 0
-           AND (m.deleted = 0 OR d.deleted = 0)
+           AND ((m.deleted = 0 AND c.guild_id <> 0) OR d.deleted = 0)
          ORDER BY a.id DESC LIMIT ?",
     )
     .bind(user_id.as_u64() as i64)

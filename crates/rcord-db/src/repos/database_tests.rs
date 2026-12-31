@@ -87,6 +87,7 @@ fn guild(id: GuildId, owner_id: UserId) -> Guild {
         icon_url: None,
         banner_url: None,
         summaries_enabled: false,
+        summaries_adult_rooms: false,
     }
 }
 

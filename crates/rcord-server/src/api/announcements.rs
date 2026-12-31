@@ -382,6 +382,7 @@ async fn relay(
             posted: false,
             spoiler: snapshot.spoiler,
             written: None,
+            files: &[],
         },
     )
     .await;

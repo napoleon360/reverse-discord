@@ -214,6 +214,16 @@ function setSending(epoch: number, sending: boolean): void {
   app.update((state) => ({ ...state, voice: { ...state.voice, sending } }));
 }
 
+function setUngated(epoch: number, ungated: boolean): void {
+  if (epoch !== voiceEpoch || (get(app).voice.ungated === true) === ungated) {
+    return;
+  }
+  app.update((state) => ({ ...state, voice: { ...state.voice, ungated } }));
+  if (ungated) {
+    void import("./voiceNotices").then((loaded) => loaded.showUngated()).catch(() => undefined);
+  }
+}
+
 export function seatChanged(channelId: Id): boolean {
   const trail = seatTrail ?? [];
   const taken = trail.findIndex((seat) => seat?.channelId === channelId);
@@ -442,6 +452,7 @@ export async function openSeat(boarding: Boarding): Promise<void> {
       onLinkStatus: (status) => setLinkStatus(epoch, status),
       onTransport: (report) => setTransport(epoch, report),
       onSending: (sending) => setSending(epoch, sending),
+      onUngated: (ungated) => setUngated(epoch, ungated),
       negotiate: media.negotiateSfu,
       probeToken: () => api.probeToken(),
       onSfuFailure: (failure) => recoverVoice(epoch, failure),
@@ -509,6 +520,7 @@ export async function openSeat(boarding: Boarding): Promise<void> {
       relayPeers: state.voice.relayPeers,
       videoReady: state.voice.videoReady,
       sending: state.voice.sending,
+      ungated: state.voice.ungated === true,
       encrypted: server.encrypted,
     },
   }));

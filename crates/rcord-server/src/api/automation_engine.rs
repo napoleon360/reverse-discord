@@ -553,6 +553,7 @@ pub(super) async fn run_slash(
             deferred: false,
             context_menu: false,
             personal: false,
+            control: None,
         }),
     };
     let report = execute(state, &run, false).await;

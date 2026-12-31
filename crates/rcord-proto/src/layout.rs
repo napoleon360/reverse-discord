@@ -698,13 +698,22 @@ pub fn cut_words(parts: &[&str]) -> Vec<String> {
     found
 }
 
-pub fn screened_parts(nodes: &[LayoutComponent]) -> String {
-    let read = fragments(nodes);
+pub fn written_parts(nodes: &[LayoutComponent]) -> String {
     let mut text = String::new();
-    for part in read.iter().copied().chain(links(nodes)) {
+    for part in fragments(nodes).into_iter().chain(links(nodes)) {
         text.push('\n');
         text.push_str(part);
     }
+    text
+}
+
+pub fn hides_a_part(nodes: &[LayoutComponent]) -> bool {
+    readable(nodes).contains(VEIL)
+}
+
+pub fn screened_parts(nodes: &[LayoutComponent]) -> String {
+    let read = fragments(nodes);
+    let mut text = written_parts(nodes);
     let mut words = cut_words(&read);
     for word in cut_words(&plain_texts(nodes)) {
         if !words.contains(&word) {

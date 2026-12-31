@@ -260,3 +260,28 @@ test("a start in front of a silent vault says so, keeps the person and goes on w
   assert.equal(inside(ALICE), true);
   assert.deepEqual(instance.thefts, []);
 });
+
+test("a server whose settings refuse the application is named, and the session waits for it", async () => {
+  await signedIn(BOB);
+  const reasons = [[40066, /La configuration de ce serveur refuse cette application/], [40030, /n'accepte plus que son adresse https/]] as const;
+  for (const [code, reason] of reasons) {
+    door = (path) => (path === "/auth/refresh" ? told(403, { code, message: "refused" }) : null);
+    assert.equal(await api.refreshSession(), "unavailable");
+    assert.match(api.renewalIssue()?.message ?? "", reason);
+    const [, bob] = accounts.savedAccounts();
+    assert.match((await accounts.switchTo(bob)) ?? "", reason);
+    assert.deepEqual([inside(ALICE), inside(BOB)], [true, true]);
+  }
+  store.dropSession(store.SESSION_EXPIRED);
+  await settled();
+  living.clear();
+  page.setItem("rcord.token", "access 1");
+  await store.restoreSession();
+  await settled();
+  assert.match(get(store.app).error ?? "", /n'accepte plus que son adresse https.* : nouvelle tentative de connexion automatique/);
+  door = () => null;
+  mock.timers.tick(2_000);
+  await settled();
+  assert.equal(get(store.app).user?.id, ALICE.id, "the session comes back by itself once the server is corrected");
+  assert.equal(api.renewalIssue(), null);
+});

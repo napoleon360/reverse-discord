@@ -57,6 +57,12 @@ type ScopeRow = (
 );
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileLabel {
+    pub name: String,
+    pub description: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredAttachment {
     pub id: AttachmentId,
     pub message_id: Option<MessageId>,
@@ -290,9 +296,28 @@ pub async fn get(pool: &SqlitePool, id: AttachmentId) -> sqlx::Result<Option<Sto
     Ok(row.map(map_attachment))
 }
 
+pub async fn labels(
+    pool: &SqlitePool,
+    uploader_id: UserId,
+    ids: &[AttachmentId],
+) -> sqlx::Result<Vec<FileLabel>> {
+    let mut read = Vec::with_capacity(ids.len());
+    for id in ids {
+        let found = sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT filename, description FROM attachments WHERE id = ? AND uploader_id = ?",
+        )
+        .bind(id.as_u64() as i64)
+        .bind(uploader_id.as_u64() as i64)
+        .fetch_optional(pool)
+        .await?;
+        read.extend(found.map(|(name, description)| FileLabel { name, description }));
+    }
+    Ok(read)
+}
+
 pub async fn scope(pool: &SqlitePool, id: AttachmentId) -> sqlx::Result<Option<AttachmentScope>> {
     let row = sqlx::query_as::<_, ScopeRow>(
-        "SELECT a.uploader_id, m.channel_id, c.guild_id, m.deleted, d.dm_id, d.deleted
+        "SELECT a.uploader_id, m.channel_id, NULLIF(c.guild_id, 0), m.deleted, d.dm_id, d.deleted
          FROM attachments a
          LEFT JOIN messages m ON m.id = a.message_id
          LEFT JOIN channels c ON c.id = m.channel_id

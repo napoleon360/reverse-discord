@@ -230,7 +230,7 @@ import {
 import type { SoundPrefs, SoundPrefsPatch, SoundSituation } from "./audio/soundPrefs";
 import type { SoundId } from "./audio/soundManifest";
 import { DESKTOP } from "./platform";
-import { releaseSession, sessionVault, vaultHolds, vaultIssue } from "./vaultGate";
+import { releaseSession, sessionVault, vaultHolds } from "./vaultGate";
 
 export type PresenceStatus = "online" | "idle" | "dnd" | "offline";
 
@@ -258,6 +258,7 @@ export type VoiceState = {
   relayPeers: Id[];
   videoReady: boolean;
   sending: boolean;
+  ungated?: boolean;
   encrypted?: boolean;
   suspended?: boolean;
 };
@@ -605,6 +606,7 @@ export type AppState = {
   voice: VoiceState;
   gatewayStatus: GatewayStatus;
   gatewayEverOnline: boolean;
+  gatewayIssue?: string;
   settings: UserSettings;
   settingsClock: number;
   selfStatus: PresenceStatus;
@@ -2116,6 +2118,7 @@ function readGuild(entry: unknown): Guild | null {
     icon_url: text(payload.icon_url),
     banner_url: text(payload.banner_url),
     summaries_enabled: payload.summaries_enabled === true,
+    summaries_adult_rooms: payload.summaries_adult_rooms === true,
   };
 }
 
@@ -5629,6 +5632,7 @@ function trackGateway(status: GatewayStatus): void {
     ...state,
     gatewayStatus: status,
     gatewayEverOnline: state.gatewayEverOnline || status === "online",
+    gatewayIssue: status === "online" ? undefined : state.gatewayIssue,
   }));
 }
 
@@ -5648,6 +5652,7 @@ async function renewGateway(reason: string): Promise<void> {
     openGateway(fresh);
   } else if (outcome === "unavailable") {
     gatewayRenewedAt = 0;
+    app.update((state) => ({ ...state, gatewayIssue: api.renewalIssue()?.message }));
     setTimeout(() => {
       if (get(app).user !== null) {
         void renewGateway(reason);
@@ -6165,7 +6170,7 @@ async function resumeStoredSession(storedToken: string, baseUrl: string): Promis
       restoreAttempts += 1;
       app.update((state) => ({
         ...state,
-        error: `${vaultIssue()?.message ?? "Serveur injoignable"} : nouvelle tentative de connexion automatique dans quelques secondes`,
+        error: `${api.renewalIssue()?.message ?? "Serveur injoignable"} : nouvelle tentative de connexion automatique dans quelques secondes`,
       }));
       setTimeout(() => {
         if (stillRestoring(storedToken, baseUrl)) {

@@ -519,6 +519,18 @@ export async function markDmRead(): Promise<void> {
   await sendAck("dm", dmId);
 }
 
+export function dropOpenReply(): boolean {
+  const state = get(app);
+  const dropped =
+    state.mode === "guild"
+      ? state.replyTo !== null && state.replyTo.channel_id === state.activeChannelId
+      : state.mode === "home" && state.dmReplyTo !== null && state.dmReplyTo.dm_id === state.activeDmId;
+  if (dropped) {
+    app.update((current) => (state.mode === "guild" ? { ...current, replyTo: null } : { ...current, dmReplyTo: null }));
+  }
+  return dropped;
+}
+
 export function markOpenConversationRead(): boolean {
   const state = get(app);
   if (state.user === null) {

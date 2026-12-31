@@ -792,6 +792,18 @@ pub struct ReviewActivityRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownActivity {
+    pub name: String,
+    pub entry_url: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthorizeActivityRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<ShownActivity>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActivityCode {
     pub code: String,
     pub expires_in: u64,

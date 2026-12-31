@@ -1087,6 +1087,7 @@ async fn bot_gateway_filters_intents_and_slash_command_interactions_round_trip()
         .await;
     assert_eq!(status, StatusCode::OK, "{whisper}");
     assert_eq!(whisper["app"]["ephemeral"], true);
+    assert_eq!(whisper["app"]["interaction"]["control"], "button");
     let ephemeral_id = whisper["id"].snowflake().expect("ephemeral id");
     let private = dispatch_where(&mut bob_socket, "MESSAGE_CREATE", |data| {
         data["id"].snowflake() == Some(ephemeral_id)

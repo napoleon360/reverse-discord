@@ -121,7 +121,7 @@ function generatorOf(write: () => Promise<void>): unknown {
   };
 }
 
-test("sous WebView2, toutes les fonctions sont trouvées et chaque chemin reste celui d'avant", () => {
+test("quand le moteur a toutes les fonctions, chaque chemin reste celui d'avant ; sans VideoTrackGenerator non plus, comme sous WebView2", () => {
   const all = caps.detectCaps(webview2());
   assert.deepEqual(caps.ENGINE_CAPS.filter((cap) => !all[cap]), []);
   for (const engine of [all, without("trackWorker", "encodedStreams"), without("trackWorker")]) {

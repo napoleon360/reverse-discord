@@ -120,7 +120,9 @@
   const broadcasting = $derived($app.screenSharing || $app.cameraOn);
   const audioLit = $derived(input.processing.noiseSuppression || input.processing.advancedNoise || input.processing.aiNoise || prioritized);
   const audioAlert = $derived(
-    $app.voice.serverMuted || $app.voice.serverDeafened || (connected && !$app.voice.microphone),
+    $app.voice.serverMuted ||
+      $app.voice.serverDeafened ||
+      (connected && (!$app.voice.microphone || $app.voice.ungated === true)),
   );
   const activityRunning = $derived(voiceChannelId !== null && ($channelActivities[voiceChannelId]?.length ?? 0) > 0);
   const activitiesLit = $derived(watching || replayHolders > 0 || $watchPanelOpen || activityRunning);

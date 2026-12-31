@@ -27,6 +27,7 @@ pub mod emails;
 pub mod emojis;
 pub mod entrance;
 pub mod ephemeral;
+pub mod erasing;
 pub mod export;
 pub mod family;
 pub mod feeds;
@@ -221,6 +222,8 @@ mod j66b_tests;
 mod j67a_tests;
 #[cfg(test)]
 mod lot5_tests;
+#[cfg(test)]
+mod lot6_leftovers_tests;
 #[cfg(test)]
 mod lot6_tests;
 #[cfg(test)]

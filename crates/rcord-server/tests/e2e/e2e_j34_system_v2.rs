@@ -744,6 +744,7 @@ async fn deleting_an_account_clears_what_the_server_keeps_in_memory_for_it() {
                 name: "ping".into(),
                 message_id: None,
                 kind: PendingKind::Command,
+                control: None,
                 opened: Instant::now(),
                 deadline: Duration::from_secs(5),
                 answered: false,

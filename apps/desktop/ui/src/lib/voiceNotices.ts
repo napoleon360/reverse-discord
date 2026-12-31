@@ -10,6 +10,26 @@ const LOSSES: Record<string, string> = {
   stage: "Vous n'êtes plus intervenant : vous écoutez la conférence depuis le public.",
 };
 
+export const UNGATED_TITLE = "Tout ce que capte votre micro ouvert est envoyé";
+export const UNGATED_BODY =
+  "Le filtre qui coupe les silences n'a pas pu se charger. Coupez votre micro quand vous ne parlez pas, ou réessayez.";
+
+export function showUngated(): void {
+  pushToast(
+    {
+      title: UNGATED_TITLE,
+      body: UNGATED_BODY,
+      tone: "warning",
+      action: {
+        label: "Réessayer",
+        testid: "ungated-toast-retry",
+        run: () => void import("./accountActions").then((actions) => actions.retryVoiceGate()).catch(() => undefined),
+      },
+    },
+    VOICE_NOTICE_MS,
+  );
+}
+
 export type VoiceNoticeText = { title: string; body: string };
 
 export function voiceNoticeText(notice: VoiceNotice, lost: string[], detail: string): VoiceNoticeText {

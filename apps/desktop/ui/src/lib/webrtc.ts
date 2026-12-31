@@ -133,6 +133,7 @@ export type MicrophoneTest = {
   setLoopback: (enabled: boolean) => void;
   setGain: (gain: number) => void;
   setActivation: (activation: VoiceActivation) => void;
+  retryGate: () => Promise<boolean>;
 };
 
 export type VoiceOptions = {
@@ -159,6 +160,7 @@ export type VoiceOptions = {
   onLinkStatus: (status: PeerStatus) => void;
   onTransport: (report: TransportReport) => void;
   onSending: (sending: boolean) => void;
+  onUngated: (ungated: boolean) => void;
   negotiate: (request: SfuRequest) => Promise<SfuAnswer>;
   probeToken: (() => Promise<ProbeToken>) | null;
   onSfuFailure: (failure: unknown) => void;
@@ -1766,6 +1768,7 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
       }
     },
     onSending: (sending) => options.onSending(sending),
+    onUngated: (ungated) => options.onUngated(ungated),
   });
   outgoing.setTransmitting(options.microphoneEnabled);
   outgoing.setActivation(
@@ -1955,6 +1958,10 @@ export function setMicrophoneEnabled(connection: VoiceConnection, enabled: boole
 
 export function setVoiceActivation(connection: VoiceConnection, activation: VoiceActivation): void {
   connection.outgoing.setActivation(activation.enabled, activation.threshold, activation.automatic, activation.ceiling);
+}
+
+export function retryVoiceGate(connection: VoiceConnection): Promise<boolean> {
+  return connection.outgoing.retryGate();
 }
 
 export function voiceSensitivity(connection: VoiceConnection): number {
@@ -2301,6 +2308,7 @@ export async function startMicrophoneTest(options: {
   activation: VoiceActivation;
   onLevel: (level: number, raw: number) => void;
   onSending: (sending: boolean) => void;
+  onUngated: (ungated: boolean) => void;
 }): Promise<MicrophoneTest | null> {
   if (typeof AudioContext !== "function") {
     return null;
@@ -2335,7 +2343,11 @@ export async function startMicrophoneTest(options: {
       heard.connect(context.destination);
     }
   };
-  const outgoing = new OutgoingAudio(stream, { onTrack: replay, onSending: options.onSending });
+  const outgoing = new OutgoingAudio(stream, {
+    onTrack: replay,
+    onSending: options.onSending,
+    onUngated: options.onUngated,
+  });
   const setLoopback = (enabled: boolean): void => {
     if (enabled !== looping) {
       looping = enabled;
@@ -2376,6 +2388,7 @@ export async function startMicrophoneTest(options: {
       outgoing.setGain(volume.gain.value);
     },
     setActivation,
+    retryGate: () => outgoing.retryGate(),
   };
 }
 

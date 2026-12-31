@@ -71,6 +71,7 @@ async fn seeded() -> SqlitePool {
         icon_url: None,
         banner_url: None,
         summaries_enabled: false,
+        summaries_adult_rooms: false,
     };
     let defaults = [
         channel(GENERAL, ChannelType::Text, 0),
@@ -259,8 +260,8 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
         .fetch_one(pool)
         .await
         .expect("applied version");
-    assert_eq!(version, 88);
-    assert_eq!(crate::pool::latest_migration(), 88);
+    assert_eq!(version, 89);
+    assert_eq!(crate::pool::latest_migration(), 89);
     assert_eq!(used_storage(pool, MEMBER).await, 1_750);
     assert_eq!(used_storage(pool, OWNER).await, 0);
     let flags = instance::account(pool, MEMBER)
@@ -313,7 +314,7 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
     let name = backups[0]
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
-    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0010-to-0088-")));
+    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0010-to-0089-")));
     let saved = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(SqliteConnectOptions::from_str(&url_of(&backups[0])).expect("backup options"))

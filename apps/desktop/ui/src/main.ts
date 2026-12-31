@@ -7,6 +7,7 @@ import { bootLook, onLook, readOwn } from "./lib/look";
 import { DISPLAY_KEY, adoptDisplay, display, readDisplay } from "./lib/displayPrefs";
 import { restoreKeybinds } from "./lib/keybinds";
 import { DESKTOP } from "./lib/platform";
+import { lookForNewVersion } from "./lib/outdated";
 import { quietChunkFailures, registerServiceWorker, removeServiceWorkers } from "./lib/pwa";
 import { bootCustomCss } from "./lib/cssBoot";
 import { restoreStreamer } from "./lib/streamerMode";
@@ -14,7 +15,7 @@ import { restoreIdentityPrefs } from "./lib/identityPrefs";
 import { profileLook, readProfileLook, serveDecorationsWith } from "./lib/cosmeticIds";
 import { avatarSource } from "./lib/format";
 
-quietChunkFailures();
+quietChunkFailures(lookForNewVersion);
 bootLook();
 const styled = bootCustomCss();
 dress();

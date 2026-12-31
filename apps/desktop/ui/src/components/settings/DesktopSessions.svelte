@@ -46,6 +46,8 @@
   <p class="ui-hint" data-testid="desktop-vault-limits">
     {#if place === "vault"}
       Une copie des fichiers de rcord n'ouvre une session que jusqu'à la fin de son jeton en cours, une heure par défaut.
+      À chaque renouvellement, le nouveau jeton passe un instant par ces fichiers : une copie faite à cet instant peut
+      reprendre la session.
       Un programme lancé sous votre compte Windows peut encore lire vos sessions.
     {:else if place === "silent"}
       Tant que le coffre ne répond pas, une session renouvelée est gardée dans les données de rcord : une copie de ces

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { outdated } from "../lib/outdated";
   import { app } from "../lib/store";
   import Icon from "./StartIcon.svelte";
 
@@ -21,12 +22,23 @@
       </span>
       <p class="lines">
         <strong>
-          {$app.gatewayStatus === "connecting"
-            ? "Connexion au serveur perdue : reconnexion en cours…"
-            : "Connexion au serveur perdue : nouvelle tentative dans un instant…"}
+          {$app.gatewayIssue ?? "Connexion au serveur perdue"} : {$app.gatewayStatus === "connecting"
+            ? "reconnexion en cours…"
+            : "nouvelle tentative dans un instant…"}
         </strong>
         <span>{waitingLabel}</span>
       </p>
+    </div>
+  {:else if $outdated}
+    <div class="banner" data-testid="outdated-banner">
+      <span class="mark" aria-hidden="true"><Icon name="refresh" size={16} /></span>
+      <p class="lines">
+        <strong>rcord a été mis à jour pendant que cette page était ouverte.</strong>
+        <span>Une partie de la page n'existe plus sur le serveur. Finissez ce que vous écrivez, puis rechargez.</span>
+      </p>
+      <button type="button" class="button-primary ui-compact reload" data-testid="outdated-reload" onclick={() => window.location.reload()}>
+        Recharger la page
+      </button>
     </div>
   {/if}
 </div>
@@ -52,6 +64,10 @@
     color: var(--text-strong);
     font-size: 0.8125rem;
     box-shadow: var(--shadow-lg);
+  }
+  .reload {
+    flex: none;
+    pointer-events: auto;
   }
   .mark {
     display: flex;

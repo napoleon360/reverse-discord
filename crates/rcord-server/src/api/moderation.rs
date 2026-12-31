@@ -19,7 +19,7 @@ use rcord_db::repos::messages::Purged;
 use rcord_db::repos::moderation::NewReport;
 use rcord_db::repos::profiles::{self, ProfileChanges};
 use rcord_db::repos::safety::{self, Standing};
-use rcord_db::repos::{admission, channels, guilds, messages, moderation};
+use rcord_db::repos::{admission, channels, guilds, message_apps, messages, moderation};
 use rcord_proto::application::GuildMemberDetail;
 use rcord_proto::gateway::GuildMemberUpdateEvent;
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, Snowflake, UserId};
@@ -683,13 +683,17 @@ async fn reported_message(
             other => other,
         })?;
     let found = channel_message(state, &access.channel, message.id.as_u64()).await?;
+    let (text, veiled) = match message_apps::get(&state.db.pool, found.id).await? {
+        Some(app) => super::messages::reported_text(&found.content, &app),
+        None => (found.content.clone(), false),
+    };
     Ok(ReportedMessage {
         channel_id: channel.id,
         message_id: found.id,
         author_id: found.author_id,
         answerable: super::messages::answerable_for(state, &found).await?,
-        excerpt: found.content.chars().take(EXCERPT_MAX_CHARS).collect(),
-        spoiler: found.spoiler,
+        excerpt: text.chars().take(EXCERPT_MAX_CHARS).collect(),
+        spoiler: found.spoiler || veiled,
     })
 }
 

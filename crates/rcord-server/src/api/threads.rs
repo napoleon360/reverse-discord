@@ -99,6 +99,7 @@ async fn screen_name(
             posted,
             spoiler: false,
             written: None,
+            files: &[],
         },
     )
     .await

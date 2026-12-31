@@ -363,7 +363,7 @@ fn refuse_everyone(role: &Role, action: &str) -> AppResult<()> {
     }
 }
 
-pub(super) async fn create_application_role(
+pub(super) async fn application_role(
     state: &AppState,
     guild_id: GuildId,
     installer: UserId,
@@ -395,9 +395,11 @@ pub(super) async fn create_application_role(
         mentionable: false,
     };
     authority.authorize(None, &role)?;
-    roles::insert(&state.db.pool, &role).await?;
-    announce_role(state, GUILD_ROLE_CREATE, &role);
     Ok(role)
+}
+
+pub(super) fn announce_application_role(state: &AppState, role: &Role) {
+    announce_role(state, GUILD_ROLE_CREATE, role);
 }
 
 pub(super) async fn drop_application_role(state: &AppState, guild_id: GuildId, role_id: RoleId) {

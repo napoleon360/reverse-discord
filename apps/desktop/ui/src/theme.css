@@ -2189,21 +2189,21 @@ input[type="range"] {
 :root[data-theme="light"] {
   --code-keyword: #6d28d9;
   --code-string: #166534;
-  --code-number: #b45309;
+  --code-number: #9a3412;
   --code-comment: #5b6472;
   --code-function: #1d4ed8;
   --code-type: #92400e;
-  --code-operator: #0e7490;
+  --code-operator: #155e75;
   --code-tag: #be123c;
   --code-attr: #92400e;
   --code-property: #1d4ed8;
-  --code-builtin: #b45309;
+  --code-builtin: #9a3412;
   --code-meta: #475569;
   --code-variable: #be123c;
   --code-heading: #1d4ed8;
 }
 
-.message .codeblock {
+:is(.message, .code-samples) .codeblock {
   position: relative;
   margin: 6px 0;
   overflow: hidden;
@@ -2212,7 +2212,7 @@ input[type="range"] {
   background-color: var(--surface-inset);
 }
 
-.message .codeblock .code-head {
+:is(.message, .code-samples) .codeblock .code-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2224,7 +2224,7 @@ input[type="range"] {
   background-color: var(--bg-secondary);
 }
 
-.message .codeblock .code-language {
+:is(.message, .code-samples) .codeblock .code-language {
   overflow: hidden;
   color: var(--text-faint);
   font-family: var(--font-mono);
@@ -2233,7 +2233,7 @@ input[type="range"] {
   white-space: nowrap;
 }
 
-.message .codeblock .code-copy {
+:is(.message, .code-samples) .codeblock .code-copy {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -2248,21 +2248,21 @@ input[type="range"] {
   cursor: pointer;
 }
 
-.message .codeblock .code-copy:hover,
-.message .codeblock .code-copy:focus-visible {
+:is(.message, .code-samples) .codeblock .code-copy:hover,
+:is(.message, .code-samples) .codeblock .code-copy:focus-visible {
   background-color: var(--bg-hover);
   color: var(--text-strong);
 }
 
-.message .codeblock .code-copy.done {
+:is(.message, .code-samples) .codeblock .code-copy.done {
   color: var(--text-success);
 }
 
-.message .codeblock .code-copy.failed {
+:is(.message, .code-samples) .codeblock .code-copy.failed {
   color: var(--text-danger);
 }
 
-.message .codeblock pre {
+:is(.message, .code-samples) .codeblock pre {
   margin: 0;
   padding: 10px 14px 12px;
   overflow-x: auto;

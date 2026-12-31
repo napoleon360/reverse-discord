@@ -1,4 +1,4 @@
-use super::{attachments, begin_immediate};
+use super::{attachments, begin_immediate, erasing};
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, UserId};
 use rcord_proto::rest::{Channel, ChannelType};
 use sqlx::{Executor, Sqlite, SqlitePool};
@@ -136,7 +136,8 @@ pub async fn guilds_of(
     channel_ids: &[ChannelId],
 ) -> sqlx::Result<std::collections::HashMap<ChannelId, GuildId>> {
     let rows = sqlx::query_as::<_, (i64, i64)>(
-        "SELECT id, guild_id FROM channels WHERE id IN (SELECT value FROM json_each(?))",
+        "SELECT id, guild_id FROM channels
+         WHERE guild_id <> 0 AND id IN (SELECT value FROM json_each(?))",
     )
     .bind(super::id_list(channel_ids))
     .fetch_all(pool)
@@ -164,7 +165,7 @@ pub async fn list_guild(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Ve
 
 pub async fn get(pool: &SqlitePool, id: ChannelId) -> sqlx::Result<Option<Channel>> {
     let row = sqlx::query_as::<_, ChannelRow>(&format!(
-        "SELECT {CHANNEL_COLUMNS} FROM channels WHERE id = ?"
+        "SELECT {CHANNEL_COLUMNS} FROM channels WHERE id = ? AND guild_id <> 0"
     ))
     .bind(id.as_u64() as i64)
     .fetch_optional(pool)
@@ -241,20 +242,15 @@ pub async fn apply_layout(pool: &SqlitePool, placed: &[Channel]) -> sqlx::Result
 
 pub async fn delete(pool: &SqlitePool, id: ChannelId) -> sqlx::Result<Option<Vec<String>>> {
     let mut tx = begin_immediate(pool).await?;
-    let stored = sqlx::query_as::<_, (String, Option<String>)>(
-        "SELECT a.stored_name, a.thumb_path
-         FROM attachments a
-         JOIN messages m ON m.id = a.message_id
-         WHERE m.channel_id = ?
-         ORDER BY a.id",
-    )
-    .bind(id.as_u64() as i64)
-    .fetch_all(&mut *tx)
-    .await?;
-    sqlx::query("DELETE FROM messages WHERE channel_id = ?")
+    let here = sqlx::query("SELECT 1 FROM channels WHERE id = ? AND guild_id <> ?")
         .bind(id.as_u64() as i64)
-        .execute(&mut *tx)
+        .bind(erasing::NOWHERE)
+        .fetch_optional(&mut *tx)
         .await?;
+    if here.is_none() {
+        tx.rollback().await?;
+        return Ok(None);
+    }
     sqlx::query(
         "UPDATE reports SET adult_room = 1
          WHERE channel_id = ?1 AND EXISTS (SELECT 1 FROM channels WHERE id = ?1 AND nsfw = 1)",
@@ -270,19 +266,32 @@ pub async fn delete(pool: &SqlitePool, id: ChannelId) -> sqlx::Result<Option<Vec
     .bind(id.as_u64() as i64)
     .execute(&mut *tx)
     .await?;
-    let deleted = sqlx::query("DELETE FROM channels WHERE id = ?")
-        .bind(id.as_u64() as i64)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected()
-        == 1;
-    if deleted {
+    let heavy = erasing::is_heavy(&mut tx, "?", id.as_u64() as i64).await?;
+    if heavy && erasing::set_aside(&mut tx, &[id.as_u64() as i64]).await? {
         tx.commit().await?;
-        Ok(Some(attachments::flatten_names(stored)))
-    } else {
-        tx.rollback().await?;
-        Ok(None)
+        return Ok(Some(Vec::new()));
     }
+    let stored = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT a.stored_name, a.thumb_path
+         FROM attachments a
+         JOIN messages m ON m.id = a.message_id
+         WHERE m.channel_id = ?
+         ORDER BY a.id",
+    )
+    .bind(id.as_u64() as i64)
+    .fetch_all(&mut *tx)
+    .await?;
+    for statement in [
+        "DELETE FROM messages WHERE channel_id = ?",
+        "DELETE FROM channels WHERE id = ?",
+    ] {
+        sqlx::query(statement)
+            .bind(id.as_u64() as i64)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(Some(attachments::flatten_names(stored)))
 }
 
 pub async fn claim_slowmode(

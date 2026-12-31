@@ -115,7 +115,8 @@ pub async fn create(pool: &SqlitePool, thread: &Thread) -> sqlx::Result<CreateOu
 
 pub async fn get(pool: &SqlitePool, id: ThreadId) -> sqlx::Result<Option<Thread>> {
     let row = sqlx::query_as::<_, ThreadRow>(&format!(
-        "SELECT {THREAD_FIELDS} FROM threads t WHERE t.id = ?"
+        "SELECT {THREAD_FIELDS} FROM threads t
+         WHERE t.id = ? AND t.parent_channel_id NOT IN (SELECT id FROM channels WHERE guild_id = 0)"
     ))
     .bind(id.as_u64() as i64)
     .fetch_optional(pool)

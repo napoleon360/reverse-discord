@@ -1729,11 +1729,24 @@ async fn entry_urls_are_strict_and_an_embedded_app_needs_the_approval_of_an_admi
         .launched(&place, &developer, json!({ "activity_id": activity_id }))
         .await;
     server.joined(second, &carol, "spectator").await;
+    let (_, catalog) = server.get("/activities/catalog", &carol).await;
+    let listed = apps_of(&catalog).remove(0);
+    let asked =
+        |name: &Value| json!({ "shown": { "name": name, "entry_url": listed["entry_url"] } });
+    let (status, renamed) = server
+        .post(
+            &format!("/activities/{second}/authorize"),
+            &carol,
+            asked(&json!("Un autre nom")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{renamed}");
+    assert_eq!(code_of(&renamed), 40_183);
     let (status, issued) = server
         .post(
             &format!("/activities/{second}/authorize"),
             &carol,
-            json!({}),
+            asked(&listed["name"]),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{issued}");

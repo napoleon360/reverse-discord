@@ -10,6 +10,7 @@
   import { replayPrefs, setReplayPrefs } from "../lib/voiceExtras";
   import { noisePatch } from "../lib/voicePopover";
   import { togglePrioritySpeaking } from "../lib/prioritySpeaker";
+  import GateNotice from "./GateNotice.svelte";
   import RcordSwitch from "./RcordSwitch.svelte";
 
   type Props = {
@@ -47,6 +48,10 @@
       : `Passe au profil Personnalisés (actuellement : ${PROFILE_LABELS[input.profile].toLowerCase()}).`,
   );
 
+  async function retryGate(): Promise<boolean> {
+    return (await import("../lib/accountActions")).retryVoiceGate();
+  }
+
   function pickProfile(next: InputProfile): void {
     if (next !== input.profile || $app.audio.inputProfile === null) {
       setAudioPrefs({ inputProfile: next });
@@ -64,6 +69,8 @@
 {/if}
 {#if !$app.voice.microphone}
   <p class="hint" data-testid="voice-no-mic">Aucun microphone disponible : écoute seule.</p>
+{:else if $app.voice.ungated}
+  <GateNotice retry={retryGate} testid="voice-ungated" />
 {/if}
 
 <div class="switches">

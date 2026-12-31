@@ -144,6 +144,7 @@ pub async fn create(
         icon_url: None,
         banner_url: None,
         summaries_enabled: false,
+        summaries_adult_rooms: false,
     };
     let defaults = match body.template {
         Some(template) => templated_channels(&state, guild.id, template).await,
@@ -431,6 +432,7 @@ pub(super) async fn dissolve(state: &AppState, guild_id: GuildId) -> AppResult<(
         GatewayEvent::payload(&GuildDeleteEvent { id: guild_id }),
     ));
     local_fs::remove_all(&state.config.attachment_dir, &stored).await;
+    tokio::spawn(crate::maintenance::erase_set_aside(state.clone()));
     Ok(())
 }
 

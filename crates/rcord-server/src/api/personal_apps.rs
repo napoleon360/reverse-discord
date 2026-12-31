@@ -395,6 +395,7 @@ impl Sent {
                     deferred,
                     context_menu: pending.kind == PendingKind::ContextMenu,
                     personal: true,
+                    control: pending.control,
                 }),
                 ..written
             },

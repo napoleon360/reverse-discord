@@ -651,6 +651,7 @@ pub(super) async fn apply_post_update(
                 posted: false,
                 spoiler: false,
                 written: None,
+                files: &[],
             },
         )
         .await?;

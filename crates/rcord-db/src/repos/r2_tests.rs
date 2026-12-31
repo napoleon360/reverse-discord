@@ -182,7 +182,7 @@ async fn closed(db: Db) {
 }
 
 fn is_ours(row: &str) -> bool {
-    const CHANGED: [&str; 64] = [
+    const CHANGED: [&str; 65] = [
         "table guild_events ",
         "table reports ",
         "table voice_departures",
@@ -247,6 +247,7 @@ fn is_ours(row: &str) -> bool {
         "index idx_message_app_data_personal ",
         "index idx_dm_message_app_data_personal ",
         "trigger trg_user_apps_",
+        "trigger messages_never_enter_an_erased_room ",
     ];
     let index = row
         .strip_prefix("index ")

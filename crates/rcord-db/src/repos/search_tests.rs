@@ -99,6 +99,7 @@ async fn corpus() -> SqlitePool {
             icon_url: None,
             banner_url: None,
             summaries_enabled: false,
+            summaries_adult_rooms: false,
         };
         guilds::create(&pool, &guild, &channels)
             .await

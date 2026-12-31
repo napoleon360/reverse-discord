@@ -345,6 +345,7 @@ export type Guild = {
   icon_url?: string | null;
   banner_url?: string | null;
   summaries_enabled?: boolean;
+  summaries_adult_rooms?: boolean;
 };
 
 export type GuildPatch = { name?: string; icon_url?: string | null };
@@ -1001,6 +1002,10 @@ export const DEFAULT_BASE_URL = SERVED_ORIGIN ?? (DESKTOP ? "" : LOCAL_BASE_URL)
 export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
 export const SESSION_CLOSED = 40067;
 export const HTTPS_REQUIRED_CODE = 40030;
+const SERVER_SETUP: Readonly<Record<number, string>> = {
+  [HTTPS_REQUIRED_CODE]: "Ce serveur n'accepte plus que son adresse https:// (votre session est gardée)",
+  40066: "La configuration de ce serveur refuse cette application (votre session est gardée, son administrateur peut le corriger)",
+};
 export const ATTACHMENTS_PER_MESSAGE = 10;
 export const UPLOAD_ABORTED = 499;
 export const SEALED_FILE_NAME = "encrypted.bin";
@@ -1077,6 +1082,16 @@ function renewed(session: Renewal): RenewalOutcome {
 
 export type RenewalOutcome = "renewed" | "refused" | "unavailable";
 
+let setupIssue: Error | null = null;
+
+export function setupReason(failure: unknown): string | null {
+  return failure instanceof ApiError && failure.status === 403 && failure.code !== null ? (SERVER_SETUP[failure.code] ?? null) : null;
+}
+
+export function renewalIssue(): Error | null {
+  return setupIssue ?? vaultIssue();
+}
+
 export function sameAccount(): () => void {
   const asked = seat;
   return () => {
@@ -1126,8 +1141,15 @@ async function present(copy: string | null, account: string | null): Promise<Ses
       ...(account === null ? {} : { user_id: account }),
     }),
   });
+  setupIssue = null;
   if (!response.ok) {
-    return closesSession(toApiError(response.status, await response.text())) ? "refused" : "unavailable";
+    const failure = toApiError(response.status, await response.text());
+    if (closesSession(failure)) {
+      return "refused";
+    }
+    const reason = setupReason(failure);
+    setupIssue = reason === null ? null : new Error(reason);
+    return "unavailable";
   }
   return (await response.json()) as Session;
 }
@@ -1228,7 +1250,7 @@ export async function request<T>(
       const outcome = await refreshSession();
       check();
       if (outcome === "unavailable") {
-        throw new UnreachableError(vaultIssue());
+        throw new UnreachableError(renewalIssue());
       }
       if (outcome === "refused") {
         throw failure;

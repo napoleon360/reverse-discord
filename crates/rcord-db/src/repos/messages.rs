@@ -185,7 +185,9 @@ pub async fn removed_in(
 
 pub async fn get(pool: &SqlitePool, id: MessageId) -> sqlx::Result<Option<Message>> {
     let row = sqlx::query_as::<_, MessageRow>(&format!(
-        "SELECT {MESSAGE_COLUMNS} FROM messages WHERE id = ? AND deleted = 0"
+        "SELECT {MESSAGE_COLUMNS} FROM messages
+         WHERE id = ? AND deleted = 0
+           AND channel_id NOT IN (SELECT id FROM channels WHERE guild_id = 0)"
     ))
     .bind(id.as_u64() as i64)
     .fetch_optional(pool)

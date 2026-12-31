@@ -1,12 +1,15 @@
+use super::admission::{self, Entry};
 use super::users::{twin_exists, Bearer};
-use super::{begin_immediate, id_list};
+use super::{begin_immediate, id_list, roles};
 use rcord_proto::application::{
     ApplicationCommand, AvailableCommand, CommandOption, CommandSpec, CommandType, IntegrationType,
     Intents, InteractionContext,
 };
 use rcord_proto::ids::{ApplicationId, CommandId, GuildId, RoleId, Snowflake, UserId};
+use rcord_proto::oauth::ShownApplication;
+use rcord_proto::rest::Role;
 use rcord_proto::Permissions;
-use sqlx::{Sqlite, SqlitePool, Transaction};
+use sqlx::{Sqlite, SqliteExecutor, SqlitePool, Transaction};
 use std::collections::HashSet;
 
 pub const UNUSABLE_PASSWORD_HASH: &str = "!";
@@ -681,6 +684,14 @@ pub async fn record_install(
     install: &InstallRecord,
     installed_by: UserId,
 ) -> sqlx::Result<()> {
+    write_install(pool, install, installed_by).await
+}
+
+async fn write_install<'c>(
+    executor: impl SqliteExecutor<'c>,
+    install: &InstallRecord,
+    installed_by: UserId,
+) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO application_installs (guild_id, application_id, role_id, installed_by, installed_at)
          VALUES (?, ?, ?, ?, ?)
@@ -694,9 +705,79 @@ pub async fn record_install(
     .bind(install.role_id.map(|role_id| role_id.as_u64() as i64))
     .bind(installed_by.as_u64() as i64)
     .bind(install.installed_at)
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(())
+}
+
+pub async fn identity<'c>(
+    executor: impl SqliteExecutor<'c>,
+    application_id: ApplicationId,
+) -> sqlx::Result<Option<ShownApplication>> {
+    let row = sqlx::query_as::<_, (String, Option<String>, bool)>(
+        "SELECT a.name, b.avatar_path,
+                COALESCE((SELECT d.verified FROM application_discovery d
+                          WHERE d.application_id = a.id), 0) = 1
+         FROM applications a JOIN users b ON b.id = a.bot_user_id
+         WHERE a.id = ?",
+    )
+    .bind(application_id.as_u64() as i64)
+    .fetch_optional(executor)
+    .await?;
+    Ok(row.map(|(name, icon_url, verified)| ShownApplication {
+        name,
+        icon_url,
+        verified,
+    }))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seating {
+    Seated,
+    Already,
+    ReadAgain,
+    Banned,
+    ApplicationRequired,
+}
+
+pub struct Seat<'a> {
+    pub bot_user_id: UserId,
+    pub role: &'a Role,
+    pub install: &'a InstallRecord,
+    pub installed_by: UserId,
+    pub shown: Option<&'a ShownApplication>,
+}
+
+pub async fn seat(pool: &SqlitePool, seat: Seat<'_>) -> sqlx::Result<Seating> {
+    let guild_id = seat.install.guild_id;
+    let mut tx = begin_immediate(pool).await?;
+    if let Some(shown) = seat.shown {
+        let known = identity(&mut *tx, seat.install.application_id).await?;
+        if known.as_ref() != Some(shown) {
+            tx.rollback().await?;
+            return Ok(Seating::ReadAgain);
+        }
+    }
+    let refused = match admission::admit(&mut tx, guild_id, seat.bot_user_id).await? {
+        Entry::Joined => None,
+        Entry::Already => Some(Seating::Already),
+        Entry::Banned => Some(Seating::Banned),
+        Entry::ApplicationRequired => Some(Seating::ApplicationRequired),
+    };
+    if let Some(refused) = refused {
+        tx.rollback().await?;
+        return Ok(refused);
+    }
+    roles::insert_with(&mut *tx, seat.role).await?;
+    sqlx::query("INSERT INTO member_roles (guild_id, user_id, role_id) VALUES (?, ?, ?)")
+        .bind(guild_id.as_u64() as i64)
+        .bind(seat.bot_user_id.as_u64() as i64)
+        .bind(seat.role.id.as_u64() as i64)
+        .execute(&mut *tx)
+        .await?;
+    write_install(&mut *tx, seat.install, seat.installed_by).await?;
+    tx.commit().await?;
+    Ok(Seating::Seated)
 }
 
 pub async fn install(

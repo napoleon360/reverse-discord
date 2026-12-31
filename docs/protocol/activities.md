@@ -87,7 +87,7 @@ Toutes les routes exigent une session utilisateur, sauf l’échange de code (je
 | `PATCH /api/v1/activities/{session_id}/settings` | hôte : `{ settings?, max_players?, state?, host_id? }` → `ActivitySession` |
 | `POST /api/v1/activities/{session_id}/invite` | participant : reposte la carte dans le salon → `{ session, message_id }` ; 403 si le message ne peut pas être posté ; 4 par minute |
 | `DELETE /api/v1/activities/{session_id}` | hôte ou modérateur : 204 |
-| `POST /api/v1/activities/{session_id}/authorize` | participant d’une session `app:*` : `{ code, expires_in }` |
+| `POST /api/v1/activities/{session_id}/authorize` | participant d’une session `app:*`, corps facultatif `{ shown: { name, entry_url } }` : `{ code, expires_in }` ; 403 `40183` si l’application ne porte plus ce nom ou cette adresse |
 | `POST /api/v1/activities/codes/exchange` | jeton de robot de l’application : `{ code }` → `ActivityIdentity` |
 | `PATCH /api/v1/applications/{application_id}/activity` | propriétaire : `{ entry_url?, description?, max_players?, enabled? }` → `Application` |
 | `GET /api/v1/admin/activity-apps` | administrateur : `{ applications: [AdminActivityApp], frame_origins: [string] }` |

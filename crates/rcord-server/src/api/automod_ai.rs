@@ -422,6 +422,7 @@ async fn act(
         posted: false,
         spoiler: message.spoiler,
         written: None,
+        files: &[],
     };
     if deletes {
         super::messages::erase(state, &channel, &message).await?;

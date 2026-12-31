@@ -10,7 +10,7 @@
   import { answerSignIn, previewSignIn, refusalKind, refusalText } from "../lib/oauthApi";
   import { NEVER_RECEIVED, RECEIVED } from "../lib/personalApps";
   import { accountSwitcher } from "../lib/profileModal";
-  import { whenSteady } from "../lib/steady";
+  import { STEADY_REASON, whenSteady } from "../lib/steady";
   import { app, selectGuild } from "../lib/store";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
@@ -285,6 +285,9 @@
                 />
                 {#if preview.email !== undefined && !preview.sheltered}
                   <p class="under" data-rcord-sensitive="personal" data-testid="oauth-email">{preview.email}</p>
+                  <p class="under" data-testid="oauth-email-later">
+                    Le site reçoit l'adresse de votre compte au moment où il la lit : si vous en changez, il pourra lire la nouvelle.
+                  </p>
                 {:else if !preview.sheltered}
                   <p class="under" data-testid="oauth-no-email">Vous n'avez pas d'adresse vérifiée : rien ne sera partagé.</p>
                 {/if}
@@ -391,12 +394,14 @@
             <button
               type="button"
               class="button-primary"
+              aria-describedby="oauth-wait"
               disabled={!steady || busy || leaving || (asksRobot && chosen === "")}
               onclick={() => void answer(true)}
               data-testid="oauth-accept"
             >
               Autoriser
             </button>
+            <span class="sr-only" id="oauth-wait">{steady ? "" : STEADY_REASON}</span>
           {/if}
         </div>
       {/if}

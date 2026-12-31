@@ -3,7 +3,7 @@
   import { installPreview } from "../lib/botsApi";
   import { onDispatch } from "../lib/panels";
   import { NEVER_RECEIVED, RECEIVED, USER_APPLICATIONS_UPDATE, installForMe, installRefusal } from "../lib/personalApps";
-  import { whenSteady } from "../lib/steady";
+  import { STEADY_REASON, whenSteady } from "../lib/steady";
   import Icon from "./Icon.svelte";
 
   type Props = {
@@ -90,12 +90,14 @@
     <button
       type="button"
       class="button-primary"
+      aria-describedby={`personal-wait-${preview.id}`}
       disabled={!steady || busy}
       onclick={() => void install()}
       data-testid="personal-install-accept"
     >
       {busy ? "Installation…" : "Installer pour moi"}
     </button>
+    <span class="sr-only" id={`personal-wait-${preview.id}`}>{steady ? "" : STEADY_REASON}</span>
   {/if}
   {#if failure !== null}
     <p class="ui-alert danger" role="alert" data-testid="personal-install-error">{failure}</p>

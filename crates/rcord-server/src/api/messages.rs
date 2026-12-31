@@ -39,7 +39,9 @@ use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, ThreadId, Us
 use rcord_proto::interaction::{
     AppMessage, MessageFile, APP_ONLY, APP_ONLY_CODE, FILES_LIMIT, FILES_LIMIT_CODE,
 };
-use rcord_proto::layout::{is_laid_out, screened_parts, LAYOUT_CONTENT};
+use rcord_proto::layout::{
+    hides_a_part, is_laid_out, screened_parts, written_parts, LAYOUT_CONTENT,
+};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::poll::Poll;
 use rcord_proto::rest::{
@@ -598,6 +600,7 @@ pub(super) async fn compose(
         && !layouts::is_laid(app.as_ref())
         && is_activity_card(&content);
     let launched = launcher.map(|_| screened_text(&found.content, app.as_ref()));
+    let files = attachments::labels(&state.db.pool, user_id, &attachment_ids).await?;
     let screened = automod::screen(
         state,
         automod::Screening {
@@ -625,6 +628,7 @@ pub(super) async fn compose(
                 text: launched.as_deref().unwrap_or(&found.content),
                 poll: poll.as_ref(),
             }),
+            files: &files,
         },
     )
     .await?;
@@ -774,6 +778,19 @@ fn screened_text(content: &str, app: Option<&AppMessage>) -> String {
     if let Some(app) = app.filter(|app| app.flags() != 0) {
         return screened_parts(&app.layout);
     }
+    let launched = app.is_some_and(|app| app.launched_by().is_some());
+    written_text(content, app, launched)
+}
+
+pub(super) fn reported_text(content: &str, app: &AppMessage) -> (String, bool) {
+    if app.flags() != 0 {
+        let text = written_parts(&app.layout).trim_start().to_string();
+        return (text, hides_a_part(&app.layout));
+    }
+    (written_text(content, Some(app), true), false)
+}
+
+fn written_text(content: &str, app: Option<&AppMessage>, controls: bool) -> String {
     let mut text = content.to_string();
     for embed in app.map(|app| app.embeds.as_slice()).unwrap_or_default() {
         for part in embed.texts() {
@@ -781,7 +798,7 @@ fn screened_text(content: &str, app: Option<&AppMessage>) -> String {
             text.push_str(part);
         }
     }
-    if let Some(app) = app.filter(|app| app.launched_by().is_some()) {
+    if let Some(app) = app.filter(|_| controls) {
         let links = app.embeds.iter().flat_map(|embed| {
             let author = embed.author.as_ref();
             [
@@ -890,6 +907,7 @@ pub(super) async fn post_as_webhook(
             posted: false,
             spoiler: false,
             written: None,
+            files: &[],
         },
     )
     .await?;
@@ -971,6 +989,7 @@ pub(super) async fn revise_from_app(
     let naming = layouts::naming(Some(&app), launcher);
     let mut found = mentions::in_channel(state, channel, access.granted, &content, naming).await?;
     let launched = launcher.map(|_| screened_text(&found.content, Some(&app)));
+    let labels = attachments::labels(&state.db.pool, current.author_id, &files.add).await?;
     let screened = automod::screen(
         state,
         automod::Screening {
@@ -985,6 +1004,7 @@ pub(super) async fn revise_from_app(
                 text,
                 ..Written::default()
             }),
+            files: &labels,
         },
     )
     .await?;
@@ -1201,6 +1221,7 @@ async fn revise(
                     text: &found.content,
                     ..Written::default()
                 }),
+                files: &[],
             },
         )
         .await?;

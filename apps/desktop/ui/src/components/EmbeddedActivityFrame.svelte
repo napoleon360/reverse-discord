@@ -3,7 +3,7 @@
   import { get } from "svelte/store";
   import { authorizeActivity, describeActivityError, joinActivity, loadCatalog, OP_ACTIVITY_ACTION } from "../lib/activities";
   import type { ActivitySession } from "../lib/activityState";
-  import { absoluteUrl } from "../lib/api";
+  import { ApiError, absoluteUrl } from "../lib/api";
   import {
     BridgeHost,
     BridgeRefusal,
@@ -19,7 +19,7 @@
   import type { ApprovedEntry, BridgeLayout, ContextChannel, ContextUser } from "../lib/embeddedBridge";
   import { onDispatch } from "../lib/panels";
   import { DESKTOP } from "../lib/platform";
-  import { whenSteady } from "../lib/steady";
+  import { STEADY_REASON, whenSteady } from "../lib/steady";
   import { app, dmTitle, findUser } from "../lib/store";
   import { sendGatewayOp } from "../lib/sharedActions";
   import Icon from "./Icon.svelte";
@@ -60,7 +60,8 @@
 
   const sessionId = untrack(() => session.session_id);
   const activityId = untrack(() => session.activity_id);
-  const name = untrack(() => session.name);
+  let name = $state(untrack(() => session.name));
+  let changed = $state(false);
 
   function person(id: string): ContextUser | null {
     const user = findUser(get(app), id);
@@ -131,15 +132,47 @@
   }
 
   async function authorize(): Promise<{ code: string; expires_in: number }> {
+    if (view.status !== "mounted") {
+      throw new BridgeRefusal("unavailable", "no code could be issued");
+    }
+    const { entry, key } = view;
     if (!(await decide())) {
       throw new BridgeRefusal("refused", "the user declined");
     }
     try {
-      const issued = await authorizeActivity(sessionId);
+      const issued = await authorizeActivity(sessionId, { name, entry_url: entry.url });
       return { code: issued.code, expires_in: issued.expires_in };
-    } catch {
-      throw new BridgeRefusal("unavailable", "no code could be issued");
+    } catch (failure) {
+      if (!(failure instanceof ApiError) || failure.code !== 40183) {
+        throw new BridgeRefusal("unavailable", "no code could be issued");
+      }
     }
+    granted = false;
+    changed = true;
+    if (!(await readAgain(entry)) || view.status !== "mounted" || view.key !== key) {
+      throw new BridgeRefusal("unavailable", "the application changed");
+    }
+    return authorize();
+  }
+
+  async function readAgain(shown: ApprovedEntry): Promise<boolean> {
+    try {
+      const catalog = await loadCatalog();
+      const entry = approvedEntry(catalog, activityId);
+      name = titleOf(catalog);
+      if (entry !== null && entry.url === shown.url) {
+        return true;
+      }
+      onverified?.(null);
+      view = { status: "unapproved" };
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
+  function titleOf(catalog: Awaited<ReturnType<typeof loadCatalog>>): string {
+    return catalog.find((entry) => entry.activity_id === activityId)?.name ?? name;
   }
 
   async function setReady(ready: boolean): Promise<void> {
@@ -194,7 +227,9 @@
     }
     view = { status: "loading" };
     try {
-      const entry = approvedEntry(await loadCatalog(), activityId);
+      const catalog = await loadCatalog();
+      const entry = approvedEntry(catalog, activityId);
+      name = titleOf(catalog);
       if (entry === null) {
         view = { status: "unapproved" };
       } else {
@@ -298,15 +333,19 @@
       >
         <Icon name="shield" size={18} />
         <p>
+          {#if changed}
+            <strong data-testid="activity-consent-changed">Cette application vient de changer : relisez avant de répondre.</strong><br />
+          {/if}
           <strong>{name}</strong> demande à confirmer votre identité : votre identifiant, votre nom et votre avatar seront transmis
           à son serveur. Aucun accès à votre compte, à vos messages ni à vos autres serveurs.
         </p>
         <button type="button" class="button-quiet ui-compact" data-testid="activity-consent-deny" onclick={() => consent?.settle(false)}>
           Refuser
         </button>
-        <button type="button" class="button-primary ui-compact" data-testid="activity-consent-allow" disabled={!steady} onclick={() => consent?.settle(true)}>
+        <button type="button" class="button-primary ui-compact" data-testid="activity-consent-allow" aria-describedby="activity-consent-wait" disabled={!steady} onclick={() => consent?.settle(true)}>
           Autoriser
         </button>
+        <span class="sr-only" id="activity-consent-wait">{steady ? "" : STEADY_REASON}</span>
       </div>
     {/if}
     {#if stalled}

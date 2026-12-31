@@ -467,6 +467,7 @@ test("every track of a call is protected as soon as it exists, before the negoti
       relay: null,
       token: "",
       onSending: () => undefined,
+      onUngated: () => undefined,
       onTransport: () => undefined,
       onSfuFailure: assert.ifError,
       sendSignal: () => undefined,

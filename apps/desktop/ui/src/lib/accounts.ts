@@ -175,7 +175,7 @@ export async function switchTo(target: SavedAccount): Promise<string | null> {
     }
     return failure instanceof Error && failure.name === "VaultUnreadable"
       ? "Le coffre de Windows ne répond pas : le compte n'a pas été changé"
-      : "Serveur injoignable : le compte n'a pas été changé";
+      : `${api.setupReason(failure) ?? "Serveur injoignable"} : le compte n'a pas été changé`;
   }
   if (session.user.id !== target.id) {
     return expired(target);

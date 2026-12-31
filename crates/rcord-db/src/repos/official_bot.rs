@@ -151,7 +151,7 @@ pub async fn opted_out(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<boo
 pub async fn guilds_to_join(pool: &SqlitePool, bot_user_id: UserId) -> sqlx::Result<Vec<GuildId>> {
     let rows: Vec<i64> = sqlx::query_scalar(
         "SELECT g.id FROM guilds g
-         WHERE NOT EXISTS (SELECT 1 FROM guild_members m WHERE m.guild_id = g.id AND m.user_id = ?)
+         WHERE g.id <> 0 AND NOT EXISTS (SELECT 1 FROM guild_members m WHERE m.guild_id = g.id AND m.user_id = ?)
            AND NOT EXISTS (SELECT 1 FROM official_bot_optouts o WHERE o.guild_id = g.id)
            AND NOT EXISTS (SELECT 1 FROM guild_bans b WHERE b.guild_id = g.id AND b.user_id = ?)
          ORDER BY g.id",

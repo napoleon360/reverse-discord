@@ -453,6 +453,30 @@ pub struct MessageInteraction {
     pub context_menu: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub personal: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<UsedControl>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsedControl {
+    Button,
+    Menu,
+    Form,
+}
+
+impl UsedControl {
+    pub fn of(data: &InteractionData) -> Option<Self> {
+        match data {
+            InteractionData::Component {
+                component_type: ComponentKind::Button,
+                ..
+            } => Some(Self::Button),
+            InteractionData::Component { .. } => Some(Self::Menu),
+            InteractionData::ModalSubmit { .. } => Some(Self::Form),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1626,6 +1650,7 @@ mod tests {
             deferred: false,
             context_menu: false,
             personal: false,
+            control: None,
         };
         assert!(serde_json::to_value(&interaction)
             .expect("json")

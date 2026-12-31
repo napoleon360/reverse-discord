@@ -13,6 +13,7 @@ use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
+use rcord_db::repos::attachments::FileLabel;
 use rcord_db::repos::automod::{self as rules, InsertOutcome};
 use rcord_db::repos::messages::NewMessage;
 use rcord_db::repos::{channels, guilds, invites, messages, moderation, roles};
@@ -31,6 +32,7 @@ use rcord_proto::moderation::{AuditActionType, TIMEOUT_DURATIONS};
 use rcord_proto::rest::{Channel, ChannelType, Message};
 use rcord_proto::{Permissions, ProtoError};
 use serde_json::json;
+use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 const CHANGE_LIMIT: u32 = 30;
@@ -587,6 +589,7 @@ pub(super) struct Screening<'a> {
     pub posted: bool,
     pub spoiler: bool,
     pub written: Option<Written<'a>>,
+    pub files: &'a [FileLabel],
 }
 
 #[derive(Default)]
@@ -598,6 +601,18 @@ pub(super) struct Screened {
 impl Screening<'_> {
     fn veiled(&self) -> bool {
         self.spoiler || self.channel.default_spoiler
+    }
+
+    fn with_files(&self, names: bool) -> Cow<'_, str> {
+        let mut text = Cow::Borrowed(self.content);
+        for file in self.files {
+            let name = names.then_some(file.name.as_str());
+            for part in name.into_iter().chain(file.description.as_deref()) {
+                text.to_mut().push('\n');
+                text.to_mut().push_str(part);
+            }
+        }
+        text
     }
 }
 
@@ -652,17 +667,21 @@ async fn hit(
 ) -> AppResult<Option<Option<String>>> {
     let metadata = &rule.trigger_metadata;
     Ok(match rule.trigger_type {
-        AutomodTrigger::Keyword => keyword_hit(&metadata.keywords, screening.content).map(Some),
+        AutomodTrigger::Keyword => {
+            keyword_hit(&metadata.keywords, &screening.with_files(true)).map(Some)
+        }
         AutomodTrigger::Link => {
             let mut allowed = metadata.allow_list.clone();
             allowed.extend(instance_hosts(state));
-            link_hit(screening.content, &allowed).map(Some)
+            link_hit(&screening.with_files(false), &allowed).map(Some)
         }
-        AutomodTrigger::Invite => {
-            foreign_invite(state, screening.channel.guild_id, screening.content)
-                .await?
-                .map(Some)
-        }
+        AutomodTrigger::Invite => foreign_invite(
+            state,
+            screening.channel.guild_id,
+            &screening.with_files(false),
+        )
+        .await?
+        .map(Some),
         AutomodTrigger::MentionSpam => {
             mention_spam(metadata.mention_limit, screening.mentions).then_some(None)
         }
@@ -950,7 +969,7 @@ pub(super) async fn send_alert(
     };
     let shown = excerpt_shown(state, creator, screening.channel, &channel).await?;
     let excerpt = if shown {
-        alert_excerpt(screening.content)
+        alert_excerpt(&screening.with_files(true))
     } else {
         String::new()
     };

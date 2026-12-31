@@ -615,12 +615,13 @@ pub async fn counts(pool: &SqlitePool) -> sqlx::Result<InstanceCounts> {
     )
     .fetch_one(pool)
     .await?;
-    let (guilds,) = sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM guilds")
+    let (guilds,) = sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM guilds WHERE id <> 0")
         .fetch_one(pool)
         .await?;
-    let (channels,) = sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM channels")
-        .fetch_one(pool)
-        .await?;
+    let (channels,) =
+        sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM channels WHERE guild_id <> 0")
+            .fetch_one(pool)
+            .await?;
     let (messages,) =
         sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM messages WHERE deleted = 0")
             .fetch_one(pool)
@@ -738,6 +739,7 @@ pub async fn admin_guilds(pool: &SqlitePool) -> sqlx::Result<Vec<AdminGuild>> {
                  WHERE c.guild_id = g.id AND msg.deleted = 0)
          FROM guilds g
          LEFT JOIN users u ON u.id = g.owner_id
+         WHERE g.id <> 0
          ORDER BY g.id
          LIMIT ?",
     )
@@ -773,6 +775,7 @@ pub async fn admin_guilds(pool: &SqlitePool) -> sqlx::Result<Vec<AdminGuild>> {
                         icon_url: icon,
                         banner_url,
                         summaries_enabled: false,
+                        summaries_adult_rooms: false,
                     },
                     owner,
                     members,

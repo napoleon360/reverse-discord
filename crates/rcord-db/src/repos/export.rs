@@ -188,11 +188,14 @@ pub async fn messages_page(
          FROM (
              SELECT id FROM (
                  SELECT id FROM messages
-                 WHERE author_id = ?1 AND deleted = 0 AND id > ?2 ORDER BY id LIMIT ?3)
+                 WHERE author_id = ?1 AND deleted = 0 AND id > ?2
+                   AND channel_id NOT IN (SELECT id FROM channels WHERE guild_id = 0)
+                 ORDER BY id LIMIT ?3)
              UNION
              SELECT id FROM (
                  SELECT own.id FROM message_app_data a JOIN messages own ON own.id = a.message_id
                  WHERE a.personal_user_id = ?1 AND own.deleted = 0 AND a.message_id > ?2
+                   AND own.channel_id NOT IN (SELECT id FROM channels WHERE guild_id = 0)
                  ORDER BY a.message_id LIMIT ?3)
          ) said
          JOIN messages m ON m.id = said.id

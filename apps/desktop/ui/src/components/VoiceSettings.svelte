@@ -41,6 +41,7 @@
   import { effectRoute, engineCaps } from "../lib/engineCaps";
   import { DESKTOP } from "../lib/platform";
   import { SYSTEM } from "../lib/system";
+  import GateNotice from "./GateNotice.svelte";
   import Icon from "./Icon.svelte";
   import LevelMeter from "./LevelMeter.svelte";
   import RcordSelect from "./RcordSelect.svelte";
@@ -84,6 +85,7 @@
   let testing = $state(false);
   let loopback = $state(false);
   let passes = $state(false);
+  let ungated = $state(false);
   let cameras = $state<AudioDevice[]>([]);
   let preview = $state<MediaStream | null>(null);
   let previewBusy = $state(false);
@@ -123,6 +125,7 @@
     level = 0;
     rawLevel = 0;
     passes = false;
+    ungated = false;
   }
 
   async function raiseMeter(key: string): Promise<void> {
@@ -141,6 +144,11 @@
       (sending) => {
         if (epoch === meterEpoch) {
           passes = sending;
+        }
+      },
+      (missing) => {
+        if (epoch === meterEpoch) {
+          ungated = missing;
         }
       },
     );
@@ -435,7 +443,9 @@
   {#if testing && (noiseMode === "ai" || noiseMode === "advanced")}
     <NoiseStatusLine meter testid="mic-noise" />
   {/if}
-  {#if testing}
+  {#if testing && ungated && input.gate}
+    <GateNotice retry={async () => (await meter?.retryGate()) === true} testid="mic-ungated" />
+  {:else if testing}
     <p class="sent" class:passes={passes && input.gate} data-testid="mic-sent" data-passes={input.gate ? passes : undefined}>
       {#if input.pushToTalk}
         <Icon name="keyboard" size={16} />

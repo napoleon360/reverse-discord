@@ -17,13 +17,14 @@ use rcord_proto::activity::{
     activity_link, game_result_link, native_catalog, ActiveActivities, ActivityCard,
     ActivityCatalog, ActivityCatalogEntry, ActivityCode, ActivityEnd, ActivityIdentity,
     ActivityLaunch, ActivityRef, ActivityRole, ActivitySession, ActivitySummary, ActivityUser,
-    ExchangeActivityCodeRequest, GameResult, GameResultCard, JoinActivityRequest,
-    LaunchActivityRequest, LaunchedActivity, UpdateActivityRequest, ACTIVITY_CHANNEL_BUSY,
-    ACTIVITY_CHANNEL_BUSY_CODE, ACTIVITY_CODE_REFUSED, ACTIVITY_CODE_REFUSED_CODE, ACTIVITY_FULL,
-    ACTIVITY_FULL_CODE, ACTIVITY_GAME_IN_PROGRESS, ACTIVITY_GAME_IN_PROGRESS_CODE, ACTIVITY_LIMIT,
-    ACTIVITY_LIMIT_CODE, ACTIVITY_NOT_IN_VOICE, ACTIVITY_NOT_IN_VOICE_CODE, ACTIVITY_PLAYERS_MIN,
-    ACTIVITY_UNAVAILABLE, ACTIVITY_UNAVAILABLE_CODE, CHESS_ACTIVITY, GAME_SUMMARY_MAX_BYTES,
-    QUIZ_IMPORT_MAX_BYTES, TRIVIA_ACTIVITY, WHITEBOARD_ACTIVITY,
+    AuthorizeActivityRequest, ExchangeActivityCodeRequest, GameResult, GameResultCard,
+    JoinActivityRequest, LaunchActivityRequest, LaunchedActivity, UpdateActivityRequest,
+    ACTIVITY_CHANNEL_BUSY, ACTIVITY_CHANNEL_BUSY_CODE, ACTIVITY_CODE_REFUSED,
+    ACTIVITY_CODE_REFUSED_CODE, ACTIVITY_FULL, ACTIVITY_FULL_CODE, ACTIVITY_GAME_IN_PROGRESS,
+    ACTIVITY_GAME_IN_PROGRESS_CODE, ACTIVITY_LIMIT, ACTIVITY_LIMIT_CODE, ACTIVITY_NOT_IN_VOICE,
+    ACTIVITY_NOT_IN_VOICE_CODE, ACTIVITY_PLAYERS_MIN, ACTIVITY_UNAVAILABLE,
+    ACTIVITY_UNAVAILABLE_CODE, CHESS_ACTIVITY, GAME_SUMMARY_MAX_BYTES, QUIZ_IMPORT_MAX_BYTES,
+    TRIVIA_ACTIVITY, WHITEBOARD_ACTIVITY,
 };
 use rcord_proto::ids::{ChannelId, GuildId, Snowflake, UserId};
 use rcord_proto::rest::{ChannelType, CreateMessageRequest};
@@ -757,6 +758,7 @@ pub async fn authorize(
     State(state): State<AppState>,
     user: AuthUser,
     Path(session_id): Path<u64>,
+    body: Option<Json<AuthorizeActivityRequest>>,
 ) -> AppResult<Json<ActivityCode>> {
     let session = found(&state, session_id)?;
     if seated(&session, user.id).is_none() {
@@ -765,11 +767,13 @@ pub async fn authorize(
     let Some(ActivityRef::App(application_id)) = ActivityRef::parse(&session.activity_id) else {
         return Err(unavailable());
     };
-    if activity_apps::mountable(&state, application_id)
+    let (record, entry) = activity_apps::mountable(&state, application_id)
         .await?
-        .is_none()
-    {
-        return Err(unavailable());
+        .ok_or_else(unavailable)?;
+    if let Some(shown) = body.and_then(|Json(body)| body.shown) {
+        if shown.name != record.name || shown.entry_url != entry.url {
+            return Err(super::guide::settings_changed());
+        }
     }
     state.throttle(&format!("activity-code:{}", user.id), CODE_LIMIT, WINDOW)?;
     Ok(Json(state.activity_apps.issue(

@@ -62,10 +62,14 @@ export function installApplication(
   applicationId: Id,
   guildId: Id,
   permissions: number,
+  read: InstallPreview,
 ): Promise<ApplicationInstall> {
   return request<ApplicationInstall>("POST", `/applications/${idSegment(applicationId)}/install`, {
     guild_id: guildId,
     permissions,
+    ...(read.verified === undefined
+      ? {}
+      : { shown: { name: read.name, icon_url: read.icon_url ?? null, verified: read.verified } }),
   });
 }
 

@@ -33,6 +33,7 @@ type Processor = { port: Port; process: (inputs: Float32Array[][]) => boolean };
 let clock = 0;
 let processor: Processor | null = null;
 let registered: (new () => Processor) | null = null;
+let unreachable = false;
 
 class FakeTrack {
   enabled = true;
@@ -72,6 +73,9 @@ class FakeContext {
   readonly destination = new FakeNode();
   readonly audioWorklet = {
     addModule: async (): Promise<void> => {
+      if (unreachable) {
+        throw new Error("the module could not be fetched");
+      }
       if (registered === null) {
         await import(new URL("../src/lib/voice-gate-worklet.js", import.meta.url).href);
       }
@@ -403,4 +407,80 @@ test("the noise switch turns the automatic detection on only when nobody chose a
     assert.deepEqual([pressed.pushToTalk, pressed.gate, pressed.auto], [true, false, false]);
   }
   assert.deepEqual(keepDetection(noiseModePatch("isolation", true, "ai"), prefs()), { noiseEngine: "rnnoise" });
+});
+
+test("a gate that could not be loaded is told, lets everything out, and closes the silences once it is back", async () => {
+  const wanted = activation(prefs());
+  const told: boolean[] = [];
+  const settle = (): Promise<void> => new Promise((done) => setImmediate(done));
+  unreachable = true;
+  clock = 1_000;
+  const outgoing = new OutgoingAudio(new FakeStream([new FakeTrack()]) as unknown as MediaStream, {
+    onTrack: () => undefined,
+    onSending: () => undefined,
+    onUngated: (ungated) => told.push(ungated),
+  });
+  opened.push(outgoing);
+  outgoing.setActivation(wanted.enabled, wanted.threshold, wanted.automatic, wanted.ceiling);
+  await settle();
+  assert.deepEqual(told, [true]);
+  assert.equal(outgoing.track?.enabled, true, "everything goes out without the gate");
+  assert.equal(await outgoing.retryGate(), false);
+  assert.deepEqual(told, [true], "a failed retry changes nothing");
+  outgoing.setActivation(false, wanted.threshold);
+  assert.deepEqual(told, [true, false], "push to talk and studio never needed the gate");
+  outgoing.setActivation(wanted.enabled, wanted.threshold, wanted.automatic, wanted.ceiling);
+  assert.deepEqual(told, [true, false, true]);
+  unreachable = false;
+  processor = null;
+  assert.equal(await outgoing.retryGate(), true);
+  assert.deepEqual(told, [true, false, true, false]);
+  const audio = processor as Processor | null;
+  assert.ok(audio !== null);
+  for (let block = 0; block * BLOCK < RATE / 10; block += 1) {
+    audio.process([[new Float32Array(BLOCK)]]);
+  }
+  assert.equal(outgoing.track?.enabled, false, "the silence is cut again");
+  outgoing.rebind(new FakeStream([new FakeTrack()]) as unknown as MediaStream);
+  assert.equal(outgoing.track?.enabled, false, "another microphone keeps the gate");
+});
+
+test("without a microphone nothing goes out and nothing is told", async () => {
+  const told: boolean[] = [];
+  unreachable = true;
+  const outgoing = new OutgoingAudio(null, {
+    onTrack: () => undefined,
+    onSending: () => undefined,
+    onUngated: (ungated) => told.push(ungated),
+  });
+  opened.push(outgoing);
+  const wanted = activation(prefs());
+  outgoing.setActivation(wanted.enabled, wanted.threshold, wanted.automatic, wanted.ceiling);
+  await new Promise((done) => setImmediate(done));
+  unreachable = false;
+  assert.deepEqual(told, []);
+});
+
+test("a gate that loads but never measures anything is told too", async (context) => {
+  context.mock.timers.enable({ apis: ["setInterval"] });
+  const told: boolean[] = [];
+  clock = 1_000;
+  const outgoing = new OutgoingAudio(new FakeStream([new FakeTrack()]) as unknown as MediaStream, {
+    onTrack: () => undefined,
+    onSending: () => undefined,
+    onUngated: (ungated) => told.push(ungated),
+  });
+  opened.push(outgoing);
+  const wanted = activation(prefs());
+  outgoing.setActivation(wanted.enabled, wanted.threshold, wanted.automatic, wanted.ceiling);
+  await new Promise((done) => setImmediate(done));
+  context.mock.timers.tick(2_000);
+  assert.deepEqual(told, [], "a slow start is not a failure");
+  context.mock.timers.tick(1_000);
+  assert.deepEqual(told, [true]);
+  processor = null;
+  assert.equal(await outgoing.retryGate(), true);
+  assert.deepEqual(told, [true, false]);
+  assert.ok(processor !== null, "a second measure replaces the silent one");
+  outgoing.close();
 });

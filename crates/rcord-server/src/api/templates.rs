@@ -287,6 +287,7 @@ async fn planned(state: &AppState, template: ServerTemplate, owner: Snowflake) -
         icon_url: None,
         banner_url: None,
         summaries_enabled: false,
+        summaries_adult_rooms: false,
     };
     let upgraded = soundboard_upgrade(&template);
     let mut roles = vec![Role {
@@ -561,6 +562,7 @@ mod tests {
                 icon_url: Some("/avatars/secret.png".into()),
                 banner_url: None,
                 summaries_enabled: false,
+                summaries_adult_rooms: false,
             },
             description: "Desc".into(),
             roles: vec![moderator.clone(), Role::everyone(guild_id)],

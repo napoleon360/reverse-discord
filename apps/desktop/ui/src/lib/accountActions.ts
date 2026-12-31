@@ -289,11 +289,19 @@ export async function chooseAudioOutput(deviceId: string | null): Promise<void> 
   }
 }
 
+export async function retryVoiceGate(): Promise<boolean> {
+  if (voiceConnection === null || rtc === null) {
+    return false;
+  }
+  return rtc.retryVoiceGate(voiceConnection);
+}
+
 export async function testMicrophone(
   onLevel: (level: number, raw: number) => void,
   loopback: boolean,
   quiet: boolean = false,
   onSending: (sending: boolean) => void = () => undefined,
+  onUngated: (ungated: boolean) => void = () => undefined,
 ): Promise<MicrophoneTest | null> {
   const media = await loadRtc();
   const state = get(app);
@@ -306,6 +314,7 @@ export async function testMicrophone(
     activation: activationOf(state),
     onLevel,
     onSending,
+    onUngated,
   });
   if (test === null) {
     if (!quiet) {

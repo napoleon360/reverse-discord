@@ -16,6 +16,7 @@ import type { DetectorState, GateState } from "./voiceGate";
 const GATE_WORKLET = "rcord-voice-gate";
 const WATCHDOG_MS = GATE_STALE_MS;
 const SOUND_GRACE_MS = 150;
+const SILENT_TICKS = 3;
 const GAIN_MAX = 2;
 
 type SinkTarget = { setSinkId?: (sinkId: string) => Promise<void> };
@@ -27,12 +28,29 @@ type Graph = {
   micGain: GainNode | null;
   destination: MediaStreamAudioDestinationNode | null;
   monitor: GainNode;
+  spare: { context: AudioContext; source: MediaStreamAudioSourceNode | null } | null;
 };
 
 export type OutgoingHandlers = {
   onTrack: (track: MediaStreamTrack | null, stream: MediaStream | null) => void;
   onSending: (sending: boolean) => void;
+  onUngated?: (ungated: boolean) => void;
 };
+
+async function gateIn(context: AudioContext): Promise<AudioWorkletNode | null> {
+  try {
+    await context.audioWorklet.addModule(new URL("./voice-gate-worklet.js?no-inline", import.meta.url));
+    return new AudioWorkletNode(context, GATE_WORKLET, {
+      numberOfInputs: 1,
+      numberOfOutputs: 0,
+      channelCount: 1,
+      channelCountMode: "explicit",
+      channelInterpretation: "speakers",
+    });
+  } catch {
+    return null;
+  }
+}
 
 function cloned(microphone: MediaStream | null): MediaStream | null {
   const track = microphone?.getAudioTracks()[0];
@@ -80,6 +98,10 @@ export class OutgoingAudio {
   private gain = 1;
   private playing = 0;
   private sending: boolean | null = null;
+  private tried = false;
+  private ungated = false;
+  private silentTicks = 0;
+  private retrying: Promise<boolean> | null = null;
   private outputDeviceId: string | null = null;
   private watchdog: ReturnType<typeof setInterval> | null = null;
   private closed = false;
@@ -149,6 +171,61 @@ export class OutgoingAudio {
     this.apply();
   }
 
+  retryGate(): Promise<boolean> {
+    if (this.retrying === null) {
+      this.retrying = this.replaceGate().finally(() => {
+        this.retrying = null;
+      });
+    }
+    return this.retrying;
+  }
+
+  private async replaceGate(): Promise<boolean> {
+    const graph = this.graph;
+    if (graph === null) {
+      return ((await this.ensureGraph())?.gate ?? null) !== null;
+    }
+    if (this.closed) {
+      return false;
+    }
+    if (graph.gate !== null && this.silentTicks < SILENT_TICKS) {
+      return true;
+    }
+    let context: AudioContext;
+    try {
+      context = new AudioContext({ latencyHint: "interactive" });
+    } catch {
+      return false;
+    }
+    const gate = await gateIn(context);
+    if (gate === null || this.closed || this.graph !== graph) {
+      void context.close().catch(() => undefined);
+      return false;
+    }
+    if (graph.gate !== null) {
+      graph.gate.port.onmessage = null;
+      if (graph.spare === null) {
+        graph.source?.disconnect(graph.gate);
+      }
+    }
+    graph.spare?.source?.disconnect();
+    void graph.spare?.context.close().catch(() => undefined);
+    graph.gate = gate;
+    graph.spare = { context, source: sourceOf(context, this.microphone) };
+    this.listen(gate, graph.spare.source);
+    void context.resume().catch(() => undefined);
+    this.lastLevelAt = null;
+    this.silentTicks = 0;
+    this.apply();
+    return true;
+  }
+
+  private listen(gate: AudioWorkletNode, source: MediaStreamAudioSourceNode | null): void {
+    gate.port.onmessage = (event: MessageEvent) => this.level(event.data);
+    gate.port.postMessage(this.activation);
+    source?.connect(gate);
+  }
+
   setOutput(deviceId: string | null): void {
     this.outputDeviceId = deviceId;
     const target = this.graph?.context as SinkTarget | undefined;
@@ -167,8 +244,15 @@ export class OutgoingAudio {
     if (graph !== null) {
       graph.source?.disconnect();
       graph.source = sourceOf(graph.context, microphone);
-      if (graph.source !== null) {
+      if (graph.spare !== null) {
+        graph.spare.source?.disconnect();
+        graph.spare.source = sourceOf(graph.spare.context, microphone);
         if (graph.gate !== null) {
+          graph.spare.source?.connect(graph.gate);
+        }
+      }
+      if (graph.source !== null) {
+        if (graph.gate !== null && graph.spare === null) {
           graph.source.connect(graph.gate);
         }
         if (graph.micGain !== null) {
@@ -247,6 +331,8 @@ export class OutgoingAudio {
         graph.gate.port.onmessage = null;
       }
       graph.source?.disconnect();
+      graph.spare?.source?.disconnect();
+      void graph.spare?.context.close().catch(() => undefined);
       stopAll(graph.destination?.stream ?? null);
       void graph.context.close().catch(() => undefined);
     }
@@ -254,7 +340,10 @@ export class OutgoingAudio {
 
   private startWatchdog(): void {
     if (this.watchdog === null) {
-      this.watchdog = setInterval(() => this.apply(), WATCHDOG_MS);
+      this.watchdog = setInterval(() => {
+        this.silentTicks = isFresh(this.lastLevelAt, performance.now()) ? 0 : this.silentTicks + 1;
+        this.apply();
+      }, WATCHDOG_MS);
     }
   }
 
@@ -262,6 +351,7 @@ export class OutgoingAudio {
     if (this.watchdog !== null) {
       clearInterval(this.watchdog);
       this.watchdog = null;
+      this.silentTicks = 0;
     }
   }
 
@@ -306,6 +396,12 @@ export class OutgoingAudio {
       this.sending = sending;
       this.handlers.onSending(sending);
     }
+    const ungated =
+      this.activation && this.tried && this.microphone !== null && (!gated || this.silentTicks >= SILENT_TICKS);
+    if (ungated !== this.ungated) {
+      this.ungated = ungated;
+      this.handlers.onUngated?.(ungated);
+    }
   }
 
   private ensureGraph(): Promise<Graph | null> {
@@ -315,6 +411,9 @@ export class OutgoingAudio {
     if (this.building === null) {
       this.building = this.build().finally(() => {
         this.building = null;
+        this.tried = true;
+        this.silentTicks = 0;
+        this.apply();
       });
     }
     return this.building;
@@ -330,19 +429,7 @@ export class OutgoingAudio {
     } catch {
       return null;
     }
-    let gate: AudioWorkletNode | null = null;
-    try {
-      await context.audioWorklet.addModule(new URL("./voice-gate-worklet.js?no-inline", import.meta.url));
-      gate = new AudioWorkletNode(context, GATE_WORKLET, {
-        numberOfInputs: 1,
-        numberOfOutputs: 0,
-        channelCount: 1,
-        channelCountMode: "explicit",
-        channelInterpretation: "speakers",
-      });
-    } catch {
-      gate = null;
-    }
+    const gate = await gateIn(context);
     if (this.closed) {
       void context.close().catch(() => undefined);
       return null;
@@ -351,11 +438,9 @@ export class OutgoingAudio {
     monitor.connect(context.destination);
     const source = sourceOf(context, this.microphone);
     if (gate !== null) {
-      gate.port.onmessage = (event: MessageEvent) => this.level(event.data);
-      gate.port.postMessage(this.activation);
-      source?.connect(gate);
+      this.listen(gate, source);
     }
-    this.graph = { context, source, gate, micGain: null, destination: null, monitor };
+    this.graph = { context, source, gate, micGain: null, destination: null, monitor, spare: null };
     this.setOutput(this.outputDeviceId);
     void context.resume().catch(() => undefined);
     this.apply();

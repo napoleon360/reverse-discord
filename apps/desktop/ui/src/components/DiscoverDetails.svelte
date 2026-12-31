@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { focusTrap } from "../lib/a11y";
+  import { ApiError } from "../lib/api";
   import type { Id } from "../lib/api";
   import type { InstallPreview, InstallableGuild } from "../lib/appTypes";
   import { installApplication, installPreview } from "../lib/botsApi";
@@ -35,9 +36,11 @@
 
   let { target, joining, onclose, onjoin, onverifiedguild, onverifiedapp, oninstalled }: Props = $props();
 
+  let preview = $state<InstallPreview | null>(null);
+
   const subject = untrack(() => target);
   const id = subject.kind === "server" ? subject.guild.id : subject.app.id;
-  const name = subject.kind === "server" ? subject.guild.name : subject.app.name;
+  const name = $derived(preview?.name ?? (subject.kind === "server" ? subject.guild.name : subject.app.name));
   const description = subject.kind === "server" ? subject.guild.description : subject.app.description;
   const bannerImage = $derived(
     avatarPicture(subject.kind === "server" ? subject.guild.banner_url : subject.app.banner_url, {
@@ -46,7 +49,7 @@
     }),
   );
   const iconImage = $derived(
-    avatarPicture(subject.kind === "server" ? subject.guild.icon_url : subject.app.icon_url, {
+    avatarPicture(subject.kind === "server" ? subject.guild.icon_url : preview === null ? subject.app.icon_url : preview.icon_url, {
       motion: $motion,
       always: true,
     }),
@@ -59,7 +62,7 @@
   let chosen = $state<Id | "">("");
   let installing = $state(false);
   let installed = $state<{ guildId: Id; guildName: string } | null>(null);
-  let preview = $state<InstallPreview | null>(null);
+  let sheet = $state<HTMLDivElement | null>(null);
 
   const admin = $derived($app.isInstanceAdmin);
   const guildEntry = $derived(target.kind === "server" ? target.guild : null);
@@ -75,20 +78,32 @@
   );
   const destination = $derived(chosen === "" ? (free[0]?.id ?? "") : chosen);
 
-  onMount(() => {
+  onMount(() => void load());
+
+  async function load(): Promise<void> {
     if (subject.kind !== "app") {
       return;
     }
-    void installPreview(subject.app.id)
-      .then((read) => {
-        preview = read;
-        choices = read.guilds ?? [];
-      })
-      .catch((failure: unknown) => {
-        choices = [];
-        notice = { text: failureText(failure), error: true };
-      });
-  });
+    try {
+      const read = await installPreview(subject.app.id);
+      preview = read;
+      choices = read.guilds ?? [];
+      verified = read.verified ?? verified;
+    } catch (failure) {
+      choices = [];
+      notice = { text: failureText(failure), error: true };
+    }
+  }
+
+  function reread(read: InstallPreview): void {
+    if (preview?.personal !== undefined && read.personal === undefined) {
+      notice = {
+        text: "Cette application ne s'installe plus pour une personne : la personne qui l'a créée vient de retirer ce choix.",
+        error: true,
+      };
+    }
+    preview = read;
+  }
 
   async function toggleVerified(next: boolean): Promise<void> {
     verifying = true;
@@ -109,20 +124,26 @@
   }
 
   async function install(): Promise<void> {
-    if (subject.kind !== "app" || destination === "" || installing) {
+    if (subject.kind !== "app" || preview === null || destination === "" || installing) {
       return;
     }
     installing = true;
     notice = null;
     try {
-      await installApplication(subject.app.id, destination, INSTALL_PERMISSIONS);
+      await installApplication(subject.app.id, destination, INSTALL_PERMISSIONS, preview);
       const guildName = choices?.find((guild) => guild.id === destination)?.name ?? "";
       choices = (choices ?? []).map((guild) => (guild.id === destination ? { ...guild, installed: true } : guild));
       installed = { guildId: destination, guildName };
       chosen = "";
       oninstalled(subject.app.id, free.length > 0);
     } catch (failure) {
-      notice = { text: failureText(failure), error: true };
+      if (failure instanceof ApiError && failure.code === 40183) {
+        choices = null;
+        await load();
+        notice ??= { text: "Cette application vient de changer : relisez avant de répondre.", error: true };
+      } else {
+        notice = { text: failureText(failure), error: true };
+      }
     } finally {
       installing = false;
     }
@@ -141,7 +162,9 @@
     role="dialog"
     aria-modal="true"
     aria-labelledby="discover-details-title"
-    use:focusTrap
+    tabindex="-1"
+    bind:this={sheet}
+    use:focusTrap={{ initial: () => sheet }}
     use:escapeLayer={onclose}
   >
     <div
@@ -249,7 +272,7 @@
         </section>
         {/if}
         {#if preview?.personal !== undefined}
-          <PersonalInstall {preview} onread={(read) => (preview = read)} ongone={onclose} />
+          <PersonalInstall {preview} onread={reread} ongone={onclose} />
         {/if}
       {/if}
 
@@ -305,6 +328,9 @@
     border-radius: var(--rcord-radius-xl);
     background-color: var(--rcord-surface-raised);
     box-shadow: var(--rcord-shadow-lg);
+  }
+  .details:focus {
+    outline: none;
   }
   .banner {
     flex: none;

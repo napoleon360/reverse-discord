@@ -7,6 +7,7 @@
   import { forgetInvitePreview, loadInvitePreview } from "../lib/inviteActions";
   import { counted } from "../lib/inviteOptions";
   import { confirmInvite } from "../lib/lateActions";
+  import { STEADY_REASON, whenSteady } from "../lib/steady";
   import { app, closeInviteLanding, inviteLanding, selectGuild } from "../lib/store";
   import { requestInviteLogin } from "../lib/accountActions";
   import Icon from "./Icon.svelte";
@@ -19,6 +20,7 @@
 
   let view = $state<View>({ status: "loading" });
   let mainAction = $state<HTMLButtonElement | null>(null);
+  let steady = $state(false);
 
   const code = $derived($inviteLanding?.code ?? null);
   const failure = $derived($inviteLanding?.error ?? null);
@@ -56,6 +58,11 @@
     void load(code);
   });
 
+  $effect(() => {
+    steady = false;
+    return preview === null || !signedIn || member ? undefined : whenSteady((ready) => (steady = ready));
+  });
+
   async function openJoined(): Promise<void> {
     if (preview !== null) {
       await selectGuild(preview.guild_id);
@@ -64,6 +71,9 @@
   }
 
   async function apply(target: string): Promise<void> {
+    if (!steady) {
+      return;
+    }
     closeInviteLanding();
     await openApplication({ kind: "invite", code: target });
   }
@@ -144,7 +154,8 @@
           type="button"
           class="accept"
           data-testid="invite-landing-apply"
-          disabled={joining}
+          aria-describedby="invite-landing-wait"
+          disabled={joining || !steady}
           bind:this={mainAction}
           onclick={() => code !== null && void apply(code)}
         >
@@ -155,12 +166,16 @@
           type="button"
           class="accept"
           data-testid="invite-landing-accept"
-          disabled={joining || view.preview.paused === true}
+          aria-describedby="invite-landing-wait"
+          disabled={joining || view.preview.paused === true || !steady}
           bind:this={mainAction}
-          onclick={() => void confirmInvite()}
+          onclick={() => steady && void confirmInvite()}
         >
           {joining ? "Arrivée sur le serveur…" : "Accepter l'invitation"}
         </button>
+      {/if}
+      {#if signedIn && !member}
+        <span class="sr-only" id="invite-landing-wait">{steady ? "" : STEADY_REASON}</span>
       {/if}
       <button
         type="button"

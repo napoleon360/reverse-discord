@@ -8,7 +8,19 @@
 
   let { message }: Props = $props();
 
+  const COMMAND = /^[\p{L}\p{N}_ -]+$/u;
+  const GESTURES = { button: "un bouton", menu: "un menu", form: "un formulaire" };
+
   const interaction = $derived(message.app?.interaction);
+  const gesture = $derived.by(() => {
+    if (interaction === undefined || interaction.context_menu === true) {
+      return null;
+    }
+    if (interaction.control !== undefined) {
+      return GESTURES[interaction.control] ?? "un bouton ou un menu";
+    }
+    return COMMAND.test(interaction.name) ? null : "un bouton ou un menu";
+  });
   const launcher = $derived(launcherOf(message));
   const invoker = $derived(interaction === undefined ? "" : displayName(findUser($app, interaction.user_id), interaction.user_id));
 
@@ -22,9 +34,10 @@
 {#if interaction !== undefined}
   <p class="caption" data-testid="interaction-caption">
     <Icon name="reply" size={14} />
-    {#if launcher !== null}Utilisé par <strong>{invoker}</strong> :{:else}<strong>{invoker}</strong> a utilisé{/if} <code
-      >{interaction.context_menu === true ? "" : "/"}{interaction.name}</code
-    >
+    <span>
+      {#if launcher !== null}Utilisé par <strong>{invoker}</strong> :{:else}<strong>{invoker}</strong> a utilisé{/if}
+      {#if gesture !== null}{gesture}{:else}<code>{interaction.context_menu === true ? "" : "/"}{interaction.name}</code>{/if}
+    </span>
   </p>
 {/if}
 

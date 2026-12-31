@@ -9,7 +9,7 @@
   import { avatarPicture, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
   import { PERMISSION_FLAGS } from "../lib/permissionFlags";
-  import { whenSteady } from "../lib/steady";
+  import { STEADY_REASON, whenSteady } from "../lib/steady";
   import { describe, selectGuild } from "../lib/store";
   import PersonalInstall from "./PersonalInstall.svelte";
   import RcordSelect from "./RcordSelect.svelte";
@@ -26,6 +26,7 @@
   let busy = $state(false);
   let steady = $state(false);
   let missing = $state(target === null);
+  let notice = $state<string | null>(null);
   let done = $state<{ guildId: string; guildName: string; permissions: number } | null>(null);
 
   const requested = $derived(
@@ -59,12 +60,13 @@
   }
 
   async function authorize(): Promise<void> {
-    if (target === null || preview === null || chosen === "" || !steady) {
+    if (target === null || preview === null || chosen === "" || !steady || busy) {
       return;
     }
     busy = true;
+    notice = null;
     try {
-      const installed = await installApplication(target.applicationId, chosen, target.permissions);
+      const installed = await installApplication(target.applicationId, chosen, target.permissions, preview);
       done = {
         guildId: chosen,
         guildName: preview.guilds.find((guild) => guild.id === chosen)?.name ?? "",
@@ -72,10 +74,23 @@
       };
       failure = null;
     } catch (error) {
-      failure = reason(error);
+      if (error instanceof ApiError && error.code === 40183) {
+        preview = null;
+        await load();
+        notice = "Cette application vient de changer : relisez avant de répondre.";
+      } else {
+        failure = reason(error);
+      }
     } finally {
       busy = false;
     }
+  }
+
+  function reread(read: InstallPreview): void {
+    if (preview?.personal !== undefined && read.personal === undefined) {
+      notice = "Cette application ne s'installe plus pour une personne : la personne qui l'a créée vient de retirer ce choix.";
+    }
+    preview = read;
   }
 
   function finish(open: boolean): void {
@@ -115,6 +130,18 @@
         {/if}
       </span>
       <h2 id="bot-invite-title">{preview.name} <span class="ui-badge accent">APP</span></h2>
+      {#if preview.verified !== undefined}
+        <p class="mark">
+          {#if preview.verified}
+            <span class="ui-badge success" data-testid="bot-invite-verified"><Icon name="verified" size={12} />Vérifiée par l'administration</span>
+          {:else}
+            <span class="ui-badge warning" data-testid="bot-invite-unverified">Non vérifiée par l'administration</span>
+          {/if}
+        </p>
+      {/if}
+      {#if notice !== null}
+        <p class="ui-alert warning" role="status" data-testid="bot-invite-changed">{notice}</p>
+      {/if}
       {#if preview.description}
         <p class="description">{preview.description}</p>
       {/if}
@@ -165,19 +192,21 @@
           <button
             type="button"
             class="button-primary"
+            aria-describedby="bot-invite-wait"
             disabled={!steady || busy || chosen === ""}
             onclick={() => void authorize()}
             data-testid="bot-invite-authorize"
           >
             Autoriser
           </button>
+          <span class="sr-only" id="bot-invite-wait">{steady ? "" : STEADY_REASON}</span>
           <button type="button" class="button-quiet" onclick={() => finish(false)}>Annuler</button>
         </div>
       {/if}
       {#if preview.personal !== undefined}
         <PersonalInstall
           {preview}
-          onread={(read) => (preview = read)}
+          onread={reread}
           ongone={() => {
             preview = null;
             failure = "Cette application n'existe pas ou n'existe plus.";
@@ -264,6 +293,7 @@
     font-size: 1.25rem;
   }
   .description,
+  .mark,
   .lead {
     margin: 0;
     color: var(--text-muted);

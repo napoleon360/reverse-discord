@@ -1,16 +1,17 @@
 use super::admission::{self, Entry};
 use super::users::{map_user, UserRow};
-use super::{attachments, begin_immediate, channels, roles, screening};
+use super::{attachments, begin_immediate, channels, erasing, roles, screening};
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::rest::{Channel, Guild, Role, User};
 use rcord_proto::Permissions;
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 
-type GuildRow = (i64, String, i64, Option<String>, Option<String>, i64);
+type GuildRow = (i64, String, i64, Option<String>, Option<String>, i64, i64);
 type PermissionRow = (i64, Option<i64>, Option<i64>, Option<i64>);
 
 fn map_guild(row: GuildRow) -> Guild {
-    let (id, name, owner_id, icon_url, banner_url, summaries_enabled) = row;
+    let (id, name, owner_id, icon_url, banner_url, summaries_enabled, summaries_adult_rooms) = row;
     Guild {
         id: GuildId::from_u64(id as u64),
         name,
@@ -18,6 +19,7 @@ fn map_guild(row: GuildRow) -> Guild {
         icon_url,
         banner_url,
         summaries_enabled: summaries_enabled != 0,
+        summaries_adult_rooms: summaries_enabled != 0 && summaries_adult_rooms != 0,
     }
 }
 
@@ -68,7 +70,10 @@ pub async fn add_member(
 
 pub async fn get(pool: &SqlitePool, id: GuildId) -> sqlx::Result<Option<Guild>> {
     let row = sqlx::query_as::<_, GuildRow>(
-        "SELECT id, name, owner_id, icon_path, banner_path, summaries_enabled FROM guilds WHERE id = ?",
+        "SELECT id, name, owner_id, icon_path, banner_path, summaries_enabled,
+             COALESCE((SELECT a.adult_rooms FROM guild_summary_settings a
+                       WHERE a.guild_id = guilds.id), 0) FROM guilds
+         WHERE id = ? AND id <> 0",
     )
     .bind(id.as_u64() as i64)
     .fetch_optional(pool)
@@ -78,7 +83,9 @@ pub async fn get(pool: &SqlitePool, id: GuildId) -> sqlx::Result<Option<Guild>> 
 
 pub async fn list_for_user(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<Guild>> {
     let rows = sqlx::query_as::<_, GuildRow>(
-        "SELECT g.id, g.name, g.owner_id, g.icon_path, g.banner_path, g.summaries_enabled
+        "SELECT g.id, g.name, g.owner_id, g.icon_path, g.banner_path, g.summaries_enabled,
+             COALESCE((SELECT a.adult_rooms FROM guild_summary_settings a
+                       WHERE a.guild_id = g.id), 0)
          FROM guilds g
          JOIN guild_members m ON m.guild_id = g.id
          WHERE m.user_id = ?
@@ -101,7 +108,9 @@ pub async fn update(
              name = COALESCE(?, name),
              icon_path = CASE WHEN ? THEN ? ELSE icon_path END
          WHERE id = ?
-         RETURNING id, name, owner_id, icon_path, banner_path, summaries_enabled",
+         RETURNING id, name, owner_id, icon_path, banner_path, summaries_enabled,
+             COALESCE((SELECT a.adult_rooms FROM guild_summary_settings a
+                       WHERE a.guild_id = guilds.id), 0)",
     )
     .bind(name)
     .bind(icon_url.is_some())
@@ -132,7 +141,9 @@ pub async fn replace_media(
     };
     let row = sqlx::query_as::<_, GuildRow>(&format!(
         "UPDATE guilds SET {column} = ? WHERE id = ?
-         RETURNING id, name, owner_id, icon_path, banner_path, summaries_enabled"
+         RETURNING id, name, owner_id, icon_path, banner_path, summaries_enabled,
+             COALESCE((SELECT a.adult_rooms FROM guild_summary_settings a
+                       WHERE a.guild_id = guilds.id), 0)"
     ))
     .bind(path)
     .bind(id.as_u64() as i64)
@@ -164,7 +175,9 @@ pub async fn transfer_ownership(
            AND NOT EXISTS (
                SELECT 1 FROM guild_bans b WHERE b.guild_id = guilds.id AND b.user_id = ?4
            )
-         RETURNING id, name, owner_id, icon_path, banner_path, summaries_enabled",
+         RETURNING id, name, owner_id, icon_path, banner_path, summaries_enabled,
+             COALESCE((SELECT a.adult_rooms FROM guild_summary_settings a
+                       WHERE a.guild_id = guilds.id), 0)",
     )
     .bind(successor_id.as_u64() as i64)
     .bind(id.as_u64() as i64)
@@ -185,7 +198,21 @@ pub async fn transfer_ownership(
 }
 
 pub async fn delete(pool: &SqlitePool, id: GuildId) -> sqlx::Result<Option<Vec<String>>> {
+    if id.as_u64() as i64 == erasing::NOWHERE {
+        return Ok(None);
+    }
     let mut tx = begin_immediate(pool).await?;
+    let rooms = "SELECT id FROM channels WHERE guild_id = ?";
+    if erasing::is_heavy(&mut tx, rooms, id.as_u64() as i64).await? {
+        let written: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM channels c WHERE guild_id = ?
+             AND EXISTS (SELECT 1 FROM messages m WHERE m.channel_id = c.id)",
+        )
+        .bind(id.as_u64() as i64)
+        .fetch_all(&mut *tx)
+        .await?;
+        erasing::set_aside(&mut tx, &written).await?;
+    }
     let stored = sqlx::query_as::<_, (String, Option<String>)>(
         "SELECT a.stored_name, a.thumb_path
          FROM attachments a
@@ -305,6 +332,34 @@ pub async fn member_permissions(
     .fetch_all(pool)
     .await?;
     Ok(resolve_permissions(user_id, &rows))
+}
+
+pub async fn permissions_everywhere(
+    pool: &SqlitePool,
+    user_id: UserId,
+) -> sqlx::Result<HashMap<GuildId, Permissions>> {
+    let rows = sqlx::query_as::<_, (i64, i64, i64, Option<i64>, Option<i64>)>(
+        "SELECT g.id, g.owner_id, m.user_id, e.permissions, r.permissions
+         FROM guild_members m
+         JOIN guilds g ON g.id = m.guild_id
+         LEFT JOIN roles e ON e.id = g.id AND e.guild_id = g.id
+         LEFT JOIN member_roles mr ON mr.guild_id = m.guild_id AND mr.user_id = m.user_id
+         LEFT JOIN roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
+         WHERE m.user_id = ?",
+    )
+    .bind(user_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    let mut held: HashMap<GuildId, Vec<PermissionRow>> = HashMap::new();
+    for (guild_id, owner_id, member, everyone_bits, role_bits) in rows {
+        held.entry(GuildId::from_u64(guild_id as u64))
+            .or_default()
+            .push((owner_id, Some(member), everyone_bits, role_bits));
+    }
+    Ok(held
+        .into_iter()
+        .map(|(guild_id, rows)| (guild_id, resolve_permissions(user_id, &rows)))
+        .collect())
 }
 
 pub async fn list_members(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Vec<User>> {

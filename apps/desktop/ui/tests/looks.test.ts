@@ -43,6 +43,16 @@ const SHARED: Readonly<Record<string, string>> = { "rcord.customCss.safe": "1", 
 const SYNCED = ["rcord.appearance", "rcord.avatarMotion", "rcord.appIcon", "rcord.typingIndicator"];
 const BASES = ["rcord-studio", "rcord-mods", "rcord-plugins", "rcord-camera"];
 
+const LONG_WAIT_MS = 1_000;
+const realTimeout = globalThis.setTimeout;
+globalThis.setTimeout = ((run: () => void, wait?: number, ...rest: []) => {
+  const timer = realTimeout(run, wait, ...rest);
+  if ((wait ?? 0) >= LONG_WAIT_MS) {
+    timer.unref();
+  }
+  return timer;
+}) as typeof setTimeout;
+
 let pages = 0;
 
 function formerDisk(): FakeDisk {

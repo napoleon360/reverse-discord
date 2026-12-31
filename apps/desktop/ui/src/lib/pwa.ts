@@ -6,10 +6,12 @@ export function isChunkFailure(reason: unknown): boolean {
   return CHUNK_FAILURE.test(message);
 }
 
-export function quietChunkFailures(): void {
+export function quietChunkFailures(onFailure: () => void): void {
+  window.addEventListener("vite:preloadError", onFailure);
   window.addEventListener("unhandledrejection", (event) => {
     if (isChunkFailure(event.reason)) {
       event.preventDefault();
+      onFailure();
     }
   });
 }

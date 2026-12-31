@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { highlight, languageLabel, resolveLanguage } from "../lib/highlight";
+  import { scrollFocus } from "../lib/scrollFocus";
   import Icon from "./Icon.svelte";
 
   type Props = { language: string | null; text: string };
@@ -56,5 +57,5 @@
       <span aria-live="polite">{copyState === "copied" ? "Copié !" : copyState === "failed" ? "Échec" : "Copier"}</span>
     </button>
   </div>
-  <pre><code>{#each tokens as token, index (index)}{#if token.kind === "plain"}{token.text}{:else}<span class={`tok-${token.kind}`}>{token.text}</span>{/if}{/each}</code></pre>
+  <pre use:scrollFocus={`Code ${label}`}><code>{#each tokens as token, index (index)}{#if token.kind === "plain"}{token.text}{:else}<span class={`tok-${token.kind}`}>{token.text}</span>{/if}{/each}</code></pre>
 </div>

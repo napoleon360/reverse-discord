@@ -1,7 +1,9 @@
 use super::account::{self, announce_revocation, UserMedia};
 use super::audit::Audit;
 use super::guilds::{announce_arrival, announce_departure, announce_membership, require_member};
-use super::roles::{announce_member_state, create_application_role, drop_application_role};
+use super::roles::{
+    announce_application_role, announce_member_state, application_role, drop_application_role,
+};
 use crate::auth::{generate_token, AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
@@ -12,9 +14,8 @@ use crate::state::AppState;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use rcord_db::repos::admission::Entry;
 use rcord_db::repos::applications::{
-    self, ApplicationRecord, CommandReplacement, Creation, InstallRecord, NewApplication,
+    self, ApplicationRecord, CommandReplacement, Creation, InstallRecord, NewApplication, Seating,
 };
 use rcord_db::repos::{guilds, moderation, sessions, user_apps, users};
 use rcord_proto::application::{
@@ -29,8 +30,9 @@ use rcord_proto::application::{
     MAX_COMMANDS_PER_APPLICATION,
 };
 use rcord_proto::canonical::canonical_username;
-use rcord_proto::ids::{ApplicationId, CommandId, GuildId, UserId};
+use rcord_proto::ids::{ApplicationId, CommandId, GuildId, RoleId, UserId};
 use rcord_proto::moderation::AuditActionType;
+use rcord_proto::oauth::ShownApplication;
 use rcord_proto::personal_apps::PersonalInstallPreview;
 use rcord_proto::rest::User;
 use rcord_proto::{Permissions, ProtoError};
@@ -753,6 +755,9 @@ pub async fn install_preview(
         reads_messages: Some(record.intents.contains(Intents::MESSAGE_CONTENT)),
         integration_types: record.integration_types.clone(),
         personal: personal_preview(&state, user.id, record.id).await?,
+        verified: applications::identity(pool, record.id)
+            .await?
+            .is_some_and(|known| known.verified),
     }))
 }
 
@@ -786,10 +791,18 @@ pub async fn install(
         user.id,
         application_id,
         body.guild_id,
-        Some(body.permissions),
+        Accord {
+            permissions: Some(body.permissions),
+            shown: body.shown.as_ref(),
+        },
     )
     .await
     .map(Json)
+}
+
+pub(super) struct Accord<'a> {
+    pub permissions: Option<Permissions>,
+    pub shown: Option<&'a ShownApplication>,
 }
 
 pub(super) async fn install_for(
@@ -797,7 +810,7 @@ pub(super) async fn install_for(
     user_id: UserId,
     application_id: u64,
     guild_id: GuildId,
-    shown: Option<Permissions>,
+    accord: Accord<'_>,
 ) -> AppResult<ApplicationInstall> {
     state.throttle(
         &format!("application-install:{user_id}"),
@@ -831,30 +844,34 @@ pub(super) async fn install_for(
         guild_id,
         authority: user_id,
         actor: user_id,
-        permissions: shown.ok_or_else(super::guide::settings_changed)?,
+        permissions: accord
+            .permissions
+            .ok_or_else(super::guide::settings_changed)?,
+        shown: accord.shown,
     };
     let role_id = seat_bot(state, &record, seat).await?;
-    describe_install(state, &record, guild_id, Some(role_id)).await
+    describe_install(state, &record, guild_id, role_id).await
 }
 
-struct Seat {
+struct Seat<'a> {
     guild_id: GuildId,
     authority: UserId,
     actor: UserId,
     permissions: Permissions,
+    shown: Option<&'a ShownApplication>,
 }
 
 async fn seat_bot(
     state: &AppState,
     record: &ApplicationRecord,
-    seat: Seat,
-) -> AppResult<rcord_proto::ids::RoleId> {
+    seat: Seat<'_>,
+) -> AppResult<Option<RoleId>> {
     let pool = &state.db.pool;
     let guild_id = seat.guild_id;
     let guild = guilds::get(pool, guild_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    let role = create_application_role(
+    let role = application_role(
         state,
         guild_id,
         seat.authority,
@@ -862,25 +879,33 @@ async fn seat_bot(
         seat.permissions,
     )
     .await?;
-    let entry = guilds::add_member(pool, guild_id, record.bot_user_id).await?;
-    if entry == Entry::ApplicationRequired {
-        return Err(super::arrivals::application_required());
-    }
-    if entry == Entry::Banned {
-        return Err(AppError::Forbidden);
-    }
-    rcord_db::repos::roles::assign(pool, guild_id, record.bot_user_id, role.id).await?;
-    applications::record_install(
+    let seating = applications::seat(
         pool,
-        &InstallRecord {
-            guild_id,
-            application_id: record.id,
-            role_id: Some(role.id),
-            installed_at: now(),
+        applications::Seat {
+            bot_user_id: record.bot_user_id,
+            role: &role,
+            install: &InstallRecord {
+                guild_id,
+                application_id: record.id,
+                role_id: Some(role.id),
+                installed_at: now(),
+            },
+            installed_by: seat.actor,
+            shown: seat.shown,
         },
-        seat.actor,
     )
     .await?;
+    match seating {
+        Seating::Seated => {}
+        Seating::Already => {
+            let known = applications::install(pool, guild_id, record.id).await?;
+            return Ok(known.and_then(|install| install.role_id));
+        }
+        Seating::ReadAgain => return Err(super::guide::settings_changed()),
+        Seating::Banned => return Err(AppError::Forbidden),
+        Seating::ApplicationRequired => return Err(super::arrivals::application_required()),
+    }
+    announce_application_role(state, &role);
     announce_membership(state, record.bot_user_id, &guild).await;
     let bot = bot_user(state, record).await?;
     announce_arrival(state, guild_id, bot).await;
@@ -894,7 +919,7 @@ async fn seat_bot(
         }))
         .record(state)
         .await;
-    Ok(role.id)
+    Ok(Some(role.id))
 }
 
 pub(crate) async fn seat_official(
@@ -921,6 +946,7 @@ pub(crate) async fn seat_official(
         authority: guild.owner_id,
         actor,
         permissions: crate::official_bot::ROLE_PERMISSIONS,
+        shown: None,
     };
     seat_bot(state, &record, seat).await?;
     Ok(true)

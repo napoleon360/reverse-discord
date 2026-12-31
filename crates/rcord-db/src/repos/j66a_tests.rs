@@ -124,7 +124,7 @@ async fn the_migration_reaches_an_old_file_and_every_cut_takes_the_accesses_in_i
     let db = Db::connect(&format!("sqlite:{}", file.display()))
         .await
         .expect("migrated");
-    assert_eq!(crate::pool::latest_migration(), 88);
+    assert_eq!(crate::pool::latest_migration(), 89);
     run(&db.pool, ROWS).await;
     for (event, undo) in [
         (

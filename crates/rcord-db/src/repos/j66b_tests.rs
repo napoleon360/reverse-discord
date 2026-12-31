@@ -148,7 +148,7 @@ async fn the_migration_keeps_every_channel_a_team_closed_to_robots_closed_to_per
     let db = Db::connect(&format!("sqlite:{}", file.display()))
         .await
         .expect("migrated");
-    assert_eq!(crate::pool::latest_migration(), 88);
+    assert_eq!(crate::pool::latest_migration(), 89);
     let pool = &db.pool;
     let everyone = |guild: i64| {
         format!("SELECT permissions & {APPS} FROM roles WHERE id = {guild} AND guild_id = {guild}")
@@ -497,6 +497,7 @@ fn launched_by(person: UserId) -> AppMessage {
             deferred: false,
             context_menu: false,
             personal: true,
+            control: None,
         }),
         ..AppMessage::default()
     }
@@ -672,6 +673,7 @@ async fn who_ignores_the_launcher_never_counts_the_answer_of_the_robot() {
             deferred: false,
             context_menu: false,
             personal: true,
+            control: None,
         }),
         ..AppMessage::default()
     };

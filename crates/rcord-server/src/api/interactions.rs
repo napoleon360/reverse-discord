@@ -33,12 +33,13 @@ use rcord_proto::interaction::{
     select_values_problem, AppMessage, AutocompleteChoices, Component, InteractionAccepted,
     InteractionCreate, InteractionData, InteractionMessage, InteractionRequest,
     InteractionResponse, MessageFile, MessageInteraction, ModalCreate, ModalSpec, ModalValue,
-    OptionValue, ResolvedData, ResolvedMember, ResolvedOption, TextInput, APP_CHANNEL_REFUSED,
-    APP_CHANNEL_REFUSED_CODE, AUTOCOMPLETE_VALUE_MAX_CHARS, AUTOCOMPLETE_WAIT_MS,
-    CONTEXT_DEADLINE_MS, EPHEMERAL_FILES, EPHEMERAL_FILES_CODE, EPHEMERAL_KEEP_SECS, FOLLOWUPS_MAX,
-    FOLLOWUP_LIMIT, FOLLOWUP_LIMIT_CODE, INTERACTION_ANSWERED, INTERACTION_ANSWERED_CODE,
-    INTERACTION_CREATE, INTERACTION_DEADLINE_MS, INTERACTION_DEFERRED, INTERACTION_MODAL_CREATE,
-    INTERACTION_TOKEN_TTL_SECS, MODAL_INVALID_CODE, MODAL_TTL_SECS, OPTION_STRING_MAX_CHARS,
+    OptionValue, ResolvedData, ResolvedMember, ResolvedOption, TextInput, UsedControl,
+    APP_CHANNEL_REFUSED, APP_CHANNEL_REFUSED_CODE, AUTOCOMPLETE_VALUE_MAX_CHARS,
+    AUTOCOMPLETE_WAIT_MS, CONTEXT_DEADLINE_MS, EPHEMERAL_FILES, EPHEMERAL_FILES_CODE,
+    EPHEMERAL_KEEP_SECS, FOLLOWUPS_MAX, FOLLOWUP_LIMIT, FOLLOWUP_LIMIT_CODE, INTERACTION_ANSWERED,
+    INTERACTION_ANSWERED_CODE, INTERACTION_CREATE, INTERACTION_DEADLINE_MS, INTERACTION_DEFERRED,
+    INTERACTION_MODAL_CREATE, INTERACTION_TOKEN_TTL_SECS, MODAL_INVALID_CODE, MODAL_TTL_SECS,
+    OPTION_STRING_MAX_CHARS,
 };
 use rcord_proto::personal_apps::{AnswerRefusal, INTERFACE_LOCALE, PERSONAL_FOLLOWUPS_MAX};
 use rcord_proto::rest::{CreateMessageRequest, Message};
@@ -108,6 +109,7 @@ pub struct Pending {
     pub reserved: usize,
     pub deadline: Duration,
     pub personal: bool,
+    pub control: Option<UsedControl>,
 }
 
 impl Pending {
@@ -1700,6 +1702,7 @@ async fn dispatch(
             reserved: 0,
             deadline: target.deadline,
             personal: target.personal,
+            control: UsedControl::of(&target.data),
         },
     );
     if opening != Opening::Opened {
@@ -1999,6 +2002,7 @@ fn interaction_of(id: InteractionId, pending: &Pending, deferred: bool) -> Messa
         deferred,
         context_menu: pending.kind == PendingKind::ContextMenu,
         personal: pending.personal,
+        control: pending.control,
     }
 }
 
@@ -2934,6 +2938,7 @@ mod tests {
             reserved: 0,
             deadline: deadline(),
             personal: false,
+            control: None,
         }
     }
 

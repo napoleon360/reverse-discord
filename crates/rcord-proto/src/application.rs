@@ -321,6 +321,8 @@ pub struct InstallPreview {
     pub integration_types: Vec<IntegrationType>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub personal: Option<crate::personal_apps::PersonalInstallPreview>,
+    #[serde(default)]
+    pub verified: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -334,10 +336,12 @@ pub struct GuildMemberDetail {
     pub timed_out_until: Option<i64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstallRequest {
     pub guild_id: GuildId,
     pub permissions: Permissions,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<crate::oauth::ShownApplication>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

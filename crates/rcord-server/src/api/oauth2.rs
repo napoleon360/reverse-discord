@@ -1,4 +1,4 @@
-use super::applications::{install_for, owned, personal_preview, throttle_changes};
+use super::applications::{install_for, owned, personal_preview, throttle_changes, Accord};
 use super::guide::settings_changed;
 use super::personal_apps::{install_for_self, install_refused};
 use crate::auth::code::{code_digest, OneTimeCode};
@@ -469,7 +469,10 @@ pub async fn decide(
             user.id,
             application_id.as_u64(),
             guild_id,
-            decision.permissions,
+            Accord {
+                permissions: decision.permissions,
+                shown: decision.shown.as_ref(),
+            },
         )
         .await?;
         installed_in = Some((guild_id, installed.permissions));
@@ -850,18 +853,21 @@ pub async fn my_guilds(
     caller.require(OauthScope::Guilds)?;
     let pool = &state.db.pool;
     let issuer = issuer(&state, &headers);
-    let mut listed = Vec::new();
-    for guild in guilds::list_for_user(pool, caller.user_id).await? {
-        let permissions = guilds::member_permissions(pool, guild.id, caller.user_id).await?;
-        listed.push(OauthGuild {
-            id: guild.id,
-            name: guild.name,
-            icon_url: absolute(&issuer, guild.icon_url),
-            banner_url: absolute(&issuer, guild.banner_url),
-            owner: guild.owner_id == caller.user_id,
-            permissions,
-        });
-    }
+    let permissions = guilds::permissions_everywhere(pool, caller.user_id).await?;
+    let listed: Vec<OauthGuild> = guilds::list_for_user(pool, caller.user_id)
+        .await?
+        .into_iter()
+        .filter_map(|guild| {
+            Some(OauthGuild {
+                permissions: *permissions.get(&guild.id)?,
+                owner: guild.owner_id == caller.user_id,
+                id: guild.id,
+                name: guild.name,
+                icon_url: absolute(&issuer, guild.icon_url),
+                banner_url: absolute(&issuer, guild.banner_url),
+            })
+        })
+        .collect();
     Ok(private(listed))
 }
 

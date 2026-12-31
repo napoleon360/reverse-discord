@@ -927,8 +927,23 @@ async fn a_connection_resumed_before_the_old_one_falls_keeps_presence_and_voice(
     }
 }
 
+#[derive(Clone, Copy)]
+enum Newcomer {
+    Robot,
+    Person,
+}
+
 #[tokio::test]
 async fn a_robot_alone_misses_nothing_while_its_first_state_is_read() {
+    nothing_is_missed_while_the_first_state_is_read(Newcomer::Robot).await;
+}
+
+#[tokio::test]
+async fn a_person_misses_nothing_while_the_first_state_is_read() {
+    nothing_is_missed_while_the_first_state_is_read(Newcomer::Person).await;
+}
+
+async fn nothing_is_missed_while_the_first_state_is_read(newcomer: Newcomer) {
     const ROUNDS: usize = 12;
     let server = Arc::new(spawn_server(16).await);
     let alice = server.register("alice_premier").await;
@@ -974,10 +989,13 @@ async fn a_robot_alone_misses_nothing_while_its_first_state_is_read() {
     };
     for round in 0..ROUNDS {
         server.state.bots.forget(bot.application_id);
-        let mut link = server
-            .identify(json!({ "token": bot.account.token }))
-            .await
-            .expect("a robot alone");
+        let mut link = match newcomer {
+            Newcomer::Robot => server
+                .identify(json!({ "token": bot.account.token }))
+                .await
+                .expect("a robot alone"),
+            Newcomer::Person => server.person(&alice).await,
+        };
         let known = {
             let made = made.lock().await;
             server.emits(&homes[0], &format!("repere{round}"));

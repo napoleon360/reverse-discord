@@ -708,6 +708,7 @@ pub async fn remove(
         super::public_web::follow(&state, channel.guild_id).await;
     }
     local_fs::remove_all(&state.config.attachment_dir, &stored).await;
+    tokio::spawn(crate::maintenance::erase_set_aside(state.clone()));
     Audit::new(channel.guild_id, user.id, AuditActionType::ChannelDelete)
         .target(channel.id)
         .changes(serde_json::json!({ "old": &channel, "new": null }))

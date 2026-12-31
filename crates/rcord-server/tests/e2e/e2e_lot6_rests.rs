@@ -470,6 +470,8 @@ async fn an_adult_room_is_summarized_only_with_the_box_and_only_from_then_on() {
         .ok(Method::PUT, &settings, &owner, Some(wanted(true, &read)))
         .await;
     assert_eq!(on["adult_rooms"], true);
+    let told = server.get("/guilds", &reader).await;
+    assert_eq!(told[0]["summaries_adult_rooms"], true, "{told}");
     let (status, late) = server
         .call(Method::PUT, &settings, &owner, Some(wanted(false, &read)))
         .await;
@@ -496,6 +498,8 @@ async fn an_adult_room_is_summarized_only_with_the_box_and_only_from_then_on() {
         .ok(Method::PUT, &settings, &owner, Some(wanted(false, &on)))
         .await;
     assert_eq!(off["adult_rooms"], false);
+    let told = server.get("/guilds", &reader).await;
+    assert!(told[0]["summaries_adult_rooms"].is_null(), "{told}");
     let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM channel_summaries")
         .fetch_one(&server.state.db.pool)
         .await
@@ -918,5 +922,280 @@ async fn a_cut_session_learns_at_its_return_that_its_rooms_are_gone() {
     }
     let text = format!("{frames:?}");
     assert!(!text.contains("après son départ"), "{text}");
+    server.cleanup().await;
+}
+
+impl TestServer {
+    async fn roles(&self, reader: &Account, guild: Snowflake) -> usize {
+        let listed = self.get(&format!("/guilds/{guild}/roles"), reader).await;
+        listed.as_array().expect("roles").len()
+    }
+
+    async fn upload(&self, author: &Account, id: u64, name: &str, about: &str) -> Snowflake {
+        let id = Snowflake::from_u64(id);
+        let stored_name = format!("fichier-{id}");
+        std::fs::write(self.files.join("attachments").join(&stored_name), b"image")
+            .expect("a stored file");
+        sqlx::query(
+            "INSERT INTO attachments (id, uploader_id, filename, stored_name, content_type, size_bytes, description)
+             VALUES (?, ?, ?, ?, 'image/png', 5, ?)",
+        )
+        .bind(id.as_u64() as i64)
+        .bind(author.id.as_u64() as i64)
+        .bind(name)
+        .bind(&stored_name)
+        .bind(Some(about).filter(|about| !about.is_empty()))
+        .execute(&self.state.db.pool)
+        .await
+        .expect("a pending file");
+        id
+    }
+
+    async fn count(&self, sql: &str, id: Snowflake) -> i64 {
+        sqlx::query_scalar(sql)
+            .bind(id.as_u64() as i64)
+            .fetch_one(&self.state.db.pool)
+            .await
+            .expect(sql)
+    }
+}
+
+#[tokio::test]
+async fn a_large_room_is_gone_at_once_and_its_messages_and_files_follow() {
+    let server = spawn_server("large-room").await;
+    let owner = server.register("olga_grand_salon").await;
+    let member = server.register("marc_grand_salon").await;
+    let guild = server.guild(&owner, &[&member]).await;
+    let room = server.room(&owner, guild, "archives").await;
+    let kept = server.room(&owner, guild, "accueil").await;
+    let picture = server.upload(&member, 7_001, "vacances.png", "").await;
+    let sent = json!({ "content": "avec une image", "attachment_ids": [picture] });
+    server
+        .post(&format!("/channels/{room}/messages"), &member, sent)
+        .await;
+    sqlx::query(
+        "WITH RECURSIVE line(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM line WHERE n < 1700)
+         INSERT INTO messages (id, channel_id, author_id, content)
+         SELECT 900000 + n, ?, ?, 'ancienne archive ' || n FROM line",
+    )
+    .bind(room.as_u64() as i64)
+    .bind(member.id.as_u64() as i64)
+    .execute(&server.state.db.pool)
+    .await
+    .expect("old messages");
+    let file = server
+        .files
+        .join("attachments")
+        .join(format!("fichier-{picture}"));
+    assert!(file.exists());
+    let (status, answer) = server
+        .call(Method::DELETE, &format!("/channels/{room}"), &owner, None)
+        .await;
+    assert!(status.is_success(), "{answer}");
+    for path in [
+        format!("/channels/{room}/messages"),
+        format!("/channels/{room}/messages/900001"),
+        format!("/channels/{room}/pins"),
+    ] {
+        let (status, answer) = server.call(Method::GET, &path, &member, None).await;
+        assert!(!status.is_success(), "{path}: {answer}");
+        assert!(!answer.to_string().contains("archive"), "{path}: {answer}");
+    }
+    let said = json!({ "content": "encore là" });
+    server
+        .post(&format!("/channels/{kept}/messages"), &member, said)
+        .await;
+    let found = server
+        .get(&format!("/guilds/{guild}/search?q=archive"), &member)
+        .await;
+    assert!(!found.to_string().contains("ancienne"), "{found}");
+    for _ in 0..200 {
+        let left = server
+            .count("SELECT COUNT(*) FROM channels WHERE id = ?", room)
+            .await;
+        if left == 0 && !file.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    for sql in [
+        "SELECT COUNT(*) FROM channels WHERE id = ?",
+        "SELECT COUNT(*) FROM messages WHERE channel_id = ?",
+    ] {
+        assert_eq!(server.count(sql, room).await, 0, "{sql}");
+    }
+    assert!(!file.exists(), "the file leaves with its message");
+    assert_eq!(
+        server
+            .count("SELECT COUNT(*) FROM messages WHERE channel_id = ?", kept)
+            .await,
+        1
+    );
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_report_of_a_robot_carries_everything_its_message_shows() {
+    let server = spawn_server("robot-report").await;
+    let owner = server.register("olga_signale").await;
+    let member = server.register("marc_signale").await;
+    let guild = server.guild(&owner, &[&member]).await;
+    let room = server.room(&owner, guild, "robots").await;
+    let robot = server.robot(&owner, guild).await;
+    let rich = json!({
+        "content": "",
+        "embeds": [{ "title": "Titre suspect", "description": "Corps suspect" }],
+        "components": [{ "components": [{
+            "type": "button", "style": "link", "label": "Cliquez ici", "url": "https://piege.example/x",
+        }] }],
+    });
+    let laid = json!({
+        "flags": 32_768,
+        "components": [
+            { "type": "text_display", "content": "Texte de la mise en page" },
+            { "type": "container", "spoiler": true, "components": [
+                { "type": "text_display", "content": "Texte caché" },
+            ] },
+        ],
+    });
+    let plain = json!({ "content": "Bonjour à tous" });
+    for (sent, expected, veiled) in [
+        (
+            rich,
+            vec![
+                "Titre suspect",
+                "Corps suspect",
+                "Cliquez ici",
+                "https://piege.example/x",
+            ],
+            false,
+        ),
+        (laid, vec!["Texte de la mise en page", "Texte caché"], true),
+        (plain, vec!["Bonjour à tous"], false),
+    ] {
+        let message = server
+            .post(&format!("/channels/{room}/messages"), &robot, sent)
+            .await;
+        let body = json!({ "target_message_id": message["id"], "reason": "trompeur" });
+        let filed = server
+            .post(&format!("/guilds/{guild}/reports"), &member, body)
+            .await;
+        let read = server
+            .get(&format!("/guilds/{guild}/reports?status=open"), &owner)
+            .await;
+        let report = read
+            .as_array()
+            .expect("reports")
+            .iter()
+            .find(|report| report["id"] == filed["id"])
+            .expect("the report");
+        let text = report["message_content"].as_str().expect("content");
+        for part in expected {
+            assert!(text.contains(part), "{part} in {text}");
+        }
+        assert_eq!(report["message_spoiler"] == true, veiled, "{report}");
+    }
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn the_name_and_the_description_of_a_file_are_read_by_the_filters() {
+    let server = spawn_server("file-words").await;
+    let owner = server.register("olga_filtre").await;
+    let member = server.register("marc_filtre").await;
+    let guild = server.guild(&owner, &[&member]).await;
+    let room = server.room(&owner, guild, "images").await;
+    let robot = server.robot(&owner, guild).await;
+    for (name, trigger, metadata) in [
+        ("Mots", "keyword", json!({ "keywords": ["arnaque"] })),
+        ("Liens", "link", json!({ "allow_list": [] })),
+    ] {
+        let rule = json!({
+            "name": name,
+            "trigger_type": trigger,
+            "trigger_metadata": metadata,
+            "actions": [{ "type": "block_message" }],
+        });
+        server
+            .post(&format!("/guilds/{guild}/automod/rules"), &owner, rule)
+            .await;
+    }
+    let mut id = 7_100;
+    for author in [&member, &robot] {
+        for (name, about, passes) in [
+            ("grosse_arnaque.png", "", false),
+            ("photo.png", "une arnaque connue", false),
+            ("photo.png", "voir https://piege.example/x", false),
+            ("www.vacances.png", "la plage", true),
+        ] {
+            id += 1;
+            let file = server.upload(author, id, name, about).await;
+            let sent = json!({ "content": "", "attachment_ids": [file] });
+            let (status, answer) = server
+                .call(
+                    Method::POST,
+                    &format!("/channels/{room}/messages"),
+                    author,
+                    Some(sent),
+                )
+                .await;
+            assert_eq!(status.is_success(), passes, "{name} {about}: {answer}");
+            if !passes {
+                assert_eq!(answer["code"], 40_034, "{answer}");
+            }
+        }
+    }
+    let kept = server
+        .upload(&owner, 7_190, "grosse_arnaque.png", "une arnaque connue")
+        .await;
+    let (status, answer) = server
+        .call(
+            Method::POST,
+            &format!("/channels/{room}/messages"),
+            &member,
+            Some(json!({ "content": "", "attachment_ids": [kept] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_ne!(
+        answer["code"], 40_034,
+        "a file of someone else says nothing: {answer}"
+    );
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_robot_that_changed_since_it_was_shown_is_read_again_and_leaves_no_role() {
+    let server = spawn_server("robot-shown").await;
+    let owner = server.register("olga_accord").await;
+    let guild = server.guild(&owner, &[]).await;
+    let created = server
+        .post("/applications", &owner, json!({ "name": "Lecteur" }))
+        .await;
+    let application = id_of(&created["application"]["id"]);
+    let install = format!("/applications/{application}/install");
+    let seen = server.get(&install, &owner).await;
+    assert_eq!(seen["verified"], false);
+    let asked = |name: &str, verified: bool| {
+        json!({
+            "guild_id": guild,
+            "permissions": Permissions::VIEW_CHANNEL,
+            "shown": { "name": name, "icon_url": seen["icon_url"], "verified": verified },
+        })
+    };
+    let before = server.roles(&owner, guild).await;
+    for (name, verified) in [("Banque", false), ("Lecteur", true)] {
+        let (status, answer) = server
+            .call(Method::POST, &install, &owner, Some(asked(name, verified)))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        assert_eq!(answer["code"], SETTINGS_CHANGED);
+        assert_eq!(server.roles(&owner, guild).await, before);
+    }
+    let added = server.post(&install, &owner, asked("Lecteur", false)).await;
+    assert_eq!(added["installed"], true, "{added}");
+    assert_eq!(server.roles(&owner, guild).await, before + 1);
+    server.post(&install, &owner, asked("Lecteur", false)).await;
+    assert_eq!(server.roles(&owner, guild).await, before + 1);
     server.cleanup().await;
 }

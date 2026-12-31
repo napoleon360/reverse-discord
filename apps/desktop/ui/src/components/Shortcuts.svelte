@@ -6,7 +6,7 @@
   import { closeWhenMissing } from "../lib/lateScreen";
   import { inboxPanel, toggleInbox } from "../lib/panels";
   import { app, toggleDeafen, toggleMute } from "../lib/store";
-  import { markOpenConversationRead } from "../lib/sharedActions";
+  import { dropOpenReply, markOpenConversationRead } from "../lib/sharedActions";
 
   const OVERLAYS = '[aria-modal="true"],[data-escape-layer],[role="menu"]';
 
@@ -155,10 +155,15 @@
       !event.altKey &&
       !event.defaultPrevented &&
       !overlayAtCapture &&
+      !event.isComposing &&
       !paletteOpen &&
       !helpOpen
     ) {
-      markOpenConversationRead();
+      if (dropOpenReply()) {
+        event.preventDefault();
+      } else {
+        markOpenConversationRead();
+      }
     }
   }
 </script>

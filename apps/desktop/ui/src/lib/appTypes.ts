@@ -119,6 +119,7 @@ export type MessageInteraction = {
   deferred?: boolean;
   context_menu?: boolean;
   personal?: boolean;
+  control?: "button" | "menu" | "form";
 };
 
 export type AppMessage = {
@@ -229,6 +230,7 @@ export type InstallPreview = {
   name: string;
   description: string;
   icon_url?: string | null;
+  verified?: boolean;
   bot: User;
   guilds: InstallableGuild[];
   reads_messages?: boolean;

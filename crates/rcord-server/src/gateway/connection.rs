@@ -749,12 +749,11 @@ async fn identify_whole(
         .await
         .map_err(|_| Refusal::Unreadable)?
         .ok_or(Refusal::Unauthorized)?;
-    let early = bot.as_ref().map(|_| state.events.subscribe());
+    let events = state.events.subscribe();
     let snapshot = load_snapshot(state, user_id, None)
         .await
         .ok_or(Refusal::Unreadable)?;
     let session_id = uuid::Uuid::new_v4().to_string();
-    let events = early.unwrap_or_else(|| state.events.subscribe());
     let discretion = match bot {
         Some(_) => None,
         None => Some(

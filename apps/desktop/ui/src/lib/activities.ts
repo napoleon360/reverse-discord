@@ -410,8 +410,11 @@ export async function inviteToActivity(sessionId: Id): Promise<boolean> {
   return typeof posted.message_id === "string";
 }
 
-export function authorizeActivity(sessionId: Id): Promise<{ code: string; expires_in: number }> {
-  return request<{ code: string; expires_in: number }>("POST", `/activities/${idSegment(sessionId)}/authorize`);
+export function authorizeActivity(
+  sessionId: Id,
+  shown: { name: string; entry_url: string },
+): Promise<{ code: string; expires_in: number }> {
+  return request<{ code: string; expires_in: number }>("POST", `/activities/${idSegment(sessionId)}/authorize`, { shown });
 }
 
 export async function loadActivityCard(sessionId: Id): Promise<ActivityCard> {

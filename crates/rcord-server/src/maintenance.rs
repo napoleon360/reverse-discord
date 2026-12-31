@@ -6,8 +6,8 @@ use crate::storage::local_fs;
 use anyhow::Context;
 use rcord_db::repos::retention::ExpiredMessages;
 use rcord_db::repos::{
-    attachments, channels, devices, dms, emojis, guild_events, instance, link_previews, public_web,
-    reminders, retention, sessions, sounds, summaries, throttle, voice_places,
+    attachments, channels, devices, dms, emojis, erasing, guild_events, instance, link_previews,
+    public_web, reminders, retention, sessions, sounds, summaries, throttle, voice_places,
 };
 use rcord_db::Db;
 use rcord_proto::admin::{BackupReport, PurgeReport};
@@ -40,6 +40,8 @@ pub const MANIFEST_FILE: &str = "manifest.json";
 pub const UPLOAD_SUFFIX: &str = "_upload";
 pub const STRAY_MIN_AGE: Duration = Duration::from_secs(3_600);
 const PURGE_INTERVAL: Duration = Duration::from_secs(1_800);
+const ERASING_PAUSE: Duration = Duration::from_secs(5);
+const ERASING_TRIES: u32 = 5;
 pub const EXPIRED_EVENT_MAX_IDS: usize = 500;
 const BLOCK: usize = 512;
 const ATTACHMENT_PREFIX: &str = "attachments/";
@@ -616,10 +618,33 @@ pub async fn purge_and_announce(state: &AppState) -> anyhow::Result<PurgeReport>
     Ok(swept.report)
 }
 
+pub async fn erase_set_aside(state: AppState) {
+    let _turn = state.erasing.lock().await;
+    let mut failures = 0;
+    loop {
+        match erasing::step(&state.db.pool).await {
+            Ok(Some(files)) => {
+                failures = 0;
+                local_fs::remove_all(&state.config.attachment_dir, &files).await;
+            }
+            Ok(None) => return,
+            Err(error) => {
+                failures += 1;
+                warn!(%error, failures, "the messages of a deleted room could not all be erased yet");
+                if failures == ERASING_TRIES {
+                    return;
+                }
+                tokio::time::sleep(ERASING_PAUSE).await;
+            }
+        }
+    }
+}
+
 pub async fn run_periodic(state: AppState) {
     let mut ticker = tokio::time::interval(PURGE_INTERVAL);
     loop {
         ticker.tick().await;
+        tokio::spawn(erase_set_aside(state.clone()));
         match crate::health::run_if_due(&state).await {
             Ok(Some(sent)) => info!(recipients = sent.recipients, "weekly health report sent"),
             Ok(None) => {}
