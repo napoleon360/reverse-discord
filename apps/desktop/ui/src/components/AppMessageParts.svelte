@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { absoluteUrl } from "../lib/api";
   import type { Id, Message } from "../lib/api";
   import type { RichEmbed } from "../lib/appTypes";
@@ -24,9 +25,10 @@
     savedFiles?: readonly Id[];
     onsave?: (attachmentId: Id | null) => void;
     onrefresh?: () => Promise<boolean>;
+    absent?: Snippet<[string]>;
   };
 
-  let { message, adult = false, savedFiles = [], onsave, onrefresh }: Props = $props();
+  let { message, adult = false, savedFiles = [], onsave, onrefresh, absent }: Props = $props();
 
   let uncovered = $state(false);
   const veil = $derived(
@@ -191,7 +193,7 @@
     <loaded.default {message} {layout} {adult} {label} {savedFiles} {onsave} {onrefresh} onnotice={(next: string | null) => (notice = next)} />
   {:catch}
     <div class="plain" data-testid="layout-text"><EmbedMarkdown text={message.content} context={textContext($app, [message.content])} /></div>
-    <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Mise en page indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+    {@render absent?.("Mise en page indisponible")}
   {/await}
 {/if}
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { BULK_DELETE_MAX } from "../lib/api";
   import type { Id, Message } from "../lib/api";
   import { openContextMenu } from "../lib/contextMenu";
@@ -174,14 +175,14 @@
   }
 </script>
 
-{#snippet appParts()}
+{#snippet appParts(absent: Snippet<[string]>)}
   {#await import("./AppMessageParts.svelte")}
     <div aria-hidden="true" style:height={`${layoutRoom(layout)}px`}></div>
   {:then loaded}
-    <loaded.default {message} {adult} {savedFiles} {onsave} onrefresh={renew} />
+    <loaded.default {message} {adult} {savedFiles} {onsave} {absent} onrefresh={renew} />
   {:catch}
     {#if layout.length > 0}<p>{plainExcerpt(message.content, 4_000)}</p>{/if}
-    <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Contenu de l'application indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+    {@render absent("Contenu de l'application indisponible")}
   {/await}
 {/snippet}
 

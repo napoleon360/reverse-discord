@@ -1,3 +1,4 @@
+use crate::chat::clipped_line;
 use crate::ids::{ChannelId, GuildId, MessageId, Snowflake, UserId};
 use serde::{Deserialize, Serialize};
 
@@ -66,13 +67,7 @@ pub struct ReminderDeleteEvent {
 }
 
 pub fn reminder_excerpt(content: &str) -> String {
-    let flat: String = content.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() <= REMINDER_EXCERPT_MAX_CHARS {
-        return flat;
-    }
-    let mut cut: String = flat.chars().take(REMINDER_EXCERPT_MAX_CHARS - 1).collect();
-    cut.push('…');
-    cut
+    clipped_line(content, REMINDER_EXCERPT_MAX_CHARS)
 }
 
 pub fn reminder_note(raw: Option<&str>) -> Result<Option<String>, &'static str> {
@@ -161,6 +156,15 @@ mod tests {
         let long = reminder_excerpt(&"a".repeat(500));
         assert_eq!(long.chars().count(), REMINDER_EXCERPT_MAX_CHARS);
         assert!(long.ends_with('…'));
+        for start in 150..215 {
+            let text = format!("{} ||{}|| fin", "a".repeat(start), "secret ".repeat(9));
+            let cut = reminder_excerpt(&text);
+            assert!(cut.chars().count() <= REMINDER_EXCERPT_MAX_CHARS, "{cut}");
+            assert!(
+                cut.split("||").step_by(2).all(|part| !part.contains('s')),
+                "{cut}"
+            );
+        }
         assert_eq!(reminder_time_issue(100, 101), None);
         assert!(reminder_time_issue(100, 100).is_some());
         assert!(reminder_time_issue(100, 50).is_some());

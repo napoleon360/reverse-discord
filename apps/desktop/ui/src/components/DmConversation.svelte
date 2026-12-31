@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
+  import type { Snippet } from "svelte";
   import { activityLauncher, composerPlace } from "../lib/activityState";
   import type { DmChannel, DmMessage, Id, PollDraft, SendOptions, UploadTarget } from "../lib/api";
   import { openContextMenu, uiIntent } from "../lib/contextMenu";
@@ -14,6 +15,7 @@
   import { callSealed } from "../lib/callSeal";
   import { groupModal, reminderModal, whiteboardPanel } from "../lib/panels";
   import { openFullProfile } from "../lib/profileModal";
+  import { pinned } from "../lib/scrollPin";
   import { LOCKED_MESSAGE, UNENCRYPTED_BADGE, lockedOut, secretSendBlock, unencryptedInSecret } from "../lib/secretGate";
   import type { SecretVaultStatus } from "../lib/secretGate";
   import { app, authorBadge, closedDmSearch, editableContent, findUser, hushed, jumpToDmMessage, launcherOf, mentionContext, messageExcerpt, openChannelLink, openProfile, pendingReminder, postPoll, savedKey, editLastMessage, inDmCall, setAttention, settleEditRequest } from "../lib/store";
@@ -335,7 +337,7 @@
     away = remaining > viewport.clientHeight;
     if (atBottom) {
       bottomTop = viewport.scrollTop;
-    } else if (bottomTop !== null && Math.abs(viewport.scrollTop - bottomTop) > 1) {
+    } else if (!pinned(bottomTop, viewport.scrollTop)) {
       bottomTop = null;
     }
   }
@@ -361,10 +363,12 @@
       return;
     }
     const growth = new ResizeObserver(() => {
-      const held = bottomTop !== null && Math.abs(element.scrollTop - bottomTop) <= 1;
+      const held = pinned(bottomTop, element.scrollTop);
       if (held && positioned && !loadingOlder && !$app.dmNewerAvailable) {
         element.scrollTop = element.scrollHeight;
         measure();
+      } else if (!loadingOlder) {
+        bottomTop = null;
       }
     });
     const observeChildren = (): void => {
@@ -561,7 +565,7 @@
       <span class="sr-only">Module indisponible hors ligne.</span>
     {/await}
   {/snippet}
-  {#snippet noticeButton()}
+  {#snippet noticeButton(absent: Snippet<[string]>)}
     {#if message.app !== undefined}
       {#await import("./AppMessageParts.svelte")}
         <div aria-hidden="true" style:height={`${layoutRoom(layout)}px`}></div>
@@ -577,11 +581,12 @@
           }}
           {savedFiles}
           {onsave}
+          {absent}
           onrefresh={() => refreshDmAttachments(message.id)}
         />
       {:catch}
         {#if layout.length > 0}<p>{plainExcerpt(message.content, 4_000)}</p>{/if}
-        <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Contenu de l'application indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+        {@render absent("Contenu de l'application indisponible")}
       {/await}
     {/if}
     {#if card !== undefined}
@@ -595,7 +600,7 @@
       {#await import("./SecretAttachments.svelte") then loaded}
         <loaded.default {channel} messageId={message.id} files={sealed} attachments={message.attachments ?? []} />
       {:catch}
-        <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Fichiers chiffrés indisponibles hors ligne : reconnectez-vous puis réessayez.</p>
+        {@render absent("Fichiers chiffrés indisponibles")}
       {/await}
     {/if}
     {#if noticeAction !== undefined}

@@ -485,7 +485,11 @@ pub struct EditMessageRequest {
     pub embeds: Option<Vec<crate::interaction::RichEmbed>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub components: Option<crate::layout::Components>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::layout::named_flags",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub flags: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<crate::interaction::AttachmentRef>>,

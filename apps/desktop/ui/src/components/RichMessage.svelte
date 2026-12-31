@@ -3,6 +3,7 @@
   import { animates, motion } from "../lib/avatarMotion";
   import { tick, untrack } from "svelte";
   import type { Snippet } from "svelte";
+  import type { Action } from "svelte/action";
   import type { ChatDecoration, NameLook, WornTag } from "../lib/cosmeticIds";
   import { absoluteUrl, emojiUrl, getBaseUrl } from "../lib/api";
   import { animatedAvatarUrl } from "../lib/avatarPick";
@@ -100,7 +101,7 @@
     official?: boolean;
     officialBot?: boolean;
     lead?: Snippet;
-    extra?: Snippet;
+    extra?: Snippet<[Snippet<[string]>]>;
     stickers?: readonly StickerItem[];
     forwarded?: ForwardedMessage | null;
     pinged?: boolean;
@@ -214,6 +215,7 @@
   let focused = $state(false);
 
   let editing = $state(false);
+  let attempt = $state(0);
   let returnFocus: HTMLElement | null = null;
   let original = $state("");
   let reveal = $state<{ source: string; ids: Record<number, boolean> }>({ source: "", ids: {} });
@@ -249,6 +251,15 @@
       pickField.focus();
     }
   });
+
+  function again(): void {
+    attempt += 1;
+  }
+
+  const whenBack: Action = () => {
+    window.addEventListener("online", again);
+    return { destroy: () => window.removeEventListener("online", again) };
+  };
 
   function startSelection(): void {
     focusPick = true;
@@ -462,6 +473,12 @@
   </button>
 {/snippet}
 
+{#snippet absent(what: string)}
+  <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline" use:whenBack>
+    {what} hors ligne : reconnectez-vous puis <button type="button" class="ui-link" onclick={again}>réessayez</button>.
+  </p>
+{/snippet}
+
 {#snippet blockList(blocks: BlockNode[])}
   {#each blocks as block}
     {#if block.kind === "codeblock" && secret}
@@ -640,11 +657,12 @@
         {/if}
       </header>
 
+      {#key attempt}
       {#if editing}
         {#await import("./MessageEditor.svelte") then loaded}
           <loaded.default initial={original} canBeEmpty={attachments.length > 0} onsave={saveEdit} oncancel={cancelEdit} />
         {:catch}
-          <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Éditeur indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+          {@render absent("Éditeur indisponible")}
         {/await}
       {:else}
         {#if hidden}
@@ -689,7 +707,7 @@
         {/if}
 
         {#if extra && !hidden}
-          {@render extra()}
+          {@render extra(absent)}
         {/if}
 
         {#if showCards && !hidden}
@@ -697,7 +715,7 @@
             {@const EmbedList = loaded.default}
             <EmbedList {embeds} links={cardLinks} {authorId} {adult} {onsuppress} />
           {:catch}
-            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Aperçus de liens indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+            {@render absent("Aperçus de liens indisponibles")}
           {/await}
         {/if}
 
@@ -708,7 +726,7 @@
               <InviteCard {code} />
             {/each}
           {:catch}
-            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Carte d'invitation indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+            {@render absent("Carte d'invitation indisponible")}
           {/await}
         {/if}
 
@@ -719,7 +737,7 @@
               <ActivityInviteCard {sessionId} />
             {/each}
           {:catch}
-            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Invitation à une activité indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+            {@render absent("Invitation à une activité indisponible")}
           {/await}
         {/if}
 
@@ -730,7 +748,7 @@
               <GameResultCard {resultId} />
             {/each}
           {:catch}
-            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Résultat de partie indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+            {@render absent("Résultat de partie indisponible")}
           {/await}
         {/if}
 
@@ -740,7 +758,7 @@
               <loaded.default {resultId} />
             {/each}
           {:catch}
-            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Bilan de partie indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+            {@render absent("Bilan de partie indisponible")}
           {/await}
         {/if}
 
@@ -754,7 +772,7 @@
               onvote={(answerIds: number[]) => onvote?.(answerIds) ?? Promise.resolve(false)}
             />
           {:catch}
-            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Sondage indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+            {@render absent("Sondage indisponible")}
           {/await}
         {/if}
 
@@ -768,7 +786,7 @@
           {:then loaded}
             <loaded.default {attachments} {savedFiles} {authorId} {adult} {onsave} {onrefresh} />
           {:catch}
-            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Pièces jointes indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+            {@render absent("Pièces jointes indisponibles")}
           {/await}
         {/if}
 
@@ -778,10 +796,11 @@
           {:then loaded}
             <loaded.default {id} {reactions} {canReact} {canModerate} {place} {onreact} {onreactors} />
           {:catch}
-            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Réactions indisponibles hors ligne : reconnectez-vous puis réessayez.</p>
+            {@render absent("Réactions indisponibles")}
           {/await}
         {/if}
       {/if}
+      {/key}
     </div>
   </div>
 

@@ -18,6 +18,7 @@ Une ligne marquée « non sourcé » décrit l’usage connu de Discord sans pag
 | N° | Discord | rcord | Marque |
 |---|---|---|---|
 | 1.1 | Drapeau `IS_COMPONENTS_V2` (`1 << 15`) dans `flags` | Même drapeau, même valeur | identique |
+| 1.1 bis | Le drapeau se combine avec d’autres : `EPHEMERAL` (64), `SUPPRESS_NOTIFICATIONS` (4096) | `flags` vaut exactement 32768, sinon 400 `40200` ; `ephemeral` et `silent` sont des champs à part | adapté à rcord : sans ce refus, une réponse voulue privée partirait en public |
 | 1.2 | `content`, `embeds`, `poll` et `stickers` sont refusés avec le drapeau | Même refus, 400 `40200` | identique |
 | 1.3 | Le drapeau ne se retire plus d’un message envoyé | Même règle, 400 `40202` | identique |
 | 1.4 | Un message classique peut passer en v2 par une modification, `content` et `embeds` vidés (non sourcé) | Permis si le message n’a ni sondage ni autocollant | identique |
@@ -77,7 +78,7 @@ Une ligne marquée « non sourcé » décrit l’usage connu de Discord sans pag
 
 | N° | Discord | rcord | Marque |
 |---|---|---|---|
-| 5.1 | AutoMod lit les messages de robots selon ses réglages (non sourcé) | Il lit les textes, les descriptions, les noms de boutons et leurs adresses, et un mot coupé entre deux blocs | adapté à rcord : pas de contournement par la mise en page |
+| 5.1 | AutoMod lit les messages de robots selon ses réglages (non sourcé) | Il lit les textes, les descriptions, les noms de boutons et leurs adresses, et un mot coupé entre deux textes, même séparés par un bouton ou une image | adapté à rcord : pas de contournement par la mise en page |
 | 5.2 | Recherche | Texte lisible indexé, mêmes droits, mis à jour à la modification et à la suppression | identique |
 | 5.3 | Notification et aperçu | Texte lisible, sans spoiler ni image | identique |
 | 5.4 | — | Page publique : un message de robot n’y paraît pas, mis en page ou non | adapté à rcord : règle des pages publiques de rcord |

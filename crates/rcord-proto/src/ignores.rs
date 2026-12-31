@@ -1,3 +1,4 @@
+use crate::chat::clipped_line;
 use crate::ids::{ChannelId, MessageId, UserId};
 use crate::rest::User;
 use serde::{Deserialize, Serialize};
@@ -53,16 +54,7 @@ pub struct MessageRequestUpdateEvent {
 }
 
 pub fn request_excerpt(content: &str) -> String {
-    let line = content.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.chars().count() <= MESSAGE_REQUEST_EXCERPT_CHARS {
-        return line;
-    }
-    let mut clipped: String = line
-        .chars()
-        .take(MESSAGE_REQUEST_EXCERPT_CHARS - 1)
-        .collect();
-    clipped.push('…');
-    clipped
+    clipped_line(content, MESSAGE_REQUEST_EXCERPT_CHARS)
 }
 
 #[cfg(test)]
@@ -96,5 +88,8 @@ mod tests {
         let long = request_excerpt(&"é".repeat(400));
         assert_eq!(long.chars().count(), MESSAGE_REQUEST_EXCERPT_CHARS);
         assert!(long.ends_with('…'));
+        let hidden = request_excerpt(&format!("Fin : ||{}||", "secret ".repeat(60)));
+        assert!(hidden.starts_with("Fin : ||secret"));
+        assert!(hidden.ends_with("…||"));
     }
 }

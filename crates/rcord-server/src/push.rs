@@ -944,6 +944,24 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_block_of_a_layout_never_reaches_a_notification() {
+        let nodes: Vec<rcord_proto::layout::LayoutComponent> =
+            serde_json::from_value(serde_json::json!([
+                { "type": "text_display", "content": "*Avant" },
+                { "type": "container", "spoiler": true, "components": [
+                    { "type": "text_display", "content": "Fin\n## Le jardinier\n> *avoue\n-# hier" }
+                ] }
+            ]))
+            .expect("layout");
+        let stored = rcord_proto::layout::readable(&nodes);
+        let body = shown(&stored, &Names::default(), &HashSet::new());
+        assert!(body.contains("Avant"), "{body}");
+        for word in ["Fin", "jardinier", "avoue", "hier"] {
+            assert!(!body.contains(word), "{word} is told by {body}");
+        }
+    }
+
+    #[test]
     fn payloads_name_the_place_and_hide_sealed_content() {
         let channel = Delivery {
             author_id: UserId::from_u64(1),

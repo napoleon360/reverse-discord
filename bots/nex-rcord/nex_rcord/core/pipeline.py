@@ -33,7 +33,7 @@ class StageOutcome:
 
 TYPED_BY_HAND = frozenset({"captcha"})
 WRITTEN = frozenset({"title", "description", "name", "value", "text", "url", "label", "placeholder"})
-ATTACHED = "attachment://"
+SERVED = ("attachment://", "/api/v1/")
 
 
 def launcher_of(message: Message) -> str | None:
@@ -46,7 +46,7 @@ def _written(node: object) -> Iterator[str]:
     if isinstance(node, dict):
         for key, value in cast("dict[str, object]", node).items():
             if isinstance(value, str):
-                if key in WRITTEN and not value.startswith(ATTACHED):
+                if key in WRITTEN and not (key == "url" and value.startswith(SERVED)):
                     yield value
             else:
                 yield from _written(value)

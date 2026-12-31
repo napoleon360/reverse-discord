@@ -26,6 +26,8 @@ pub const LAYOUT_LOCKED: &str =
 pub const LAYOUT_CONTENT: &str =
     "content, embeds, polls and stickers must be empty with IS_COMPONENTS_V2: use text_display";
 pub const LAYOUT_EMPTY: &str = "IS_COMPONENTS_V2 needs at least one component";
+pub const LAYOUT_FLAGS: &str =
+    "with IS_COMPONENTS_V2, flags is exactly 32768: ask for a private or a silent message with ephemeral or silent";
 pub const LAYOUT_FLAG_MISSING: &str =
     "container, section, text_display, media_gallery, file and separator need flags IS_COMPONENTS_V2 (32768)";
 pub const LAYOUT_TOO_DEEP: &str = "components nest at most 3 levels";
@@ -40,6 +42,8 @@ const INPUT_VALUES_MAX: usize = 8_192;
 const INPUT_TEXT_MAX_BYTES: usize = 512 * 1024;
 const CONTAINER_KIND: &str = "container";
 const ROW_KIND: &str = "action_row";
+const VEIL: &str = "||";
+const LINE_MARKS: [&str; 5] = ["### ", "## ", "# ", "-# ", "> "];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaRef {
@@ -166,7 +170,7 @@ impl Serialize for LayoutComponent {
 fn kind_of(value: &Value) -> &str {
     match value.get("type") {
         Some(Value::String(kind)) => kind.as_str(),
-        None if value.get("components").is_some() => ROW_KIND,
+        _ if value.get("components").is_some() => ROW_KIND,
         _ => "",
     }
 }
@@ -485,6 +489,12 @@ pub(crate) fn any_flags<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u3
         .unwrap_or_default())
 }
 
+pub(crate) fn named_flags<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u32>, D::Error> {
+    any_flags(deserializer).map(Some)
+}
+
 pub fn is_laid_out(flags: u32) -> bool {
     flags & IS_COMPONENTS_V2 != 0
 }
@@ -551,15 +561,7 @@ fn section_texts(section: &Section) -> impl Iterator<Item = &str> {
 }
 
 pub fn spoken(nodes: &[LayoutComponent]) -> String {
-    let texts: Vec<&str> = blocks(nodes)
-        .into_iter()
-        .flat_map(|placed| match placed.block {
-            Block::TextDisplay(text) => vec![text.content.as_str()],
-            Block::Section(section) => section_texts(section).collect(),
-            _ => Vec::new(),
-        })
-        .collect();
-    texts.join(&TEXT_BREAK.to_string())
+    plain_texts(nodes).join(&TEXT_BREAK.to_string())
 }
 
 pub fn respoken(nodes: &mut [LayoutComponent], joined: &str) {
@@ -591,6 +593,17 @@ fn component_labels(component: &Component) -> Vec<&str> {
         | Component::ChannelSelect(select) => texts.extend(select.placeholder.as_deref()),
     }
     texts
+}
+
+fn plain_texts(nodes: &[LayoutComponent]) -> Vec<&str> {
+    blocks(nodes)
+        .into_iter()
+        .flat_map(|placed| match placed.block {
+            Block::TextDisplay(text) => vec![text.content.as_str()],
+            Block::Section(section) => section_texts(section).collect(),
+            _ => Vec::new(),
+        })
+        .collect()
 }
 
 fn fragments(nodes: &[LayoutComponent]) -> Vec<&str> {
@@ -692,7 +705,13 @@ pub fn screened_parts(nodes: &[LayoutComponent]) -> String {
         text.push('\n');
         text.push_str(part);
     }
-    for word in cut_words(&read) {
+    let mut words = cut_words(&read);
+    for word in cut_words(&plain_texts(nodes)) {
+        if !words.contains(&word) {
+            words.push(word);
+        }
+    }
+    for word in words {
         text.push('\n');
         text.push_str(&word);
     }
@@ -703,15 +722,73 @@ fn unmarked(text: &str, marks: &[char]) -> String {
     text.replace(marks, "")
 }
 
+fn toneless(text: &str) -> String {
+    let mut before = None;
+    let mut rest = text.chars().peekable();
+    let mut kept = String::with_capacity(text.len());
+    while let Some(character) = rest.next() {
+        let joins = before.is_some_and(char::is_alphanumeric)
+            && rest.peek().copied().is_some_and(char::is_alphanumeric);
+        match character {
+            '|' | '`' | '\\' | '*' | '~' => {}
+            '_' if !joins => {}
+            _ => kept.push(character),
+        }
+        before = Some(character);
+    }
+    kept
+}
+
 fn steady(text: &str) -> bool {
-    !text.contains(['`', '\\']) && text.matches("||").count().is_multiple_of(2)
+    let parts: Vec<&str> = text.split(VEIL).collect();
+    !text.contains(['`', '\\'])
+        && !text.contains("|||")
+        && !parts.len().is_multiple_of(2)
+        && parts
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .all(|part| !part.trim().is_empty() && !part.contains('\n') && toneless(part) == **part)
+}
+
+fn veiled(text: &str) -> String {
+    let lines: Vec<String> = toneless(text)
+        .lines()
+        .map(|line| {
+            let line = line.trim();
+            let bare = LINE_MARKS
+                .iter()
+                .find_map(|mark| line.strip_prefix(mark))
+                .map_or(line, str::trim_start);
+            if bare.is_empty() {
+                String::new()
+            } else {
+                format!("{VEIL}{bare}{VEIL}")
+            }
+        })
+        .collect();
+    lines.join("\n")
+}
+
+fn settled(text: &str) -> String {
+    let plain = |part: &str| unmarked(part, &['|', '`', '\\']);
+    match (text.find(VEIL), text.rfind(VEIL)) {
+        _ if steady(text) => text.to_string(),
+        (Some(first), Some(last)) if last > first + 1 => format!(
+            "{}{}{}",
+            plain(&text[..first]),
+            veiled(&text[first..last]),
+            plain(&text[last..])
+        ),
+        _ => plain(text),
+    }
 }
 
 fn shown_text(text: &str, hidden: bool, guarded: bool) -> String {
     if hidden {
-        format!("||{}||", unmarked(text, &['|', '`', '\\']))
-    } else if guarded && !steady(text) {
-        unmarked(text, &['|', '`', '\\'])
+        veiled(text)
+    } else if guarded {
+        settled(text)
     } else {
         text.to_string()
     }
@@ -773,7 +850,7 @@ pub fn readable(nodes: &[LayoutComponent]) -> String {
                 || matches!(&section.accessory, Accessory::Thumbnail(item) if item.spoiler)
         }
         _ => placed.hidden,
-    });
+    }) || fragments(nodes).iter().any(|text| text.contains(VEIL));
     let mut lines: Vec<String> = Vec::new();
     let mut room = LAYOUT_TEXT_MAX_CHARS;
     let mut described = |item: &MediaItem, hidden: bool| {
@@ -1142,6 +1219,17 @@ mod tests {
         .expect("body");
         assert_eq!(body.flags, 0);
         assert_eq!(body.components.rows().expect("rows").len(), 1);
+        for (kind, flags) in [(json!(1), json!("a")), (json!(null), json!(-1))] {
+            let edit: crate::rest::EditMessageRequest = serde_json::from_value(json!({
+                "content": "Choix",
+                "flags": flags,
+                "components": [{ "type": kind, "components": [{ "type": "button", "style": "secondary", "label": "Oui", "custom_id": "oui" }] }]
+            }))
+            .expect("an older edit");
+            assert!(!edit.flags.is_some_and(is_laid_out));
+            let rows = edit.components.expect("components").rows().expect("rows");
+            assert_eq!(rows.len(), 1);
+        }
         let app = AppMessage {
             components: body.components.rows().expect("rows"),
             ..AppMessage::default()
@@ -1291,7 +1379,29 @@ mod tests {
         .expect("layout");
         assert_eq!(
             readable(&nodes),
-            "Avant code\n||La fin  révélée ||\n||Média : Le coupable||"
+            "Avant code\n||La fin  révélée||\n||Média : Le coupable||"
+        );
+        let hidden = |content: &str| json!({ "type": "container", "spoiler": true, "components": [{ "type": "text_display", "content": content }] });
+        let shown = |blocks: Value| readable(&read(blocks).layout().expect("layout"));
+        assert_eq!(
+            shown(json!([hidden(
+                "Fin :\n\n## Le *jardinier*\n> avoue_\n-# le mot_clé"
+            )])),
+            "||Fin :||\n\n||Le jardinier||\n||avoue||\n||le mot_clé||"
+        );
+        assert_eq!(
+            shown(json!([
+                { "type": "text_display", "content": "Le `code` : ||42||" },
+                hidden("fin")
+            ])),
+            "Le code : ||42||\n||fin||"
+        );
+        assert_eq!(
+            shown(json!([
+                { "type": "text_display", "content": "Si `a || b`" },
+                { "type": "text_display", "content": "alors ||c||" }
+            ])),
+            "Si a  b\nalors ||c||"
         );
         let bare = read(json!([
             { "type": "media_gallery", "items": [
@@ -1319,6 +1429,16 @@ mod tests {
         assert_eq!(cut_words(&["inter", "dit"]), ["interdit"]);
         assert_eq!(cut_words(&["mot **in**", "ter", "dit. Fin"]), ["interdit"]);
         assert_eq!(cut_words(&["in", "**", "\u{200B}", "terdit"]), ["interdit"]);
+        let split = read(json!([
+            { "type": "section", "components": [{ "type": "text_display", "content": "inter" }],
+              "accessory": { "type": "button", "style": "secondary", "label": "ici", "custom_id": "a" } },
+            { "type": "text_display", "content": "dit" }
+        ]))
+        .layout()
+        .expect("layout");
+        assert!(screened_parts(&split)
+            .lines()
+            .any(|line| line == "interdit"));
         assert!(cut_words(&["fini.", "Autre"]).is_empty());
         assert!(cut_words(&["seul"]).is_empty());
         let nodes = read(full()).layout().expect("layout");

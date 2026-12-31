@@ -237,6 +237,8 @@ test("typed tokens resolve to pills and pills to query filters", () => {
 test("threads get a default name, a reply count and an order", () => {
   assert.equal(defaultThreadName("  Qui vient\nsamedi ?  "), "Qui vient samedi ?");
   assert.equal(defaultThreadName(""), "Nouveau fil");
+  assert.equal(defaultThreadName("La fin ||il meurt\nseul|| du film"), "La fin du film");
+  assert.equal(defaultThreadName("||il meurt||"), "Nouveau fil");
   assert.equal(Array.from(defaultThreadName("é".repeat(80))).length, 40);
   assert.equal(replyLabel(0), "Aucune réponse");
   assert.equal(replyLabel(1), "1 réponse");

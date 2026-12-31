@@ -2339,7 +2339,7 @@ Un robot compose un message avec des blocs. Référence Discord : `docs/parite/c
 
 ### Envoyer
 
-`flags: 32768` (`IS_COMPONENTS_V2`) et l’arbre dans `components`, sur `POST /channels/{id}/messages`, `POST /threads/{id}/messages`, les réponses et suivis d’interaction, et `POST /webhooks/{id}/{token}`. `content`, `embeds`, `poll` et `sticker_ids` restent vides (400 `40200` sinon). Sans le drapeau, `components` garde le sens d’avant : des rangées de boutons et de menus.
+`flags: 32768` (`IS_COMPONENTS_V2`) et l’arbre dans `components`, sur `POST /channels/{id}/messages`, `POST /threads/{id}/messages`, les réponses et suivis d’interaction, et `POST /webhooks/{id}/{token}`. `content`, `embeds`, `poll` et `sticker_ids` restent vides (400 `40200` sinon). Avec ce drapeau, `flags` vaut exactement 32768 : une valeur qui porte un autre bit est refusée (400 `40200`), car `ephemeral` et `silent` sont des champs à part. Sans le drapeau, `flags` est ignoré et `components` garde le sens d’avant : des rangées de boutons et de menus.
 
 ```json
 {
@@ -2383,7 +2383,7 @@ Médias : `attachment://nom` désigne un fichier de ce message (image pour une v
 ### Lire
 
 - `flags` (absent quand il vaut 0) et `app.layout`, l’arbre tel qu’il a été envoyé. `app.components` et `app.embeds` sont absents.
-- `content` porte un texte lisible tiré des blocs, dans l’ordre : textes, puis `Média : <description>`. Un bloc masqué y est entre `||`. Un message sans aucun texte donne une phrase, « Message mis en page par une application : 2 médias, 1 bouton. » C’est ce texte que lisent la recherche, l’export, les notifications, les résumés et une application plus ancienne.
+- `content` porte un texte lisible tiré des blocs, dans l’ordre : textes, puis `Média : <description>`. Chaque ligne d’un bloc masqué y est entre `||`, sans sa mise en forme. Un message sans aucun texte donne une phrase, « Message mis en page par une application : 2 médias, 1 bouton. » C’est ce texte que lisent la recherche, l’export, les notifications, les résumés et une application plus ancienne.
 - Sans l’intent `MESSAGE_CONTENT`, `app.layout` est retiré avec le reste.
 
 ### Modifier
@@ -2398,7 +2398,7 @@ Médias : `attachment://nom` désigne un fichier de ce message (image pour une v
 - **Webhook** : pas de fichier, boutons lien seulement (400 `40200`).
 - **Réponse éphémère** : même arbre, sans fichier (400 `40111`), dans la mémoire du serveur.
 - **Application personnelle** : une réponse publique est jugée comme un message de la personne ; un clic lui renvoie son arbre, les fichiers désignés par `attachment://nom`. Le clic droit sur un message n’envoie que son texte lisible.
-- **AutoMod** : textes, descriptions, noms et adresses des boutons sont lus, et un mot coupé entre deux blocs est recollé.
+- **AutoMod** : textes, descriptions, noms et adresses des boutons sont lus, et un mot coupé entre deux textes est recollé, même si un bouton ou une image les sépare. Un mot coupé par un texte fait seulement de ponctuation ou d’emojis ne l’est pas, comme dans un message classique.
 - **Mentions** : par identifiant, bloc par bloc ; un nom écrit avec `@` reste du texte.
 
 Codes : `40200` mise en page refusée, `40201` média refusé, `40202` drapeau définitif. Aucune migration : l’arbre est rangé dans la colonne des composants, et un message classique garde exactement la même forme.

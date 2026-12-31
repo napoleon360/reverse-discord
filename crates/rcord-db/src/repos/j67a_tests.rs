@@ -242,11 +242,51 @@ async fn a_hidden_file_is_veiled_and_a_cited_media_is_kept() {
             .await
             .expect("letter")
     );
-    let veiled: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM attachments WHERE spoiler = 1")
-        .fetch_one(pool)
+    let veiled = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM attachments WHERE spoiler = 1")
+            .fetch_one(pool)
+            .await
+            .expect("veiled")
+    };
+    assert_eq!(veiled().await, 2);
+    let open = |name: &str| laid(vec![gallery(&format!("attachment://{name}"))]);
+    message_apps::insert(pool, PAGE, &open("a.png"))
         .await
-        .expect("veiled");
-    assert_eq!(veiled, 2);
+        .expect("channel");
+    assert_eq!(veiled().await, 1, "a file shown again loses its veil");
+    assert!(
+        dms::rewrite_rich_message(pool, &letter("a"), &open("fin.png"), &[])
+            .await
+            .expect("letter")
+    );
+    assert_eq!(veiled().await, 0);
+    sqlx::query("UPDATE attachments SET spoiler = 1")
+        .execute(pool)
+        .await
+        .expect("veiled by hand");
+    message_apps::insert(pool, PAGE, &open("a.png"))
+        .await
+        .expect("channel");
+    assert_eq!(veiled().await, 2, "a veil the layout did not set stays");
+    message_apps::insert(pool, PAGE, &hidden("a.png"))
+        .await
+        .expect("channel");
+    sqlx::query("UPDATE messages SET spoiler = 1 WHERE id = 900")
+        .execute(pool)
+        .await
+        .expect("spoiler message");
+    message_apps::insert(pool, PAGE, &open("a.png"))
+        .await
+        .expect("channel");
+    assert_eq!(veiled().await, 2, "a hidden message keeps its files hidden");
+    message_apps::insert(pool, PAGE, &hidden("a.png"))
+        .await
+        .expect("channel");
+    assert!(
+        dms::rewrite_rich_message(pool, &letter("a"), &hidden("fin.png"), &[])
+            .await
+            .expect("letter")
+    );
     assert!(
         !dms::rewrite_rich_message(pool, &letter("b"), &AppMessage::default(), &[])
             .await

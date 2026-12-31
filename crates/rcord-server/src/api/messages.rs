@@ -997,7 +997,7 @@ pub(super) async fn revise_from_app(
         }
         found = mentions::in_channel(state, channel, again.granted, &content, naming).await?;
     }
-    let files_changed = files.touches();
+    let files_changed = files.touches() || layouts::is_laid(Some(&app));
     let next = Message {
         edited,
         mention_everyone: found.mention_everyone(),

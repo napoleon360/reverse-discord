@@ -310,6 +310,25 @@ fn token_at(rest: &str) -> Option<(char, u64, usize)> {
     Some((sigil, id, rest.len() - tail.len() + digits + 1))
 }
 
+pub fn clipped_line(content: &str, max: usize) -> String {
+    let line = content.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= max {
+        return line;
+    }
+    let cut = |room: usize| line.chars().take(room).collect::<String>();
+    let whole = cut(max.saturating_sub(1));
+    if whole.matches("||").count().is_multiple_of(2) {
+        return format!("{whole}…");
+    }
+    let short = cut(max.saturating_sub(3));
+    let short = short.trim_end_matches('|');
+    if short.matches("||").count().is_multiple_of(2) {
+        format!("{short}…")
+    } else {
+        format!("{short}…||")
+    }
+}
+
 pub fn readable_snapshot(content: &str, users: &[User], roles: &[(RoleId, String)]) -> String {
     let mut out = String::with_capacity(content.len());
     let mut rest = content;

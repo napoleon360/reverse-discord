@@ -4,6 +4,8 @@ import { before, test } from "node:test";
 import type { LayoutComponent } from "../src/lib/appTypes.ts";
 import { layoutRoom, visibleAttachments } from "../src/lib/embeddedFiles.ts";
 import { galleryShape, layoutControls, layoutTexts, mediaBox } from "../src/lib/layout.ts";
+import { pinned } from "../src/lib/scrollPin.ts";
+import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../src/lib/markdown.ts";
 import type { SensitiveChoice } from "../src/lib/safety.ts";
 import { installPage } from "./support/dom.ts";
 import { parseMarkup } from "./support/markup.ts";
@@ -193,8 +195,37 @@ test("the bar of a private reply says when it answers an application", async () 
   assert.equal(bar.one("quote-badge").words(), "APP");
 });
 
+test("a hidden block stays hidden in the text that other screens read", () => {
+  const read = (nodes: readonly unknown[]): string => JSON.stringify(nodes, (key, value: unknown) =>
+    typeof value === "object" && value !== null && "kind" in value && value.kind === "spoiler" ? null : value);
+  for (const text of [
+    "*Avant\n||Le coupable||\n||Le jardinier||\n||avoue||",
+    "Avant a\n||b Le jardinier||",
+    "Si a \n||b Le jardinier||",
+  ]) {
+    assert.doesNotMatch(read(parseMessage(text, PLAIN_CONTEXT).blocks), /jardinier/, text);
+    assert.doesNotMatch(plainExcerpt(text, 200), /jardinier/, text);
+  }
+});
+
+test("a list held at the bottom stays there when its last messages grow, until the reader goes up", () => {
+  assert.equal(pinned(1_000, 1_000), true);
+  assert.equal(pinned(1_000, 1_079), true, "the browser moved the page down while a message above grew");
+  assert.equal(pinned(1_000, 999.4), true);
+  assert.equal(pinned(1_000, 960), false, "the reader scrolled up");
+  assert.equal(pinned(null, 5_000), false);
+  for (const name of ["MessageList", "DmConversation"]) {
+    const list = readFileSync(new URL(`../src/components/${name}.svelte`, import.meta.url), "utf8");
+    assert.match(list, /\} else if \(!pinned\(bottomTop, viewport\.scrollTop\)\) \{\s*bottomTop = null;/);
+    assert.match(list, /const held = pinned\(bottomTop, element\.scrollTop\);\s*if \(held && positioned/);
+  }
+});
+
 test("a reaction slot waits, then says it is offline, without holding the message", () => {
   const rich = readFileSync(new URL("../src/components/RichMessage.svelte", import.meta.url), "utf8");
   assert.match(rich, /\{#await import\("\.\/MessageReactions\.svelte"\)\}\s*<div class="reaction-slot" aria-hidden="true">/);
-  assert.match(rich, /Réactions indisponibles hors ligne : reconnectez-vous puis réessayez\./);
+  assert.match(rich, /\{:catch\}\s*\{@render absent\("Réactions indisponibles"\)\}/);
+  assert.match(rich, /use:whenBack>\s*\{what\} hors ligne : reconnectez-vous puis <button type="button" class="ui-link" onclick=\{again\}>réessayez<\/button>\./);
+  assert.match(rich, /addEventListener\("online", again\)[\s\S]*removeEventListener\("online", again\)/);
+  assert.match(rich, /\{#key attempt\}[\s\S]*MessageReactions\.svelte[\s\S]*\{\/key\}/);
 });

@@ -2,7 +2,7 @@ use super::id_list;
 use rcord_proto::ids::{MessageId, Snowflake, UserId};
 use rcord_proto::interaction::{ActionRow, AppMessage, MessageInteraction, RichEmbed};
 use rcord_proto::layout::{self, LayoutComponent, IS_COMPONENTS_V2};
-use rcord_proto::rest::Message;
+use rcord_proto::rest::{spoiler_filename, Message};
 use serde_json::{json, Value};
 use sqlx::{SqliteConnection, SqlitePool};
 use std::collections::{HashMap, HashSet};
@@ -98,6 +98,7 @@ pub(crate) async fn save(
     message_id: MessageId,
     app: &AppMessage,
 ) -> sqlx::Result<()> {
+    let lifted = lifted_files(connection, "message_app_data", message_id, app).await?;
     sqlx::query(
         "INSERT INTO message_app_data
              (message_id, application_id, webhook_id, automation_id, feed_id, follow_id, author_name,
@@ -127,7 +128,32 @@ pub(crate) async fn save(
     .execute(&mut *connection)
     .await?;
     let hidden = layout::cited_files(&app.layout, true);
+    super::attachments::unveil_named(connection, "message_id", message_id, &lifted).await?;
     super::attachments::veil_named(connection, "message_id", message_id, &hidden).await
+}
+
+pub(crate) async fn lifted_files(
+    connection: &mut SqliteConnection,
+    table: &str,
+    message_id: MessageId,
+    app: &AppMessage,
+) -> sqlx::Result<Vec<String>> {
+    if app.layout.is_empty() {
+        return Ok(Vec::new());
+    }
+    let stored: Option<String> = sqlx::query_scalar(&format!(
+        "SELECT components_json FROM {table} WHERE message_id = ? AND {LAID_OUT}"
+    ))
+    .bind(message_id.as_u64() as i64)
+    .fetch_optional(connection)
+    .await?;
+    let before = stored.map_or_else(Vec::new, |raw| read_components(&raw).1);
+    let hidden = layout::cited_files(&app.layout, true);
+    let cited = layout::cited_files(&app.layout, false);
+    Ok(layout::cited_files(&before, true)
+        .into_iter()
+        .filter(|name| cited.contains(name) && !hidden.contains(name) && !spoiler_filename(name))
+        .collect())
 }
 
 pub(crate) async fn is_laid_out(

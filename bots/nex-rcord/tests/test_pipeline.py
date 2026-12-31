@@ -119,7 +119,7 @@ class PipelineOrder(unittest.TestCase):
             return Verdict.ALLOW
 
         texts = [{"type": "text_display", "content": "bonjour"}]
-        gallery = {"type": "media_gallery", "items": [{"media": {"url": "attachment://plan.png"}, "description": "un plan"}]}
+        gallery = {"type": "media_gallery", "items": [{"media": {"url": "attachment://plan.png"}, "description": "un plan"}, {"media": {"url": "/api/v1/app-media/ab?sig=1"}, "description": "attachment://interdit"}]}
         button = {"type": "button", "style": "link", "label": "ouvrir", "url": "https://bouton.test"}
         app = {
             "application_id": "9",
@@ -130,7 +130,7 @@ class PipelineOrder(unittest.TestCase):
         pipeline.add_filter("screen", screen)
         asyncio.run(pipeline.process(message(author_bot=True, flags=32768, app=app)))
         self.assertEqual(seen[0]["author_id"], "5")
-        self.assertEqual(seen[0]["content"].split("\n"), ["bonjour", "un plan", "ouvrir", "https://bouton.test"])
+        self.assertEqual(seen[0]["content"].split("\n"), ["bonjour", "un plan", "attachment://interdit", "ouvrir", "https://bouton.test"])
 
     def test_an_automod_block_stops_the_chain(self) -> None:
         recorder = Recorder()

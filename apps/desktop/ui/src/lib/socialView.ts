@@ -36,7 +36,7 @@ function compare(left: Id, right: Id): number {
 }
 
 export function defaultThreadName(content: string): string {
-  const line = content.replace(/\s+/g, " ").trim();
+  const line = content.replace(/\|\|[\s\S]*?\|\|/g, " ").replace(/\s+/g, " ").trim();
   const name = Array.from(line).slice(0, 40).join("").trim();
   return name === "" ? "Nouveau fil" : name;
 }

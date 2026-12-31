@@ -461,6 +461,27 @@ pub(crate) async fn veil_named(
     Ok(())
 }
 
+pub(crate) async fn unveil_named(
+    connection: &mut SqliteConnection,
+    column: &str,
+    message_id: MessageId,
+    names: &[String],
+) -> sqlx::Result<()> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(&format!(
+        "UPDATE attachments SET spoiler = 0
+         WHERE {column} = ?1 AND filename IN (SELECT value FROM json_each(?2))
+           AND NOT EXISTS (SELECT 1 FROM messages WHERE id = ?1 AND spoiler = 1)"
+    ))
+    .bind(message_id.as_u64() as i64)
+    .bind(name_list(names))
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 pub(crate) async fn holds_all(
     connection: &mut SqliteConnection,
     column: &str,

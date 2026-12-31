@@ -10,8 +10,8 @@ use rcord_proto::interaction::{
 };
 use rcord_proto::layout::{
     file_problem, is_laid_out, layout_problem, medias, readable, respoken, spoken, Components,
-    LayoutComponent, IS_COMPONENTS_V2, LAYOUT_CONTENT, LAYOUT_INVALID_CODE, LAYOUT_LOCKED,
-    LAYOUT_LOCKED_CODE, LAYOUT_MEDIA_REFUSED, LAYOUT_MEDIA_REFUSED_CODE, TEXT_BREAK,
+    LayoutComponent, IS_COMPONENTS_V2, LAYOUT_CONTENT, LAYOUT_FLAGS, LAYOUT_INVALID_CODE,
+    LAYOUT_LOCKED, LAYOUT_LOCKED_CODE, LAYOUT_MEDIA_REFUSED, LAYOUT_MEDIA_REFUSED_CODE, TEXT_BREAK,
 };
 use rcord_proto::ProtoError;
 use std::borrow::Cow;
@@ -95,6 +95,9 @@ pub(super) async fn parts(state: &AppState, asked: Asked<'_>) -> AppResult<AppMe
             components,
             ..AppMessage::default()
         });
+    }
+    if asked.flags != IS_COMPONENTS_V2 {
+        return Err(invalid(LAYOUT_FLAGS));
     }
     if asked.carries_text() {
         return Err(invalid(LAYOUT_CONTENT));

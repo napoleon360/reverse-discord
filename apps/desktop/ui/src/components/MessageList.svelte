@@ -8,6 +8,7 @@
   import type { Frame } from "../lib/messageWindow";
   import { covered } from "../lib/panels";
   import { MANAGE_MESSAGES, grants } from "../lib/permissions";
+  import { pinned } from "../lib/scrollPin";
   import { endSelection, retainSelected, selection } from "../lib/selection";
   import {
     acknowledgeChannel,
@@ -136,7 +137,7 @@
     away = remaining > viewport.clientHeight;
     if (atBottom) {
       bottomTop = viewport.scrollTop;
-    } else if (bottomTop !== null && Math.abs(viewport.scrollTop - bottomTop) > 1) {
+    } else if (!pinned(bottomTop, viewport.scrollTop)) {
       bottomTop = null;
     }
   }
@@ -268,10 +269,12 @@
       return;
     }
     const growth = new ResizeObserver(() => {
-      const held = bottomTop !== null && Math.abs(element.scrollTop - bottomTop) <= 1;
+      const held = pinned(bottomTop, element.scrollTop);
       if (held && positioned && !reframing && frame.kind === "latest") {
         element.scrollTop = element.scrollHeight;
         measure();
+      } else {
+        bottomTop = null;
       }
     });
     const observeChildren = (): void => {

@@ -968,10 +968,13 @@ pub async fn rewrite_rich_message(
     .execute(&mut *tx)
     .await?;
     replace_mentions(&mut tx, message).await?;
+    let lifted =
+        super::message_apps::lifted_files(&mut tx, "dm_message_app_data", message.id, app).await?;
     super::dm_apps::save(&mut *tx, message.id, app).await?;
     let linked =
         attachments::link_to_dm_message(&mut tx, added, message.author_id, message.id, false)
             .await?;
+    attachments::unveil_named(&mut tx, "dm_message_id", message.id, &lifted).await?;
     let cited = layout::cited_files(&app.layout, false);
     if !linked || !attachments::holds_all(&mut tx, "dm_message_id", message.id, &cited).await? {
         tx.rollback().await?;

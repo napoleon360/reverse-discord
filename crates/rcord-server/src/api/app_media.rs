@@ -57,7 +57,7 @@ pub fn is_local_media(raw: &str) -> bool {
         && LOCAL_PREFIXES.iter().any(|prefix| raw.starts_with(prefix))
         && !raw.contains("..")
         && !raw.contains("//")
-        && !raw.contains('\\')
+        && !raw.contains(['\\', '%'])
         && raw.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
@@ -197,6 +197,7 @@ mod tests {
         assert!(is_local_media("/api/v1/avatars/12_ab.png"));
         assert!(is_local_media("/api/v1/app-media/0123?sig=ff"));
         assert!(!is_local_media("/api/v1/avatars/../secret"));
+        assert!(!is_local_media("/api/v1/avatars/%2e%2e/attachments/12"));
         assert!(!is_local_media("/api/v1/attachments/12"));
         assert!(!is_local_media("//evil.example/api/v1/avatars/x"));
         assert!(!is_local_media("/api/v1/avatars/a b"));

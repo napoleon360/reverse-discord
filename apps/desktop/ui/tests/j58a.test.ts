@@ -386,7 +386,7 @@ test("a forwarded spoiler is veiled by its flag: no text of it is parsed or rend
 
 test("nothing a veiled message carries is drawn beside its veil", () => {
   const rich = source("../src/components/RichMessage.svelte");
-  assert.match(rich, /\{#if extra && !hidden\}\s*\{@render extra\(\)\}/);
+  assert.match(rich, /\{#if extra && !hidden\}\s*\{@render extra\(absent\)\}/);
   assert.match(rich, /\{#if activityIds\.length > 0 && !hidden\}/);
   assert.match(rich, /\{#if gameResultIds\.length > 0 && !hidden\}/);
   assert.doesNotMatch(rich, /\{#if extra\}/);

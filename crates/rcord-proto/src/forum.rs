@@ -266,14 +266,7 @@ pub struct ForumPostUpdateEvent {
 }
 
 pub fn post_preview(content: &str) -> String {
-    let flat: String = content.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() <= FORUM_POST_PREVIEW_CHARS {
-        flat
-    } else {
-        let mut cut: String = flat.chars().take(FORUM_POST_PREVIEW_CHARS - 1).collect();
-        cut.push('…');
-        cut
-    }
+    crate::chat::clipped_line(content, FORUM_POST_PREVIEW_CHARS)
 }
 
 pub fn tag_name(raw: &str) -> Option<String> {

@@ -484,8 +484,9 @@ impl InteractionHub {
     }
 
     fn replace_ephemeral(&self, message: Message) {
-        if let Some(entry) = lock(&self.ephemerals).get_mut(&message.id) {
-            entry.message = message;
+        let held = lock(&self.ephemerals).remove(&message.id);
+        if let Some(entry) = held {
+            self.keep(message, entry.user_id, entry.guild_id, entry.kept);
         }
     }
 
@@ -3057,6 +3058,37 @@ mod tests {
                 start + Duration::from_secs(EPHEMERAL_KEEP_SECS + 1)
             )
             .is_none());
+    }
+
+    #[test]
+    fn an_edited_ephemeral_answer_is_weighed_again() {
+        let hub = InteractionHub::default();
+        let start = Instant::now();
+        let said = |index: u64, content: &str| {
+            Message::plain(
+                MessageId::from_u64(index),
+                ChannelId::from_u64(4),
+                UserId::from_u64(2),
+                content,
+            )
+        };
+        let reader = UserId::from_u64(5);
+        for index in 1..=60 {
+            hub.keep(said(index, "petit"), reader, None, start);
+        }
+        let bulky = "x".repeat(200_000);
+        for index in 1..=60 {
+            hub.replace_ephemeral(said(index, &bulky));
+        }
+        let held: usize = lock(&hub.ephemerals)
+            .values()
+            .map(|entry| entry.message.content.len())
+            .sum();
+        assert!(held <= EPHEMERAL_APPLICATION_BYTES_MAX, "{held}");
+        let kept = lock(&hub.ephemerals).len();
+        assert!((1..60).contains(&kept), "{kept}");
+        hub.replace_ephemeral(said(900, "inconnu"));
+        assert!(hub.ephemeral(MessageId::from_u64(900), start).is_none());
     }
 
     #[test]

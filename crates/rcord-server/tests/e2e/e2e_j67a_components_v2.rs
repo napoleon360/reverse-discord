@@ -740,12 +740,15 @@ async fn a_layout_that_breaks_a_rule_is_refused_whole() {
     with_content["content"] = json!("b");
     let mut with_embed = laid(json!([text("a")]));
     with_embed["embeds"] = json!([{ "title": "b" }]);
+    let mut with_flags = laid(json!([text("a")]));
+    with_flags["flags"] = json!(32_768 | 64);
     let mut with_poll = laid(json!([text("a")]));
     with_poll["poll"] = json!({ "question": "Quand ?", "answers": ["a", "b"] });
     let refused = [
         (with_content, LAYOUT_INVALID),
         (with_embed, LAYOUT_INVALID),
         (with_poll, LAYOUT_INVALID),
+        (with_flags, LAYOUT_INVALID),
         (laid(json!([])), LAYOUT_INVALID),
         (laid(json!(many)), LAYOUT_INVALID),
         (
@@ -848,6 +851,20 @@ async fn a_media_never_outlives_its_file_and_a_hidden_one_stays_hidden() {
             .map(Vec::len),
         Some(2)
     );
+
+    let (status, shown) = scene
+        .rewrite(
+            &posted,
+            laid(json!([
+                gallery("attachment://chat.png"),
+                { "type": "file", "file": { "url": "attachment://fin.txt" } }
+            ])),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{shown}");
+    assert!(shown["attachments"].as_array().is_some_and(
+        |files| files.len() == 2 && files.iter().all(|file| file.get("spoiler").is_none())
+    ));
 
     let mut replaced = laid(json!([gallery("attachment://chien.png")]));
     replaced["attachments"] = json!([{ "id": 0 }]);
