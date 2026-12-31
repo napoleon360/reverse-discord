@@ -1,3 +1,4 @@
+use crate::gateway::shards::Fleets;
 use rcord_proto::application::{
     carries_message_content, Intents, BOT_BACKOFF_MAX_SECS, BOT_GATEWAY_SESSIONS_MAX,
     BOT_IDENTIFY_BURST, BOT_IDENTIFY_WINDOW_SECS,
@@ -19,9 +20,10 @@ struct Reconnects {
 
 #[derive(Default)]
 pub struct BotRegistry {
-    intents: Mutex<HashMap<ApplicationId, Intents>>,
+    pub(super) intents: Mutex<HashMap<ApplicationId, Intents>>,
     reconnects: Mutex<HashMap<ApplicationId, Reconnects>>,
     sessions: Mutex<HashMap<ApplicationId, usize>>,
+    pub(super) fleets: Mutex<Fleets>,
 }
 
 pub struct SessionSlot {
@@ -54,7 +56,7 @@ pub enum Admission {
     Crowded,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -113,6 +115,10 @@ impl BotRegistry {
     }
 
     pub fn occupy(self: &Arc<Self>, application_id: ApplicationId) -> Option<SessionSlot> {
+        let fleets = lock(&self.fleets);
+        if fleets.is_live(application_id) {
+            return None;
+        }
         let mut sessions = lock(&self.sessions);
         let count = sessions.entry(application_id).or_default();
         if *count >= BOT_GATEWAY_SESSIONS_MAX {

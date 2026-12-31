@@ -130,7 +130,7 @@ from .errors import (
     api_error,
 )
 from .files import AttachmentBuilder, PreparedFile, attachment_refs, check_file_name, multipart_body, prepare_files
-from .gateway import CloseDecision, GatewayConnection, backoff_delay, close_decision
+from .gateway import CloseDecision, GatewayConnection, GatewayHooks, GatewayLink, IdentifyGate, LinkSettings, backoff_delay, close_decision, shard_index
 from .interaction import Interaction, message_parts
 from .models import IntegrationType, InteractionContext
 from .oauth import (
@@ -165,6 +165,7 @@ from .router import (
     user_command,
 )
 from .routes import BOT_ROUTES, RcordApi, RouteDescription
+from .sharding import AutoShardedClient, ShardInfo, ShardedBotClient
 from .voice import Disconnect, PlaybackResult, VoiceConnection, VoiceDriver, VoiceSession
 from .websocket import WebSocket
 
@@ -190,6 +191,7 @@ __all__ = [
     "ApplicationOfflineError",
     "AttachmentBuilder",
     "AutoDefer",
+    "AutoShardedClient",
     "BadRequestError",
     "BotCache",
     "BotPeerRefusedError",
@@ -225,7 +227,10 @@ __all__ = [
     "ForbiddenError",
     "GatewayConnection",
     "GatewayFatalError",
+    "GatewayHooks",
+    "GatewayLink",
     "HandshakeRefused",
+    "IdentifyGate",
     "IntegrationType",
     "Intents",
     "Interaction",
@@ -234,6 +239,7 @@ __all__ = [
     "InteractionExpiredError",
     "InteractionRouter",
     "Limits",
+    "LinkSettings",
     "LruMap",
     "ManagedRoleError",
     "MediaGalleryBuilder",
@@ -280,6 +286,8 @@ __all__ = [
     "SelectMenuBuilder",
     "SeparatorBuilder",
     "ServerError",
+    "ShardInfo",
+    "ShardedBotClient",
     "SignInStart",
     "SlashCommand",
     "SlashCommandBuilder",
@@ -352,6 +360,7 @@ __all__ = [
     "retry_delay",
     "rows_of",
     "select",
+    "shard_index",
     "silence",
     "sine_wave",
     "slash",

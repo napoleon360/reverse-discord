@@ -99,6 +99,7 @@ impl GatewayClient {
                         token: self.token.clone(),
                         compress: false,
                         intents: None,
+                        shard: None,
                     })?,
                 ),
                 false,

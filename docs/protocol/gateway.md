@@ -54,7 +54,8 @@ Limites : une trame ou un message de plus de 64 Kio ferme la connexion ; `RCORD_
 | Jeton refusé | `Invalid Session` (`d: false`), puis fermeture | se reconnecter par `POST /auth/login` |
 | Robot : trop de trames (J31) | fermeture `4008` | ralentir ; 120 trames par minute et par session |
 | Robot : `Identify` trop rapprochés (J31) | fermeture `4013`, raison `reconnecting too fast, retry_after=<s>` | attendre le délai indiqué avant de se reconnecter |
-| Robot : déjà deux sessions ouvertes (J31) | fermeture `4014` | fermer une session avant d’en ouvrir une autre |
+| Robot : déjà deux sessions ouvertes (J31), ou parts connectées pour ce robot (J67b) | fermeture `4014` | fermer une session avant d’en ouvrir une autre |
+| Robot : part refusée, remplacée, ou autre nombre de parts (J67b) | fermeture `4015`, `4016` ou `4017` | voir « Robots sur plusieurs connexions (J67b) » |
 | Salle d’attente pleine : 8 sockets non identifiées par réseau (IPv4 ou /64), ou plafond global atteint (J47d) | 503 à la mise à niveau HTTP | réessayer plus tard |
 | Pas d’`Identify` ni de `Resume` dans les 3 s, ou plus de 8 trames avant (J47d) | `Invalid Session` (`d: false`) puis fermeture, ou fermeture `4008` | s’identifier dès `Hello` |
 | Instance pleine au moment de l’`Identify` (J47d) | fermeture `1013` | attendre avant de rouvrir |
@@ -141,7 +142,7 @@ Référence complète : `activities.md`. Une session d’activité (`ActivitySes
 
 ## Robots et intents (J31)
 
-- `Identify` d’un robot : `{ "token": "Bot <jeton>", "intents"?: <masque> }`. Intents effectifs : ceux de l’application (`PUT /applications/{id}/intents`) ∩ ceux demandés (tous si absent), relus à chaque événement. `READY` porte `user.bot: true` et `application: { id, intents, sessions }` (intents effectifs ; depuis J51a-1, `sessions` compte les sessions gateway ouvertes par l’application au moment où celle-ci est admise, elle comprise : `1` pour une copie seule, `2` quand une autre copie du robot tourne déjà avec le même jeton ; le `READY` neuf d’une session en retard donne le compte du moment). Un robot qui ne doit tourner qu’une fois (Nex) refuse de démarrer quand son premier `READY` porte `sessions` supérieur à 1.
+- `Identify` d’un robot : `{ "token": "Bot <jeton>", "intents"?: <masque>, "shard"?: [<numéro>, <nombre>] }` (`shard` : J67b, dernière section). Intents effectifs : ceux de l’application (`PUT /applications/{id}/intents`) ∩ ceux demandés (tous si absent), relus à chaque événement. `READY` porte `user.bot: true` et `application: { id, intents, sessions }` (intents effectifs ; depuis J51a-1, `sessions` compte les sessions gateway ouvertes par l’application au moment où celle-ci est admise, elle comprise : `1` pour une copie seule, `2` quand une autre copie du robot tourne déjà avec le même jeton ; le `READY` neuf d’une session en retard donne le compte du moment). Un robot qui ne doit tourner qu’une fois (Nex) refuse de démarrer quand son premier `READY` porte `sessions` supérieur à 1.
 - Intents : `GUILDS` (`1 << 0` : `GUILD_CREATE`, `GUILD_UPDATE`, `GUILD_DELETE`, rôles, salons, permissions de salon, épingles, fils, forums, emojis), `GUILD_MEMBERS` (`1 << 1` : `GUILD_MEMBER_*`, `GUILD_BAN_*`), `GUILD_VOICE_STATES` (`1 << 7` : `VOICE_STATE_UPDATE`), `GUILD_MESSAGES` (`1 << 9` : `MESSAGE_*`, `TYPING_START`, `POLL_VOTE_UPDATE`), `GUILD_REACTIONS` (`1 << 10` : `REACTION_*`), `DIRECT_MESSAGES` (`1 << 12` : `DM_*`), `MESSAGE_CONTENT` (`1 << 15`). Défaut d’une nouvelle application : 513.
 - Liste blanche : `READY`, `RESUMED`, `INTERACTION_CREATE` et, depuis J45, `VOICE_SERVER_UPDATE` et `VOICE_STATE_REFUSED` passent toujours ; tout autre événement n’est envoyé que si son intent est accordé, et un événement non classé ne l’est jamais (présence, réglages, amis, rappels, appels, voix, tableau blanc, `APPLICATION_COMMANDS_UPDATE` exclus). Sans `MESSAGE_CONTENT`, `content`, `attachments`, `embeds` et `app.embeds` de `MESSAGE_CREATE`/`MESSAGE_UPDATE` (et `DM_MESSAGE_*`) sont vidés, sauf message écrit par le robot ou qui le mentionne. Le filtrage précède la mise en file : un `Resume` ne rejoue que ce qui avait été admis.
 - Protections : deux sessions au plus par robot (fermeture `4014`) ; 120 trames entrantes par minute et par session (fermeture `4008`) ; trois `Identify` par 30 secondes, puis attente doublée à chaque excès (1, 2, 4… jusqu’à 300 s), fermeture `4013` avec `retry_after=<s>` dans la raison, remise à zéro après une session tenue 60 secondes. Les opcodes 12, 13 et 14 sont ignorés pour un robot ; depuis J45, l’opcode 4 d’un robot rejoint, quitte ou règle un salon vocal (voir plus bas). La réinitialisation du jeton émet `SESSIONS_REVOKED` : les sessions du robot reçoivent `Invalid Session`.
@@ -431,3 +432,127 @@ Depuis J67a (composants v2) :
 - `content` est alors le texte lisible tiré des blocs : un client qui ne connaît pas `app.layout` l’affiche, avec les pièces jointes.
 - Pour un robot sans l’intent `MESSAGE_CONTENT`, `app.layout` est retiré avec `content`, `attachments` et `app.embeds`.
 - `INTERACTION_CREATE` d’un bouton de section est le même que celui d’un bouton de rangée ; `message.app.layout` y porte l’arbre.
+
+## Robots sur plusieurs connexions (J67b)
+
+Un robot présent dans beaucoup de serveurs peut ouvrir plusieurs connexions. Chacune est une part (« shard ») : elle reçoit les événements de ses serveurs, et aucune autre part ne les reçoit. Un robot qui n’envoie pas `shard` ne change pas : mêmes octets, mêmes codes de fermeture, mêmes limites.
+
+### Ouvrir une part
+
+`Identify` d’un robot : `{ "token": "Bot <jeton>", "intents"?: <masque>, "shard": [shard_id, num_shards] }`.
+
+- `num_shards` va de 1 à 64 (`RCORD_BOT_MAX_SHARDS`, 1 à 256) ; `shard_id` va de 0 à `num_shards - 1`. `GET /api/v1/gateway/bot` conseille un nombre de parts.
+- `READY` rappelle `shard`, et ne liste que les serveurs de la part : salons, présences, places vocales, emojis, règlements en attente. `application.sessions` compte les parts connectées du robot.
+- Les droits d’une part sont ceux du robot, relus à chaque événement. Les intents valent pour une connexion : deux parts peuvent demander des intents différents.
+- `shard` absent (ou `null`) : connexion simple. `[0, 1]` écrit en toutes lettres est une part, avec les règles des parts.
+
+Formule, la même que chez Discord :
+
+```
+shard_id = (guild_id >> 22) % num_shards
+```
+
+`guild_id` est un entier de 64 bits : en JavaScript, `Number((BigInt(guildId) >> 22n) % BigInt(numShards))`. Les exemples de [sharding-vectors.json](sharding-vectors.json) sont vérifiés par le serveur et par les deux SDK.
+
+### Quelle part reçoit quoi
+
+Cette table est complète : un essai du serveur la compare au code, dans les deux sens. Tout événement absent d’ici n’est jamais envoyé à un robot.
+
+<!-- bot-events:start -->
+| Événement | Intention | Part |
+| --- | --- | --- |
+| `READY` | toujours | la connexion concernée |
+| `RESUMED` | toujours | la connexion concernée |
+| `VOICE_STATE_REFUSED` | toujours | la connexion concernée |
+| `SESSIONS_REVOKED` | toujours | toutes les parts |
+| `INTERACTION_CREATE` | toujours | la part du serveur |
+| `VOICE_SERVER_UPDATE` | toujours | la part du serveur |
+| `GUILD_CREATE` | `GUILDS` | la part du serveur |
+| `GUILD_UPDATE` | `GUILDS` | la part du serveur |
+| `GUILD_DELETE` | `GUILDS` | la part du serveur |
+| `GUILD_ROLE_CREATE` | `GUILDS` | la part du serveur |
+| `GUILD_ROLE_UPDATE` | `GUILDS` | la part du serveur |
+| `GUILD_ROLE_DELETE` | `GUILDS` | la part du serveur |
+| `GUILD_EMOJIS_UPDATE` | `GUILDS` | la part du serveur |
+| `GUILD_STICKERS_UPDATE` | `GUILDS` | la part du serveur |
+| `GUILD_SCREENING_UPDATE` | `GUILDS` | la part du serveur |
+| `GUILD_ONBOARDING_UPDATE` | `GUILDS` | la part du serveur |
+| `GUILD_SUPER_REACTIONS_UPDATE` | `GUILDS` | la part du serveur |
+| `CHANNEL_CREATE` | `GUILDS` | la part du serveur |
+| `CHANNEL_UPDATE` | `GUILDS` | la part du serveur |
+| `CHANNEL_DELETE` | `GUILDS` | la part du serveur |
+| `CHANNEL_OVERWRITE_UPDATE` | `GUILDS` | la part du serveur |
+| `CHANNEL_OVERWRITE_DELETE` | `GUILDS` | la part du serveur |
+| `CHANNEL_PERMISSIONS_SYNC` | `GUILDS` | la part du serveur |
+| `CHANNEL_PINS_UPDATE` | `GUILDS` | la part du serveur |
+| `THREAD_CREATE` | `GUILDS` | la part du serveur |
+| `THREAD_UPDATE` | `GUILDS` | la part du serveur |
+| `FORUM_UPDATE` | `GUILDS` | la part du serveur |
+| `FORUM_POST_UPDATE` | `GUILDS` | la part du serveur |
+| `GUILD_MEMBER_ADD` | `GUILD_MEMBERS` | la part du serveur |
+| `GUILD_MEMBER_UPDATE` | `GUILD_MEMBERS` | la part du serveur |
+| `GUILD_MEMBER_REMOVE` | `GUILD_MEMBERS` | la part du serveur |
+| `GUILD_MEMBER_PROFILE_UPDATE` | `GUILD_MEMBERS` | la part du serveur |
+| `GUILD_BAN_ADD` | `GUILD_MEMBERS` | la part du serveur |
+| `GUILD_BAN_REMOVE` | `GUILD_MEMBERS` | la part du serveur |
+| `VOICE_STATE_UPDATE` | `GUILD_VOICE_STATES` | la part du serveur |
+| `STAGE_STATE_UPDATE` | `GUILD_VOICE_STATES` | la part du serveur |
+| `VOICE_CHANNEL_STATUS_UPDATE` | `GUILD_VOICE_STATES` | la part du serveur |
+| `MESSAGE_CREATE` | `GUILD_MESSAGES` | la part du serveur |
+| `MESSAGE_UPDATE` | `GUILD_MESSAGES` | la part du serveur |
+| `MESSAGE_DELETE` | `GUILD_MESSAGES` | la part du serveur |
+| `MESSAGE_DELETE_BULK` | `GUILD_MESSAGES` | la part du serveur |
+| `MESSAGE_CROSSPOSTED` | `GUILD_MESSAGES` | la part du serveur |
+| `TYPING_START` | `GUILD_MESSAGES` | la part du serveur |
+| `POLL_VOTE_UPDATE` | `GUILD_MESSAGES` | la part du serveur |
+| `REACTION_ADD` | `GUILD_REACTIONS` | la part du serveur |
+| `REACTION_REMOVE` | `GUILD_REACTIONS` | la part du serveur |
+| `MESSAGE_REACTION_REMOVE_ALL` | `GUILD_REACTIONS` | la part du serveur |
+| `DM_MESSAGE_CREATE` | `DIRECT_MESSAGES` | la part 0 |
+| `DM_MESSAGE_UPDATE` | `DIRECT_MESSAGES` | la part 0 |
+| `DM_MESSAGE_DELETE` | `DIRECT_MESSAGES` | la part 0 |
+| `DM_PINS_UPDATE` | `DIRECT_MESSAGES` | la part 0 |
+| `DM_REACTION_ADD` | `DIRECT_MESSAGES` | la part 0 |
+| `DM_REACTION_REMOVE` | `DIRECT_MESSAGES` | la part 0 |
+| `DM_UPDATE` | `DIRECT_MESSAGES` | la part 0 |
+| `DM_DELETE` | `DIRECT_MESSAGES` | la part 0 |
+<!-- bot-events:end -->
+
+- « La part du serveur » : celle que donne la formule. Un événement sans serveur va à la part 0.
+- `INTERACTION_CREATE` d’une application personnelle (`integration_type: "user_install"`) va à la part 0, même avec un `guild_id` : le robot n’est pas forcément dans ce serveur. Une interaction en message privé aussi.
+- `SESSIONS_REVOKED` n’est pas montré au robot : il ferme chaque part, qui reçoit `Invalid Session`. Jeton remplacé, application supprimée, propriétaire suspendu : toutes les parts tombent.
+- La modification du compte du robot (nom, avatar) n’est envoyée à aucune connexion de robot (`USER_UPDATE` leur est fermé).
+- Part 0 absente : les messages privés arrivés pendant plus de 120 secondes ne sont pas rejoués, et une commande personnelle ou en message privé est refusée (`40041`). Les autres parts continuent. La même règle vaut pour chaque part et ses serveurs.
+- « Robot hors ligne » se décide pour la part concernée : une commande dans un serveur dont la part est absente est refusée (`40041`), même si une autre part vit.
+
+### Une seule connexion par part
+
+- Une nouvelle connexion sur la même part remplace l’ancienne. Le serveur pose un repère dans la file des événements : tout ce qui le précède va à l’ancienne, tout ce qui le suit va à la nouvelle. L’ancienne reçoit ses derniers événements, puis se ferme en `4016`. Sa session ne se reprend plus.
+- Un robot n’a qu’un `num_shards` à la fois. Tant qu’une connexion vit avec un autre nombre, ou sans `shard`, la nouvelle est refusée en `4017` : fermez les anciennes d’abord. Celles qui sont déjà coupées ne bloquent rien, et leur session ne se reprend plus.
+- Une connexion sans `shard` est refusée en `4014` pendant que des parts vivent.
+- `Resume` marche part par part : 120 secondes et 256 événements, rejoués une fois et dans l’ordre. Trop tard, ou part reprise par une autre connexion : `Invalid Session`, puis un nouvel `Identify`.
+
+### Fermetures propres aux parts
+
+| Code | Sens | Que faire |
+| --- | --- | --- |
+| `4013` | Départ trop rapproché, ou `session_start_limit` épuisé ; `retry_after=<s>` dans la raison | Attendre, puis recommencer |
+| `4015` | `shard` refusé : mal formé, hors bornes, envoyé par une personne, ou accompagné d’un réglage que rcord ne suit pas (`compress: true`, `presence`, `large_threshold`) ; la raison dit lequel | Corriger, ne pas recommencer |
+| `4016` | Une autre connexion a pris cette part | Ne pas recommencer |
+| `4017` | Le robot tient encore des connexions avec un autre `num_shards` ; `retry_after=<s>` | Fermer les anciennes, puis recommencer |
+| `1013` | Plus de place pour les parts | Attendre, puis recommencer |
+
+Les codes `4010` et `4011` de Discord ne sont pas repris : `4010` veut déjà dire « session en retard, reprenez ».
+
+### Limites
+
+- Départs : `max_concurrency` (2) par 5 secondes. Deux parts démarrent ensemble si leur `shard_id % max_concurrency` diffère. Seize parts demandent donc 35 secondes.
+- `session_start_limit` : 1 000 `Identify` avec `shard` par robot et par 24 heures (15 fois le plafond de parts s’il est réglé plus haut). `Resume` ne compte pas, un départ refusé non plus. Le compte survit à une boucle de reconnexion et au remplacement du jeton ; il repart de zéro quand le serveur redémarre.
+- Places : quatre fois le plafond de parts pour l’instance (256), deux fois (128) pour les robots d’un même propriétaire. Elles s’ajoutent aux places des personnes et n’en prennent aucune.
+- 120 trames entrantes par minute, par part. Les limites REST valent pour le robot entier.
+
+### Voix et présence
+
+- L’opcode 4 s’envoie sur la part du serveur. Une autre part reçoit `VOICE_STATE_REFUSED` avec `40203`. `guild_id` et `channel_id` absents : le robot quitte les salons vocaux des serveurs de cette part.
+- Quand une part se ferme, le robot quitte les salons vocaux des serveurs de cette part, et d’eux seuls. Une part reprise par une autre connexion garde ses places.
+- Le robot est en ligne tant qu’une part vit ; une seule annonce à la première connexion et une à la dernière fermeture. L’opcode 3 règle la présence du robot entier : envoyez-le sur une seule part.

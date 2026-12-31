@@ -4,7 +4,7 @@ import asyncio
 import inspect
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 
 from .builders import ContextMenuCommandBuilder, EmbedInput, LayoutInput, Limits, SlashCommandBuilder, message_body, validate_commands
 from .cache import BotCache, LruMap
@@ -12,7 +12,7 @@ from .constants import DEFAULT_INTENTS, Opcode, gateway_url_of, require_secure_t
 from .durations import DurationInput, timeout_seconds
 from .errors import BuilderError, GatewayFatalError, NotFoundError, VoiceError
 from .files import FileInput
-from .gateway import Connector, GatewayConnection
+from .gateway import Connector, GatewayConnection, GatewayHooks, GatewayLink, GuildFilter, LinkSettings
 from .interaction import Interaction, KeptAttachment, message_parts
 from .models import (
     ApplicationCommand,
@@ -67,6 +67,23 @@ def _typed_overwrite(overwrite: PermissionOverwrite) -> ChannelPermissionOverwri
     return {"id": overwrite["id"], "type": "role" if overwrite["type"] == 0 else "member", "allow": overwrite["allow"], "deny": overwrite["deny"]}
 
 
+class BotOptions(TypedDict, total=False):
+    intents: int
+    gateway_url: str | None
+    connect: Connector | None
+    voice_connect: VoiceConnector | None
+    transport: Transport | None
+    logger: logging.Logger | None
+    cache: bool
+    max_cached_members: int
+    rate_limit: RateLimit | bool
+    on_rate_limit: Callable[[RateLimitEvent], None] | None
+    sync_commands: bool
+    router_messages: RouterMessages | None
+    allow_insecure: bool
+    clock: Callable[[], float] | None
+
+
 class RcordBot:
     def __init__(
         self,
@@ -101,7 +118,7 @@ class RcordBot:
             allow_insecure=allow_insecure,
         )
         self.api = RcordApi(self.rest)
-        self.cache = BotCache(self.api, enabled=cache, max_members=max_cached_members)
+        self.cache = self._create_cache(cache, max_cached_members)
         self.commands = InteractionRouter(router_messages)
         self.user: User | None = None
         self.application_id: str | None = None
@@ -122,14 +139,34 @@ class RcordBot:
         self._ready = asyncio.Event()
         resolved_gateway = gateway_url or gateway_url_of(base_url)
         require_secure_transport(resolved_gateway, allow_insecure)
-        self._gateway = GatewayConnection(
-            resolved_gateway,
-            self._token,
-            intents,
-            self._dispatch,
-            connect=connect,
-            logger=self.log,
-            on_disconnect=self._gateway_dropped,
+        self._gateway: GatewayLink = self._create_link(
+            LinkSettings(resolved_gateway, self._token, intents, connect, self.log),
+            GatewayHooks(
+                advice=self.api.gateway_bot,
+                dispatch=self._dispatch,
+                shard_ready=self._identity,
+                restored=self._voice_restored,
+                restore_presence=lambda: self._spawn(self._restore_presence(), "presence restoration"),
+                lost=self._voice_lost,
+                emit=self._emit,
+                ready=self._announce,
+            ),
+        )
+
+    def _create_cache(self, enabled: bool, max_members: int) -> BotCache:
+        return BotCache(self.api, enabled=enabled, max_members=max_members)
+
+    def _create_link(self, link: LinkSettings, hooks: GatewayHooks) -> GatewayLink:
+        return GatewayConnection(
+            link.url,
+            link.token,
+            link.intents,
+            hooks.dispatch,
+            connect=link.connect,
+            logger=link.logger,
+            backoff_base=link.backoff_base,
+            backoff_ceiling=link.backoff_ceiling,
+            on_disconnect=lambda code, reason: hooks.lost(lambda guild_id: True),
         )
 
     @property
@@ -586,11 +623,12 @@ class RcordBot:
     def voice_connections(self) -> list[VoiceConnection]:
         return list(self._voice.values())
 
-    def _voice_driver(self) -> VoiceDriver:
-        async def send_state(guild_id: str, channel_id: str | None, self_mute: bool, self_deaf: bool) -> bool:
+    def _voice_driver(self, guild_id: str) -> VoiceDriver:
+        async def send_state(target: str, channel_id: str | None, self_mute: bool, self_deaf: bool) -> bool:
             return await self._gateway.send(
                 Opcode.VOICE_STATE_UPDATE,
-                {"guild_id": guild_id, "channel_id": channel_id, "self_mute": self_mute, "self_deaf": self_deaf},
+                {"guild_id": target, "channel_id": channel_id, "self_mute": self_mute, "self_deaf": self_deaf},
+                target,
             )
 
         async def open_session(update: VoiceServerUpdate) -> VoiceSession:
@@ -600,7 +638,7 @@ class RcordBot:
             if self._voice.get(connection.guild_id) is connection:
                 del self._voice[connection.guild_id]
 
-        return VoiceDriver(self.log, send_state, open_session, lambda: self._gateway.connected, forget)
+        return VoiceDriver(self.log, send_state, open_session, lambda: self._gateway.connected_for(guild_id), forget)
 
     async def join_voice(
         self,
@@ -613,7 +651,7 @@ class RcordBot:
         auto_reconnect: bool = True,
         max_reconnects: int = 3,
     ) -> VoiceConnection:
-        if not self._gateway.connected:
+        if not self._gateway.connected_for(guild_id):
             raise VoiceError("the gateway is not connected")
         existing = self._voice.get(guild_id)
         if existing is not None and existing.status not in ("destroyed", "disconnected"):
@@ -621,7 +659,7 @@ class RcordBot:
         connection = VoiceConnection(
             guild_id,
             channel_id,
-            self._voice_driver(),
+            self._voice_driver(guild_id),
             self_mute=self_mute,
             self_deaf=self_deaf,
             timeout=timeout,
@@ -638,7 +676,7 @@ class RcordBot:
         connection = self._voice.get(guild_id)
         if connection is not None:
             return await connection.disconnect()
-        return await self._gateway.send(Opcode.VOICE_STATE_UPDATE, {"guild_id": guild_id, "channel_id": None, "self_mute": False, "self_deaf": False})
+        return await self._gateway.send(Opcode.VOICE_STATE_UPDATE, {"guild_id": guild_id, "channel_id": None, "self_mute": False, "self_deaf": False}, guild_id)
 
     def _spawn(self, work: Awaitable[object], label: str) -> None:
         async def guarded() -> None:
@@ -659,9 +697,15 @@ class RcordBot:
 
         self._spawn(run(), f"listener for {event}")
 
-    def _gateway_dropped(self, code: int, reason: str) -> None:
-        for connection in self._voice.values():
-            connection.gateway_lost()
+    def _voice_lost(self, covers: GuildFilter) -> None:
+        for connection in list(self._voice.values()):
+            if covers(connection.guild_id):
+                connection.gateway_lost()
+
+    def _voice_restored(self, covers: GuildFilter) -> None:
+        for connection in list(self._voice.values()):
+            if covers(connection.guild_id):
+                self._spawn(connection.gateway_restored(), "voice reconnection")
 
     def _voice_event(self, event: str, data: Any) -> None:
         if event == "VOICE_SERVER_UPDATE":
@@ -693,25 +737,35 @@ class RcordBot:
                 if removed is not None:
                     removed.observe_removal()
 
+    def _identity(self, ready: ReadyPayload) -> None:
+        self.user = ready["user"]
+        application = ready.get("application")
+        self.application_id = None if application is None else application["id"]
+        self.intents = 0 if application is None else application["intents"]
+        self.cache.reset(ready)
+
+    def _emit(self, event: str, value: Any) -> None:
+        for listener in list(self._listeners.get(event, [])):
+            self._call(listener, value, event)
+
+    def _announce(self, ready: ReadyPayload) -> None:
+        self.log.info("connected as %s", ready["user"]["username"])
+        self._emit("READY", ready)
+        self._spawn(self._after_ready(), "command synchronisation")
+
     def _dispatch(self, event: str, data: Any) -> None:
         value: Any = data
         if event == "READY":
             ready = cast("ReadyPayload", data)
-            self.user = ready["user"]
-            application = ready.get("application")
-            self.application_id = None if application is None else application["id"]
-            self.intents = 0 if application is None else application["intents"]
-            self.cache.reset(ready)
-            self.log.info("connected as %s", self.user["username"])
+            self._identity(ready)
+            self.log.info("connected as %s", ready["user"]["username"])
             self._spawn(self._restore_presence(), "presence restoration")
             if self._ready_once:
-                for connection in self._voice.values():
-                    self._spawn(connection.gateway_restored(), "voice reconnection")
+                self._voice_restored(lambda guild_id: True)
             self._ready_once = True
         elif event == "RESUMED":
             self._spawn(self._restore_presence(), "presence restoration")
-            for connection in self._voice.values():
-                self._spawn(connection.gateway_restored(), "voice reconnection")
+            self._voice_restored(lambda guild_id: True)
         else:
             self.cache.apply(event, data)
         if event == "GUILD_DELETE" and isinstance(data, Mapping):
@@ -737,8 +791,7 @@ class RcordBot:
                 self._spawn(self.commands.dispatch(interaction, self.log), "interaction routing")
                 return
             value = interaction
-        for listener in list(self._listeners.get(event, [])):
-            self._call(listener, value, event)
+        self._emit(event, value)
         if event == "READY":
             self._spawn(self._after_ready(), "command synchronisation")
 

@@ -717,6 +717,57 @@ async def reserve(interaction: Interaction) -> None:
 
 await bot.send_message(channel_id, components=[menu], files=[pizza, dessert, recipe])`,
   },
+  {
+    id: "shards",
+    since: "0.5",
+    title: "Plusieurs connexions : AutoShardedClient",
+    hint: "Pour un robot présent sur beaucoup de serveurs : le client demande à l'instance combien de parts (shards) ouvrir, les démarre deux par deux toutes les 5 secondes et range chaque serveur sur la sienne. Une part coupée reprend seule ; une part refusée n'arrête pas les autres ; un jeton révoqué arrête tout et le dit une fois. READY arrive une seule fois, avec tous les serveurs. Sous 1 000 serveurs, RcordBot suffit.",
+    functions: ["AutoShardedClient", "shards", "shardOf", "SHARD_READY", "SHARD_DISCONNECT", "SHARD_ERROR"],
+    ts: `const sharded = new AutoShardedClient({ token, baseUrl });
+sharded.on("SHARD_READY", ({ shard, ready }) => console.log(\`part \${shard[0]} prête : \${ready.guilds.length} serveur(s)\`));
+sharded.on("SHARD_DISCONNECT", ({ shard, reason }) => console.log(\`part \${shard[0]} coupée, elle reprend seule : \${reason}\`));
+sharded.on("SHARD_ERROR", ({ shard, error }) => console.log(\`part \${shard[0]} arrêtée, les autres continuent : \${error.message}\`));
+sharded.onFatal((error) => console.log(\`robot arrêté : \${error.message}\`));
+await sharded.start();
+for (const { id, status, latencyMs } of sharded.shards) {
+  console.log(\`part \${id} : \${status}, \${latencyMs ?? "?"} ms\`);
+}
+console.log(\`serveur \${guildId} : part \${sharded.shardOf(guildId)} sur \${sharded.shardCount}\`);
+sharded.stop();`,
+    python: `sharded = AutoShardedClient(token, base_url)
+sharded.add_listener("SHARD_READY", lambda event: print(f"part {event['shard'][0]} prête : {len(event['ready']['guilds'])} serveur(s)"))
+sharded.add_listener("SHARD_DISCONNECT", lambda event: print(f"part {event['shard'][0]} coupée, elle reprend seule : {event['reason']}"))
+sharded.add_listener("SHARD_ERROR", lambda event: print(f"part {event['shard'][0]} arrêtée, les autres continuent : {event['error']}"))
+sharded.on_fatal(lambda error: print(f"robot arrêté : {error}"))
+running = asyncio.create_task(sharded.start())
+await sharded.wait_until_ready()
+for shard in sharded.shards:
+    print(f"part {shard.id} : {shard.status}, {shard.latency or '?'} s")
+print(f"serveur {guild_id} : part {sharded.shard_of(guild_id)} sur {sharded.shard_count}")
+sharded.stop()
+await running`,
+  },
+  {
+    id: "shards-split",
+    since: "0.5",
+    title: "Un robot réparti entre deux programmes",
+    hint: "ShardedBotClient n'ouvre que les parts demandées. Tous les programmes donnent le même nombre de parts : un autre nombre est refusé (4017) tant que les anciennes connexions vivent. shardIndex (shard_index en Python) dit quelle part reçoit un serveur ; les messages privés et les commandes personnelles arrivent sur la part 0.",
+    functions: ["ShardedBotClient", "shardIndex"],
+    ts: `const programA = new ShardedBotClient({ token, baseUrl, shardCount: 2, shardIds: [0] });
+const programB = new ShardedBotClient({ token, baseUrl, shardCount: 2, shardIds: [1] });
+await Promise.all([programA.start(), programB.start()]);
+console.log(\`serveur \${guildId} : programme \${shardIndex(guildId, 2) === 0 ? "A" : "B"}\`);
+programA.stop();
+programB.stop();`,
+    python: `program_a = ShardedBotClient(token, base_url, shard_count=2, shard_ids=[0])
+program_b = ShardedBotClient(token, base_url, shard_count=2, shard_ids=[1])
+running = asyncio.gather(program_a.start(), program_b.start())
+await asyncio.gather(program_a.wait_until_ready(), program_b.wait_until_ready())
+print(f"serveur {guild_id} : programme {'A' if shard_index(guild_id, 2) == 0 else 'B'}")
+program_a.stop()
+program_b.stop()
+await running`,
+  },
 ];
 
 export function sdkExample(id: string, language: DocLanguage): string {
@@ -789,10 +840,32 @@ export const MIGRATION_04_STEPS: readonly MigrationStep[] = [
   },
 ];
 
+export const MIGRATION_05_STEPS: readonly MigrationStep[] = [
+  {
+    title: "Passer à plusieurs connexions",
+    detail: "Seule la classe change : commandes, cogs, cache et voix restent les mêmes. READY arrive une fois, quand toutes les parts sont prêtes ; SHARD_READY arrive pour chacune. sessionId (session_id) reste vide, et latencyMs (latency) devient une moyenne.",
+    before: { ts: `const bot = new RcordBot({ token, baseUrl });`, python: `bot = RcordBot(token, base_url)` },
+    after: { ts: `const bot = new AutoShardedClient({ token, baseUrl });`, python: `bot = AutoShardedClient(token, base_url)` },
+  },
+  {
+    title: "Une mémoire par programme",
+    detail: "Un compteur gardé dans une variable ne voit que les serveurs des parts de ce programme. Avec ShardedBotClient réparti entre deux machines, rangez ce qui est commun dans une base.",
+    before: { ts: ``, python: `` },
+    after: { ts: ``, python: `` },
+  },
+  {
+    title: "Un robot à une seule connexion ne change rien",
+    detail: "RcordBot n'envoie pas de part et garde ses règles : deux sessions ouvertes au plus. Tant qu'une connexion avec part vit, une connexion sans part est refusée (4014), et l'inverse aussi (4017) : arrêtez l'ancien programme avant de changer de classe.",
+    before: { ts: ``, python: `` },
+    after: { ts: ``, python: `` },
+  },
+];
+
 export const SDK_FEATURES: readonly DocRow[] = [
   { name: "Débit REST", detail: "20 requêtes par 10 secondes et par robot, tenues d'avance par une fenêtre glissante ; un 429 met toutes les requêtes en pause le temps annoncé (retry_after ou Retry-After), puis réessaie. Une réponse d'interaction passe en priorité." },
   { name: "Erreurs", detail: "Une exception typée par refus (ForbiddenError, NotFoundError, DmBlockedError, OverwriteRoleAboveError, EphemeralFilesError…, toutes filles de RcordApiError) avec statut, code rcord, nom du code et explication ; InteractionExpiredError avant tout envoi hors délai ; RcordNetworkError (coupure ou délai dépassé, 15 s par défaut) ; lectures, PUT, PATCH et DELETE réessayés sur 502, 503, 504 et coupure, jamais un POST." },
   { name: "Gateway", detail: "Battement au rythme de Hello, connexion zombie détectée, Resume après coupure, attente exponentielle de 0,5 à 60 s avec gigue, retry_after de 4013 respecté, arrêt net sur 4014 ou jeton refusé ; latence du battement exposée." },
+  { name: "Plusieurs connexions", detail: "AutoShardedClient et ShardedBotClient : démarrage cadencé par l'instance, reprise de chaque part à son tour, latence par part (latencies), cache vidé pour une seule part quand elle repart de zéro, voix et présence envoyées par la bonne part. Démarrages restants trop faibles : erreur claire avec le délai, avant toute connexion." },
   { name: "Transport", detail: "Le jeton ne part qu'en https:// et wss://, ou vers la boucle locale (localhost, 127.0.0.0/8, [::1]) ; une adresse http:// vers une autre machine est refusée à la construction du client, sauf allowInsecure / allow_insecure explicite. Aucune redirection suivie, jeton de webhook masqué dans les erreurs, identifiants et segments . ou .. refusés avant l'envoi." },
   { name: "Cache", detail: "Guildes, salons, rôles et membres en LRU bornés, tenus par les événements du gateway, vidés à chaque READY, relus en REST s'ils manquent ; désactivable (cache: false)." },
   { name: "Cogs et routeur", detail: "Commandes slash et sous-commandes, menus contextuels USER et MESSAGE (5 de chaque par portée), autocomplétion, boutons et menus par préfixe de custom_id (le plus long gagne), modales, événements, délais par membre, réponse différée automatique (autoDefer) et message d'erreur éphémère automatique." },
@@ -804,6 +877,7 @@ export const SDK_FEATURES: readonly DocRow[] = [
 
 export const REST_ROUTES: readonly DocRoute[] = [
   { method: "GET", path: "/users/me", who: "Robot", summary: "Le compte du robot." },
+  { method: "GET", path: "/gateway/bot", who: "Robot", summary: "{ url, shards, session_start_limit: { total, remaining, reset_after, max_concurrency } } : le nombre de parts conseillé (une par tranche de 1 000 serveurs) et les démarrages restants, reset_after en millisecondes. 403 pour une personne." },
   { method: "GET", path: "/guilds", who: "Robot", summary: "Les serveurs où le robot est installé." },
   { method: "GET", path: "/guilds/{id}/channels", who: "Robot", summary: "Les salons visibles par le robot." },
   { method: "GET", path: "/guilds/{id}/members", who: "Robot", summary: "Les membres du serveur." },
@@ -851,8 +925,8 @@ export const REST_ROUTES: readonly DocRoute[] = [
 export const GATEWAY_OPCODES: readonly DocRow[] = [
   { name: "0 Dispatch", detail: "Événement serveur → client (READY, MESSAGE_CREATE, INTERACTION_CREATE…), avec son numéro de séquence s." },
   { name: "1 Heartbeat", detail: "Battement envoyé toutes les heartbeat_interval ms avec la dernière séquence ; deux intervalles manqués ferment en 4009." },
-  { name: "2 Identify", detail: "{ token: \"Bot <jeton>\", intents } dans les 10 secondes qui suivent Hello." },
-  { name: "4 Voice State Update", detail: "{ guild_id, channel_id, self_mute, self_deaf } : rejoindre, changer de salon ou quitter (channel_id: null) ; réponse VOICE_SERVER_UPDATE ou VOICE_STATE_REFUSED." },
+  { name: "2 Identify", detail: "{ token: \"Bot <jeton>\", intents, shard? } dans les 10 secondes qui suivent Hello. shard: [numéro, nombre] ouvre une part : elle reçoit les serveurs où (guild_id >> 22) % nombre vaut son numéro, et la part 0 reçoit aussi les messages privés et les commandes personnelles. 64 parts au plus par défaut." },
+  { name: "4 Voice State Update", detail: "{ guild_id, channel_id, self_mute, self_deaf } : rejoindre, changer de salon ou quitter (channel_id: null) ; réponse VOICE_SERVER_UPDATE ou VOICE_STATE_REFUSED. Avec des parts, sur la connexion du serveur visé (40203 sinon)." },
   { name: "6 Resume", detail: "{ token, session_id, seq } : rejoue les événements manqués pendant 120 secondes." },
   { name: "7 Reconnect", detail: "Le serveur va fermer : rouvrir puis reprendre (Resume)." },
   { name: "9 Invalid Session", detail: "Jeton refusé ou reprise impossible : refaire Identify, ou s'arrêter si le jeton est révoqué." },
@@ -865,7 +939,10 @@ export const CLOSE_CODES: readonly DocRow[] = [
   { name: "4009", detail: "Battements manqués : rouvrir et reprendre." },
   { name: "4010", detail: "Session en retard ou reprise ailleurs : rouvrir et reprendre." },
   { name: "4013", detail: "Identify trop rapprochés : attendre retry_after secondes (raison de la fermeture)." },
-  { name: "4014", detail: "Deux sessions déjà ouvertes pour ce robot (seize sockets pour un compte humain) : ne pas réessayer en boucle." },
+  { name: "4014", detail: "Deux sessions déjà ouvertes pour ce robot (seize sockets pour un compte humain), ou robot déjà connecté avec des parts : ne pas réessayer en boucle." },
+  { name: "4015", detail: "Part refusée : numéro ou nombre hors limites, ou réglage que rcord ne suit pas. La raison dit lequel ; ne pas réessayer sans le corriger." },
+  { name: "4016", detail: "Une autre connexion a pris cette part : s'arrêter, elle reçoit la suite sans perte." },
+  { name: "4017", detail: "Ce robot est encore connecté avec un autre nombre de parts, ou sans part : fermer ces connexions, puis réessayer après retry_after secondes." },
 ];
 
 export const EMBED_FIELDS: readonly DocRow[] = [

@@ -126,6 +126,10 @@ Raccourcis du robot : `sendMessage`, `editMessage`, `openDm` et `sendDm` (texte 
 
 `bot.on("MESSAGE_CREATE", (message) => …)` est typé par `GatewayEvents` ; `once`, `off`, `waitFor(event, predicate, timeoutMs)`. `setPresence({ status, activities, custom_status, activities_in_guilds })` envoie l'opcode 3, renvoyé de lui-même après `READY` et `RESUMED`. Battement au rythme de `Hello`, connexion zombie détectée, `Resume` après `4009`, `4010`, `4008`, `Reconnect` ou coupure, attente exponentielle de 0,5 à 60 s avec gigue, `retry_after` de `4013` respecté, arrêt sur `4014` ou jeton refusé (`onFatal`). `bot.latencyMs` donne la latence du battement.
 
+### Plusieurs connexions (0.5)
+
+`new AutoShardedClient({ token, baseUrl })` remplace `RcordBot` pour un robot présent sur beaucoup de serveurs : il demande à l'instance le nombre de parts, les démarre à sa cadence et range chaque serveur sur la sienne. `new ShardedBotClient({ token, baseUrl, shardCount: 4, shardIds: [0, 1] })` n'ouvre que les parts demandées, pour répartir un robot entre plusieurs programmes. `SHARD_READY`, `SHARD_RESUMED`, `SHARD_DISCONNECT` et `SHARD_ERROR` suivent chaque part ; `READY` arrive une fois, quand toutes sont prêtes. `bot.shards`, `bot.latencies` et `bot.shardOf(guildId)` donnent l'état. Une part en échec n'arrête pas les autres ; un jeton révoqué arrête tout et le dit une fois (`onFatal`).
+
 ## Voix
 
 ```ts

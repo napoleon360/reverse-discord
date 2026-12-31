@@ -7,6 +7,7 @@
     EMBED_FIELDS,
     GATEWAY_OPCODES,
     MIGRATION_04_STEPS,
+    MIGRATION_05_STEPS,
     MIGRATION_STEPS,
     QUICKSTART_STEPS,
     REST_ROUTES,
@@ -138,10 +139,16 @@
   <section class="block" data-testid="docs-sdk05">
     <h3>Nouveautés du SDK 0.5</h3>
     <p class="ui-hint">
-      Composants v2 : un message entier mis en page, avec textes, images, fichiers et boutons. L'extrait est exécuté tel quel par les
-      tests du dépôt. Un robot 0.4 continue de fonctionner sans changement.
+      Composants v2 : un message entier mis en page, avec textes, images, fichiers et boutons. Plusieurs connexions : un grand robot
+      répartit ses serveurs entre des parts (shards). Chaque extrait est exécuté tel quel par les tests du dépôt. Un robot 0.4 continue
+      de fonctionner sans changement.
     </p>
     {@render exampleList(SDK_EXAMPLES.filter((example) => example.since === "0.5"))}
+  </section>
+  <section class="block" data-testid="docs-migration-05">
+    <h3>Passer de la 0.4 à la 0.5</h3>
+    <p class="ui-hint">Rien n'est à changer dans un robot 0.4. Voici ce qui compte si vous passez à plusieurs connexions.</p>
+    {@render migrationList(MIGRATION_05_STEPS, "docs-migration-05", "0.4", "0.5")}
   </section>
   <section class="block" data-testid="docs-sdk04">
     <h3>Nouveautés du SDK 0.4</h3>

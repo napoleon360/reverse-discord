@@ -1,4 +1,5 @@
 import { ALL_PERMISSIONS, Intents } from "./constants.ts";
+import { shardIndex } from "./gateway.ts";
 import { channelPermissions, layeredOverwrites } from "./permissions.ts";
 import type { RcordApi } from "./routes.ts";
 import type {
@@ -13,6 +14,7 @@ import type {
   ReadyPayload,
   Role,
   RoleDeletePayload,
+  ShardId,
   Snowflake,
   VoiceState,
 } from "./types.ts";
@@ -160,8 +162,26 @@ export class BotCache {
     this.#roleLists.clear();
   }
 
+  #forgetShard(shard: ShardId): void {
+    const guilds = new Set([
+      ...this.guilds.keys(),
+      ...this.channels.values().map((channel) => channel.guild_id),
+      ...this.roles.values().map((role) => role.guild_id),
+      ...[...this.#members.keys(), ...this.voiceStates.keys()].map((key) => key.slice(0, key.indexOf(":"))),
+    ]);
+    for (const guildId of guilds) {
+      if (shardIndex(guildId, shard[1]) === shard[0]) {
+        this.#dropGuild(guildId);
+      }
+    }
+  }
+
   reset(ready: ReadyPayload): void {
-    this.clear();
+    if (ready.shard === undefined) {
+      this.clear();
+    } else {
+      this.#forgetShard(ready.shard);
+    }
     this.#trustMembers = ((ready.application?.intents ?? 0) & Intents.GUILD_MEMBERS) !== 0;
     if (!this.enabled) {
       return;

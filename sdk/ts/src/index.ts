@@ -95,8 +95,20 @@ export type {
   PkcePair,
   SignInStart,
 } from "./oauth.ts";
-export { GatewayConnection, backoffDelay, closeDecision } from "./gateway.ts";
-export type { BackoffOptions, CloseDecision, GatewayOptions, SocketFactory } from "./gateway.ts";
+export { GatewayConnection, IdentifyGate, backoffDelay, closeDecision, shardIndex } from "./gateway.ts";
+export type {
+  BackoffOptions,
+  CloseDecision,
+  GatewayHooks,
+  GatewayLink,
+  GatewayOptions,
+  GuildFilter,
+  LinkFactory,
+  LinkOptions,
+  SocketFactory,
+} from "./gateway.ts";
+export { AutoShardedClient, ShardedBotClient } from "./sharding.ts";
+export type { AutoShardedOptions, ShardInfo, ShardStatus, ShardedBotOptions } from "./sharding.ts";
 export { RestClient, SlidingWindow, announcedWaitMs, auditReasonHeader, retryDelayMs, sleep } from "./rest.ts";
 export type { FetchLike, QueryValue, RateLimitEvent, RateLimitOptions, RequestOptions, RestOptions } from "./rest.ts";
 export {

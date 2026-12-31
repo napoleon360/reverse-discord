@@ -16,6 +16,7 @@ use rcord_proto::gateway::{
     VOICE_STATE_UPDATE, VOICE_WHISPER_UPDATE,
 };
 use rcord_proto::ids::{ChannelId, GuildId, SessionId, UserId};
+use rcord_proto::sharding::Shard;
 use rcord_proto::social::{VoiceSpeakingEvent, VOICE_SPEAKING};
 use rcord_proto::stage::StageRole;
 use rcord_proto::voice::{
@@ -1709,6 +1710,14 @@ impl VoiceRegistry {
         self.quit(user_id, End::Cut, |_| true)
     }
 
+    pub fn leave_shard(&self, user_id: UserId, shard: Shard) -> Vec<VoiceState> {
+        self.quit(user_id, End::Over, |target| in_shard(target, shard))
+    }
+
+    pub fn cut_off_shard(&self, user_id: UserId, shard: Shard) -> Vec<VoiceState> {
+        self.quit(user_id, End::Cut, |target| in_shard(target, shard))
+    }
+
     fn quit(
         &self,
         user_id: UserId,
@@ -2801,6 +2810,22 @@ pub fn cut_off(state: &AppState, user_id: UserId) -> bool {
     all_left(state, user_id, &left)
 }
 
+pub fn leave_shard(state: &AppState, user_id: UserId, shard: Shard) -> bool {
+    let left = state.voice.leave_shard(user_id, shard);
+    all_left(state, user_id, &left)
+}
+
+pub fn cut_off_shard(state: &AppState, user_id: UserId, shard: Shard) -> bool {
+    let left = state.voice.cut_off_shard(user_id, shard);
+    all_left(state, user_id, &left)
+}
+
+fn in_shard(target: VoiceTarget, shard: Shard) -> bool {
+    target
+        .guild_id()
+        .is_some_and(|guild_id| shard.covers(guild_id))
+}
+
 fn all_left(state: &AppState, user_id: UserId, left: &[VoiceState]) -> bool {
     settle_vacated(state);
     for previous in left {
@@ -2940,7 +2965,8 @@ pub async fn sweep_orphans(state: AppState) {
             Duration::from_secs(rcord_proto::bot_voice::BOT_VOICE_TICKET_TTL_SECS),
         );
         for (bot_user_id, guild_id) in silent {
-            if !state.bot_voice.is_expected(bot_user_id, guild_id, now) {
+            let unreached = !state.bots.reaches(bot_user_id, Some(guild_id));
+            if unreached || !state.bot_voice.is_expected(bot_user_id, guild_id, now) {
                 leave_guild_member(&state, guild_id, bot_user_id);
             }
         }

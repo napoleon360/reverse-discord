@@ -86,6 +86,9 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     state
         .voice
         .set_bot_cap(crate::gateway::bot_voice::cap_from_env()?);
+    state
+        .bots
+        .set_max_shards(crate::gateway::shards::max_shards_from_env()?);
     if let Some(provider) = state.gifs.name() {
         info!(
             provider,
@@ -426,6 +429,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::activity_stats::routes())
         .merge(api::app_media::routes())
         .merge(api::applications::routes())
+        .merge(api::gateway_bot::routes())
         .merge(api::oauth2::routes())
         .merge(crate::official_bot::routes())
         .merge(api::interactions::routes())

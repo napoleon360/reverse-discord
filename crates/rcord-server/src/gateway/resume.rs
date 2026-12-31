@@ -1,5 +1,7 @@
+use rcord_proto::application::Intents;
 use rcord_proto::gateway::GatewayFrame;
 use rcord_proto::ids::UserId;
+use rcord_proto::sharding::Shard;
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
@@ -15,6 +17,13 @@ const NODE_BYTES: usize = 32;
 const RESUME_WINDOW: Duration = Duration::from_secs(120);
 const MAX_SESSIONS_PER_USER: usize = 8;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lane {
+    pub shard: Shard,
+    pub requested: Intents,
+    pub owner_id: UserId,
+}
+
 pub struct SessionReplay {
     pub user_id: UserId,
     pub seq: u64,
@@ -25,6 +34,7 @@ pub struct SessionReplay {
     outbound: Option<mpsc::Sender<GatewayFrame>>,
     detached_at: Option<Instant>,
     gapped: bool,
+    lane: Option<Lane>,
 }
 
 pub struct SessionLink {
@@ -83,14 +93,14 @@ fn sessions() -> MutexGuard<'static, HashMap<String, SessionReplay>> {
 fn evict_stale(table: &mut HashMap<String, SessionReplay>, user_id: UserId) {
     let owned = table
         .values()
-        .filter(|session| session.user_id == user_id)
+        .filter(|session| session.user_id == user_id && session.lane.is_none())
         .count();
     if owned < MAX_SESSIONS_PER_USER {
         return;
     }
     let mut detached: Vec<(Instant, String)> = table
         .iter()
-        .filter(|(_, session)| session.user_id == user_id)
+        .filter(|(_, session)| session.user_id == user_id && session.lane.is_none())
         .filter_map(|(id, session)| session.detached_at.map(|at| (at, id.clone())))
         .collect();
     detached.sort();
@@ -99,10 +109,48 @@ fn evict_stale(table: &mut HashMap<String, SessionReplay>, user_id: UserId) {
     }
 }
 
+fn evict_lanes(table: &mut HashMap<String, SessionReplay>, owner_id: UserId, most: usize) {
+    let owned =
+        |session: &SessionReplay| session.lane.is_some_and(|lane| lane.owner_id == owner_id);
+    let held = table.values().filter(|session| owned(session)).count();
+    if held < most {
+        return;
+    }
+    let mut detached: Vec<(Instant, String)> = table
+        .iter()
+        .filter(|(_, session)| owned(session))
+        .filter_map(|(id, session)| session.detached_at.map(|at| (at, id.clone())))
+        .collect();
+    detached.sort();
+    for (_, id) in detached.into_iter().take(held + 1 - most) {
+        table.remove(&id);
+    }
+}
+
 pub fn open(session_id: &str, user_id: UserId) -> SessionLink {
+    opened(session_id, user_id, None)
+}
+
+pub fn open_shard(
+    session_id: &str,
+    user_id: UserId,
+    lane: Lane,
+    most_per_owner: usize,
+) -> SessionLink {
+    let shard = lane.shard;
+    drop_detached(user_id, |other| {
+        other.is_none_or(|other| other.count != shard.count || other.id == shard.id)
+    });
+    evict_lanes(&mut sessions(), lane.owner_id, most_per_owner);
+    opened(session_id, user_id, Some(lane))
+}
+
+fn opened(session_id: &str, user_id: UserId, lane: Option<Lane>) -> SessionLink {
     let (outbound, inbox) = mpsc::channel(OUTBOUND_CAPACITY);
     let mut table = sessions();
-    evict_stale(&mut table, user_id);
+    if lane.is_none() {
+        evict_stale(&mut table, user_id);
+    }
     table.insert(
         session_id.to_string(),
         SessionReplay {
@@ -115,6 +163,7 @@ pub fn open(session_id: &str, user_id: UserId) -> SessionLink {
             outbound: Some(outbound),
             detached_at: None,
             gapped: false,
+            lane,
         },
     );
     SessionLink {
@@ -189,6 +238,21 @@ pub fn attach(session_id: &str, user_id: UserId, after_seq: u64) -> Option<Sessi
         missed,
         fresh: false,
     })
+}
+
+pub fn lane_of(session_id: &str, user_id: UserId) -> Option<Lane> {
+    sessions()
+        .get(session_id)
+        .filter(|session| session.user_id == user_id)
+        .and_then(|session| session.lane)
+}
+
+pub fn drop_detached(user_id: UserId, stale: impl Fn(Option<Shard>) -> bool) {
+    sessions().retain(|_, session| {
+        session.user_id != user_id
+            || session.detached_at.is_none()
+            || !stale(session.lane.map(|lane| lane.shard))
+    });
 }
 
 pub fn interrupt(session_id: &str) {
@@ -390,5 +454,50 @@ mod tests {
             Some(1)
         );
         close("resume-test-epoch");
+    }
+
+    fn lane(id: u32, count: u32, owner: u64) -> Lane {
+        Lane {
+            shard: Shard { id, count },
+            requested: Intents::all(),
+            owner_id: UserId::from_u64(owner),
+        }
+    }
+
+    #[test]
+    fn a_new_shard_ends_the_sleeping_sessions_it_replaces_and_no_other() {
+        let bot = UserId::from_u64(41_101);
+        let sleep = |id: &str, link: SessionLink| detach(id, link.epoch);
+        sleep("lane-0", open_shard("lane-0", bot, lane(0, 2, 41_100), 8));
+        sleep("lane-1", open_shard("lane-1", bot, lane(1, 2, 41_100), 8));
+        assert!(sweep("lane-0") && sweep("lane-1"));
+        let awake = open_shard("lane-0-bis", bot, lane(0, 2, 41_100), 8);
+        assert!(!sweep("lane-0"));
+        assert!(sweep("lane-1"));
+        assert_eq!(lane_of("lane-1", bot), Some(lane(1, 2, 41_100)));
+        assert_eq!(lane_of("lane-1", UserId::from_u64(1)), None);
+        open_shard("lane-3", bot, lane(2, 3, 41_100), 8);
+        assert!(!sweep("lane-1"), "another number of shards ends the rest");
+        assert!(sweep("lane-0-bis"), "a session in use is left alone");
+        drop(awake);
+        for id in ["lane-0-bis", "lane-3"] {
+            close(id);
+        }
+    }
+
+    #[test]
+    fn an_owner_keeps_a_bounded_number_of_sleeping_shards() {
+        let owner = 41_200;
+        for application in 0..6_u64 {
+            let bot = UserId::from_u64(41_201 + application);
+            let id = format!("owned-{application}");
+            let link = open_shard(&id, bot, lane(0, 1, owner), 4);
+            detach(&id, link.epoch);
+        }
+        let kept: Vec<bool> = (0..6).map(|n| sweep(&format!("owned-{n}"))).collect();
+        assert_eq!(kept, [false, false, true, true, true, true]);
+        for application in 2..6 {
+            close(&format!("owned-{application}"));
+        }
     }
 }

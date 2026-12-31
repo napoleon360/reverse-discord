@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MIGRATION_04_STEPS, MIGRATION_STEPS, REST_ROUTES, SDK_EXAMPLES, SDK_FEATURES, sdkExample } from "../src/lib/devDocs.ts";
+import { CLOSE_CODES, GATEWAY_OPCODES, MIGRATION_04_STEPS, MIGRATION_05_STEPS, MIGRATION_STEPS, REST_ROUTES, SDK_EXAMPLES, SDK_FEATURES, sdkExample } from "../src/lib/devDocs.ts";
 
 test("every SDK 0.3 function has a short example in TypeScript and in Python", () => {
   assert.deepEqual(
     SDK_EXAMPLES.map((example) => example.id),
-    ["context-menu", "defer", "expired", "files", "reply-files", "dm", "permissions", "timeout", "audit-log", "voice-guilds", "bulk-delete", "voice-channels", "errors", "helpers", "personal-app", "sign-in", "layout"],
+    ["context-menu", "defer", "expired", "files", "reply-files", "dm", "permissions", "timeout", "audit-log", "voice-guilds", "bulk-delete", "voice-channels", "errors", "helpers", "personal-app", "sign-in", "layout", "shards", "shards-split"],
   );
   for (const example of SDK_EXAMPLES) {
     assert.ok(example.title !== "" && example.hint !== "", example.id);
@@ -55,6 +55,23 @@ test("the 0.3 to 0.4 migration guide and the two new examples say what an applic
   assert.ok(REST_ROUTES.some((route) => route.summary.includes("window.opener")));
   assert.match(SDK_FEATURES.find((row) => row.name === "Applications personnelles")?.detail ?? "", /Ni historique, ni membres/);
   assert.match(SDK_FEATURES.find((row) => row.name === "OAuth 2.0")?.detail ?? "", /plain est refusé/);
+});
+
+test("the 0.4 to 0.5 guide and the docs of several connections name the route, the shard and the close codes", () => {
+  assert.ok(MIGRATION_05_STEPS.length >= 3);
+  for (const step of MIGRATION_05_STEPS) {
+    assert.ok(step.title !== "" && step.detail !== "");
+    for (const language of ["ts", "python"] as const) {
+      assert.equal(step.before[language] === "", step.after[language] === "", `${step.title} ${language}`);
+    }
+  }
+  assert.deepEqual(
+    SDK_EXAMPLES.filter((example) => example.since === "0.5").map((example) => example.id),
+    ["layout", "shards", "shards-split"],
+  );
+  assert.ok(REST_ROUTES.some((route) => route.path === "/gateway/bot" && route.who === "Robot"));
+  assert.match(GATEWAY_OPCODES.find((row) => row.name === "2 Identify")?.detail ?? "", /guild_id >> 22/);
+  assert.match(CLOSE_CODES.find((row) => row.name === "4017")?.detail ?? "", /retry_after/);
 });
 
 test("the developer docs list the J50a routes and the 0.3 behaviours", () => {

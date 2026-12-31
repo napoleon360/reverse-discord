@@ -178,6 +178,7 @@ class ErrorCodes:
     LAYOUT_INVALID = 40200
     LAYOUT_MEDIA_REFUSED = 40201
     LAYOUT_LOCKED = 40202
+    WRONG_SHARD = 40203
     INTERNAL = 50000
     UNAVAILABLE = 50003
     HASHING_BUSY = 50004
@@ -361,6 +362,7 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     40200: "these IS_COMPONENTS_V2 components are not valid: the message says which limit is passed",
     40201: "a component media must be attachment://name of a file of this message, or a media address given by this server",
     40202: "a message sent with IS_COMPONENTS_V2 keeps this flag: edit it with components only",
+    40203: "this server belongs to another shard: send opcode 4 on the connection of that shard",
     50000: "the server failed: see its logs",
     50003: "the service is unavailable: retry later",
     50004: "authentication is busy: retry in a few seconds",

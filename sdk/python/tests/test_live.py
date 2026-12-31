@@ -504,6 +504,7 @@ class LiveP2PTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(None if cached_guild is None else cached_guild["name"], "Balayage Python")
             self.assertTrue(bot.cache.tracks_members)
             self.assertEqual((await api.me())["id"], app["bot_id"])
+            self.assertEqual((await api.gateway_bot())["shards"], 1)
             with self.assertRaises(ForbiddenError):
                 await api.official_ai()
             self.assertTrue(any(entry["id"] == gid for entry in await api.guilds()))

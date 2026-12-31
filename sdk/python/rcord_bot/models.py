@@ -639,6 +639,20 @@ class ReadyPayload(TypedDict):
     channels: NotRequired[list[Channel]]
     voice_states: NotRequired[list[VoiceState]]
     application: NotRequired[ApplicationInfo]
+    shard: NotRequired[list[int]]
+
+
+class SessionStartLimit(TypedDict):
+    total: int
+    remaining: int
+    reset_after: int
+    max_concurrency: int
+
+
+class GatewayBot(TypedDict):
+    url: str
+    shards: int
+    session_start_limit: SessionStartLimit
 
 
 class GuildCreatePayload(TypedDict):

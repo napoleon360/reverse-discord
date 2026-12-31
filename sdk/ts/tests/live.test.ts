@@ -252,6 +252,7 @@ async function sweep(harness: Harness, cast: Cast): Promise<void> {
     assert.equal(bot.cache.getChannel(guild.text)?.kind, "text");
     assert.equal(bot.cache.tracksMembers, true);
     assert.equal((await api.me()).id, app.botId);
+    assert.equal((await api.gatewayBot()).shards, 1);
     assert.ok((await api.guilds()).some((entry) => entry.id === guild.id));
     assert.equal((await api.guild(guild.id)).owner_id, owner.id);
     assert.ok((await api.members(guild.id)).some((member) => member.id === alice.id));

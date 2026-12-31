@@ -2402,3 +2402,22 @@ Médias : `attachment://nom` désigne un fichier de ce message (image pour une v
 - **Mentions** : par identifiant, bloc par bloc ; un nom écrit avec `@` reste du texte.
 
 Codes : `40200` mise en page refusée, `40201` média refusé, `40202` drapeau définitif. Aucune migration : l’arbre est rangé dans la colonne des composants, et un message classique garde exactement la même forme.
+
+## Adresse et parts d’un robot (J67b)
+
+`GET /gateway/bot`, avec `Authorization: Bot <jeton>`. Une personne reçoit 403.
+
+```json
+{
+  "url": "/gateway",
+  "shards": 1,
+  "session_start_limit": { "total": 1000, "remaining": 998, "reset_after": 86300000, "max_concurrency": 2 }
+}
+```
+
+- `url` : chemin de la connexion, à la suite de l’adresse de l’instance (`wss://exemple.fr` + `/gateway`). Le serveur ne devine pas son adresse publique.
+- `shards` : une part par tranche de 1 000 serveurs, une au moins, `RCORD_BOT_MAX_SHARDS` au plus (64 par défaut).
+- `session_start_limit` : `Identify` avec `shard` encore permis par fenêtre de 24 heures. `reset_after` est en millisecondes ; il vaut 0 tant que rien n’a été compté. `max_concurrency` : parts qui peuvent démarrer ensemble, toutes les 5 secondes.
+- La réponse n’est jamais mise en cache (`Cache-Control: no-store`). La route compte dans la limite REST du robot.
+
+Code `40203` : opcode 4 (voix) envoyé sur une autre part que celle du serveur ; il arrive par `VOICE_STATE_REFUSED`, pas par le REST. Le reste est dans [gateway.md](gateway.md), « Robots sur plusieurs connexions (J67b) ».

@@ -4,7 +4,7 @@ use crate::gateway::voice_state::rounds::{
 };
 use crate::gateway::voice_state::ClaimId;
 use crate::gateway::voice_verdict::{decide, Sight, Verdict, Want};
-use crate::gateway::{activities, bot_voice, presence, voice_rights, voice_state, whiteboard};
+use crate::gateway::{activities, bot_voice, voice_rights, voice_state, whiteboard};
 use crate::state::AppState;
 use rcord_common::time::unix_now_secs;
 use rcord_db::repos::voice_rights::{load, Facts, Loaded, Pace, Wanted};
@@ -766,7 +766,7 @@ fn invite_back(state: &AppState) {
             let returns = invited.iter().map(|(user_id, seat)| async move {
                 if !seat.bot {
                     voice_rights::tell(state, *user_id, seat, VoiceRightsStatus::Ready, &[]);
-                } else if presence::is_connected(*user_id) {
+                } else if state.bots.reaches(*user_id, seat.guild_id) {
                     bot_voice::bring_back(state, *user_id, seat).await;
                 }
             });

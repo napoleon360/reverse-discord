@@ -60,6 +60,7 @@ pub mod safety;
 pub mod scheduled;
 pub mod screening;
 pub mod security;
+pub mod sharding;
 pub mod social;
 pub mod soundboard;
 pub mod stage;

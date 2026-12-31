@@ -19,6 +19,7 @@ from .models import (
     DmChannel,
     DmMessage,
     EditMessage,
+    GatewayBot,
     Guild,
     GuildBan,
     GuildCounts,
@@ -58,6 +59,7 @@ class RouteDescription:
 
 BOT_ROUTES: tuple[RouteDescription, ...] = (
     RouteDescription("GET", "/users/me", "me"),
+    RouteDescription("GET", "/gateway/bot", "gateway_bot"),
     RouteDescription("GET", "/official-bot/ai", "official_ai"),
     RouteDescription("GET", "/guilds", "guilds"),
     RouteDescription("GET", "/guilds/{id}", "guild"),
@@ -156,6 +158,9 @@ class RcordApi:
 
     async def me(self) -> User:
         return await self.rest.get("/users/me")
+
+    async def gateway_bot(self) -> GatewayBot:
+        return await self.rest.get("/gateway/bot")
 
     async def official_ai(self) -> OfficialAi:
         return await self.rest.get("/official-bot/ai")

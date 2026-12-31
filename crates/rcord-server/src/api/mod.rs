@@ -41,6 +41,7 @@ pub mod forums;
 pub mod forwards;
 pub mod friends;
 pub mod full_profile;
+pub mod gateway_bot;
 pub mod gif_library;
 pub mod gifs;
 pub mod guide;

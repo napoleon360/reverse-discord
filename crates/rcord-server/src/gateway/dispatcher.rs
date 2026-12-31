@@ -6,6 +6,7 @@ use rcord_proto::gateway::{
 };
 use rcord_proto::ids::{ChannelId, GuildId, Snowflake, UserId};
 use rcord_proto::safety::USER_SAFETY_UPDATE;
+use rcord_proto::sharding::{shard_of_event, Shard};
 use rcord_proto::Permissions;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
@@ -13,6 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const MEMBERSHIP_CACHE_TTL: Duration = Duration::from_secs(30);
+const SHARD_HANDOVER: &str = "SHARD_HANDOVER";
 const PERMISSION_EVENTS: [&str; 8] = [
     GUILD_UPDATE,
     GUILD_MEMBER_UPDATE,
@@ -49,6 +51,7 @@ pub enum Scope {
     },
     Closed(GuildId),
     Presence(UserId),
+    Handover(UserId),
     Everyone,
 }
 
@@ -155,6 +158,40 @@ impl GatewayEvent {
         )
     }
 
+    pub fn handover(bot_user_id: UserId, shard: Shard, session_id: &str) -> Self {
+        Self::new(
+            Scope::Handover(bot_user_id),
+            GatewayFrame::dispatch(
+                0,
+                SHARD_HANDOVER,
+                serde_json::json!({ "shard": shard, "session_id": session_id }),
+            ),
+        )
+    }
+
+    pub fn handed_over(&self) -> Option<(Shard, &str)> {
+        let data = self.frame.d.as_ref()?;
+        let shard = serde_json::from_value(data.get("shard")?.clone()).ok()?;
+        Some((shard, data.get("session_id")?.as_str()?))
+    }
+
+    pub fn guild_id(&self) -> Option<GuildId> {
+        match self.scope {
+            Scope::Guild(guild_id) | Scope::Closed(guild_id) => Some(guild_id),
+            Scope::Channel { guild_id, .. }
+            | Scope::Joined { guild_id, .. }
+            | Scope::Left { guild_id, .. } => Some(guild_id),
+            Scope::User(_) | Scope::Presence(_) => payload_guild_id(&self.frame),
+            Scope::Handover(_) | Scope::Everyone => None,
+        }
+    }
+
+    pub fn is_for(&self, shard: Shard) -> bool {
+        let name = self.frame.t.as_deref().unwrap_or_default();
+        shard_of_event(name, self.frame.d.as_ref(), self.guild_id(), shard.count)
+            .is_none_or(|id| id == shard.id)
+    }
+
     pub fn payload<T: serde::Serialize>(data: &T) -> serde_json::Value {
         serde_json::to_value(data).unwrap_or_default()
     }
@@ -212,6 +249,7 @@ pub struct Audience {
     denied: HashMap<GuildId, Instant>,
     visible: HashMap<ChannelId, Sight>,
     refreshed: Instant,
+    shard: Option<Shard>,
 }
 
 impl Audience {
@@ -222,7 +260,13 @@ impl Audience {
             denied: HashMap::new(),
             visible: HashMap::new(),
             refreshed: Instant::now(),
+            shard: None,
         }
+    }
+
+    pub fn within(mut self, shard: Option<Shard>) -> Self {
+        self.shard = shard;
+        self
     }
 
     pub async fn invalidate(&mut self, pool: &SqlitePool) {
@@ -251,7 +295,11 @@ impl Audience {
 
     async fn refresh(&mut self, pool: &SqlitePool, now: Instant) {
         if let Ok(list) = guilds::list_for_user(pool, self.user_id).await {
-            self.guilds = list.into_iter().map(|guild| guild.id).collect();
+            self.guilds = list
+                .into_iter()
+                .map(|guild| guild.id)
+                .filter(|guild_id| self.shard.is_none_or(|shard| shard.covers(*guild_id)))
+                .collect();
         }
         self.denied.clear();
         self.visible.clear();
@@ -358,12 +406,15 @@ impl Audience {
                 Some(recipient)
             }
             Scope::Closed(guild_id) => Some(self.evict(guild_id)),
-            Scope::Presence(_) => Some(false),
+            Scope::Presence(_) | Scope::Handover(_) => Some(false),
             Scope::Everyone => Some(true),
         }
     }
 
     pub async fn accepts(&mut self, pool: &SqlitePool, event: &GatewayEvent) -> bool {
+        if self.shard.is_some_and(|shard| !event.is_for(shard)) {
+            return false;
+        }
         if let Some(recipient) = self.targeted(event.scope) {
             if recipient && event.frame.t.as_deref() == Some(USER_SAFETY_UPDATE) {
                 self.visible.clear();

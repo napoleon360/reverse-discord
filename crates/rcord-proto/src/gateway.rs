@@ -42,6 +42,9 @@ pub const CLOSE_SESSION_LAGGED: u16 = 4010;
 pub const CLOSE_RATE_LIMITED: u16 = 4008;
 pub const CLOSE_RECONNECT_BACKOFF: u16 = 4013;
 pub const CLOSE_TOO_MANY_SESSIONS: u16 = 4014;
+pub const CLOSE_SHARD_REFUSED: u16 = 4015;
+pub const CLOSE_SHARD_REPLACED: u16 = 4016;
+pub const CLOSE_SHARD_CONFLICT: u16 = 4017;
 pub const HEARTBEAT_TOLERANCE: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +148,8 @@ pub struct Identify {
     pub compress: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intents: Option<crate::application::Intents>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shard: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -251,6 +256,8 @@ pub struct ReadyEvent {
     pub message_request_ids: Vec<ChannelId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub safety: Option<crate::safety::SafetySettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shard: Option<crate::sharding::Shard>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -838,8 +845,19 @@ mod tests {
             serde_json::to_value(&frame).expect("reconnect json"),
             json!({ "op": 7 })
         );
-        for code in [CLOSE_HEARTBEAT_TIMEOUT, CLOSE_SESSION_LAGGED] {
+        let codes = [
+            CLOSE_RATE_LIMITED,
+            CLOSE_HEARTBEAT_TIMEOUT,
+            CLOSE_SESSION_LAGGED,
+            CLOSE_RECONNECT_BACKOFF,
+            CLOSE_TOO_MANY_SESSIONS,
+            CLOSE_SHARD_REFUSED,
+            CLOSE_SHARD_REPLACED,
+            CLOSE_SHARD_CONFLICT,
+        ];
+        for code in codes {
             assert!((4000..5000).contains(&code));
+            assert_eq!(codes.iter().filter(|other| **other == code).count(), 1);
         }
         assert_ne!(CLOSE_HEARTBEAT_TIMEOUT, CLOSE_SESSION_LAGGED);
         assert_eq!(HEARTBEAT_TOLERANCE, 2);

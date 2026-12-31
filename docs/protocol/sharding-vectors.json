@@ -1,0 +1,22 @@
+{
+  "formula": "(guild_id >> 22) % num_shards",
+  "cases": [
+    { "guild_id": "0", "num_shards": 1, "shard_id": 0 },
+    { "guild_id": "1", "num_shards": 64, "shard_id": 0 },
+    { "guild_id": "4194303", "num_shards": 2, "shard_id": 0 },
+    { "guild_id": "4194304", "num_shards": 1, "shard_id": 0 },
+    { "guild_id": "4194304", "num_shards": 2, "shard_id": 1 },
+    { "guild_id": "8388608", "num_shards": 2, "shard_id": 0 },
+    { "guild_id": "8388608", "num_shards": 3, "shard_id": 2 },
+    { "guild_id": "132271570944001", "num_shards": 16, "shard_id": 0 },
+    { "guild_id": "132271575138305", "num_shards": 16, "shard_id": 1 },
+    { "guild_id": "197351055245312000", "num_shards": 2, "shard_id": 1 },
+    { "guild_id": "197351055245312000", "num_shards": 16, "shard_id": 15 },
+    { "guild_id": "197351055245312000", "num_shards": 64, "shard_id": 31 },
+    { "guild_id": "9007199254740993", "num_shards": 7, "shard_id": 2 },
+    { "guild_id": "9223372036854775807", "num_shards": 64, "shard_id": 63 },
+    { "guild_id": "18446744073709551615", "num_shards": 64, "shard_id": 63 },
+    { "guild_id": "18446744073709551615", "num_shards": 7, "shard_id": 0 },
+    { "guild_id": "18446744073709551615", "num_shards": 256, "shard_id": 255 }
+  ]
+}

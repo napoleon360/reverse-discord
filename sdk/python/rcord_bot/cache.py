@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Generic, TypeVar, cast
 
 from .constants import ALL_PERMISSIONS, Intents
+from .gateway import shard_index
 from .models import Channel, Guild, GuildMemberDetail, ReadyPayload, Role, VoiceState
 from .permissions import MemberAccess, channel_permissions, layered_overwrites
 from .routes import RcordApi
@@ -120,8 +121,21 @@ class BotCache:
         self._channel_lists.clear()
         self._role_lists.clear()
 
+    def _forget_shard(self, shard_id: int, num_shards: int) -> None:
+        guilds = set(self.guilds.keys())
+        guilds.update(channel["guild_id"] for channel in self.channels.values())
+        guilds.update(role["guild_id"] for role in self.roles.values())
+        guilds.update(key.partition(":")[0] for key in (*self._members.keys(), *self.voice_states.keys()))
+        for guild_id in guilds:
+            if shard_index(guild_id, num_shards) == shard_id:
+                self._drop_guild(guild_id)
+
     def reset(self, ready: ReadyPayload) -> None:
-        self.clear()
+        shard = ready.get("shard")
+        if shard is None:
+            self.clear()
+        else:
+            self._forget_shard(shard[0], shard[1])
         application = ready.get("application")
         intents = 0 if application is None else application["intents"]
         self._trust_members = bool(intents & Intents.GUILD_MEMBERS)

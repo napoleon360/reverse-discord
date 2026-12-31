@@ -253,6 +253,7 @@ async fn one_client(
                                 token: token.to_string(),
                                 compress: false,
                                 intents: None,
+                                shard: None,
                             })?),
                             s: None,
                             t: None,

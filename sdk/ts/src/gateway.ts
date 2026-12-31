@@ -1,6 +1,6 @@
 import { CloseCode, Opcode } from "./constants.ts";
-import { GatewayFatalError } from "./errors.ts";
-import type { GatewayFrame, Logger } from "./types.ts";
+import { BuilderError, GatewayFatalError } from "./errors.ts";
+import type { GatewayBot, GatewayFrame, Logger, ReadyPayload, ShardId, Snowflake } from "./types.ts";
 
 export type SocketFactory = (url: string) => WebSocket;
 
@@ -19,6 +19,75 @@ export interface GatewayOptions {
   onDispatch: (event: string, data: unknown) => void;
   onFatal: (error: GatewayFatalError) => void;
   onDisconnect?: (code: number, reason: string) => void;
+  shard?: ShardId;
+  gate?: IdentifyGate;
+}
+
+export type LinkOptions = Omit<GatewayOptions, "onDispatch" | "onFatal" | "onDisconnect" | "shard" | "gate">;
+
+export type GuildFilter = (guildId: Snowflake) => boolean;
+
+export interface GatewayHooks {
+  advice(): Promise<GatewayBot>;
+  dispatch(event: string, data: unknown): void;
+  shardReady(ready: ReadyPayload): void;
+  restored(covers: GuildFilter): void;
+  restorePresence(): void;
+  lost(covers: GuildFilter): void;
+  emit(event: string, data: unknown): void;
+  ready(ready: ReadyPayload): void;
+  refused(error: Error): void;
+  fatal(error: GatewayFatalError): void;
+}
+
+export type LinkFactory = (options: LinkOptions, hooks: GatewayHooks) => GatewayLink;
+
+export interface GatewayLink {
+  readonly sessionId: string | null;
+  readonly latencyMs: number | null;
+  readonly connected: boolean;
+  connect(): void;
+  stop(): void;
+  send(op: number, data: unknown, guildId?: Snowflake): boolean;
+  connectedFor(guildId: Snowflake): boolean;
+}
+
+export class IdentifyGate {
+  readonly lanes: number;
+  readonly intervalMs: number;
+  #tails = new Map<number, Promise<void>>();
+  #last = new Map<number, number>();
+
+  constructor(lanes: number, intervalMs: number) {
+    this.lanes = Math.max(1, Math.trunc(lanes));
+    this.intervalMs = intervalMs;
+  }
+
+  async acquire(shardId: number): Promise<(sent: boolean) => void> {
+    const lane = shardId % this.lanes;
+    const before = this.#tails.get(lane) ?? Promise.resolve();
+    let open: () => void = () => undefined;
+    this.#tails.set(
+      lane,
+      new Promise((resolve) => {
+        open = resolve;
+      }),
+    );
+    await before;
+    const last = this.#last.get(lane);
+    if (last !== undefined) {
+      const wait = last + this.intervalMs - performance.now();
+      if (wait > 0) {
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+    }
+    return (sent) => {
+      if (sent) {
+        this.#last.set(lane, performance.now());
+      }
+      open();
+    };
+  }
 }
 
 export type CloseDecision =
@@ -28,6 +97,14 @@ export type CloseDecision =
 
 const CLIENT_RESTART = 4000;
 const NORMAL_CLOSURE = 1000;
+const SHARD_BITS = 22n;
+
+export function shardIndex(guildId: Snowflake, shardCount: number): number {
+  if (!Number.isInteger(shardCount) || shardCount < 1) {
+    throw new BuilderError("the number of shards is a whole number, 1 or more");
+  }
+  return Number((BigInt(guildId) >> SHARD_BITS) % BigInt(shardCount));
+}
 
 export function backoffDelay(attempt: number, options: BackoffOptions = {}, random: () => number = Math.random): number {
   const base = options.baseMs ?? 1_000;
@@ -38,16 +115,22 @@ export function backoffDelay(attempt: number, options: BackoffOptions = {}, rand
 
 export function closeDecision(code: number, reason: string): CloseDecision {
   if (code === CloseCode.TOO_MANY_SESSIONS) {
-    return { kind: "fatal", reason: "two gateway sessions are already open for this bot (close 4014)" };
+    return {
+      kind: "fatal",
+      reason: reason.includes("shard") ? `${reason} (close 4014)` : "two gateway sessions are already open for this bot (close 4014)",
+    };
   }
-  if (code === CloseCode.RECONNECT_BACKOFF) {
+  if (code === CloseCode.SHARD_REFUSED || code === CloseCode.SHARD_REPLACED) {
+    return { kind: "fatal", reason: `${reason === "" ? "the gateway refused this shard" : reason} (close ${code})` };
+  }
+  if (code === CloseCode.RECONNECT_BACKOFF || code === CloseCode.SHARD_CONFLICT) {
     const matched = /retry_after=(\d+)/.exec(reason);
     return { kind: "identify", waitMs: matched?.[1] === undefined ? null : Number(matched[1]) * 1000 };
   }
   return { kind: "resume" };
 }
 
-export class GatewayConnection {
+export class GatewayConnection implements GatewayLink {
   #options: GatewayOptions;
   #socket: WebSocket | null = null;
   #sessionId: string | null = null;
@@ -61,6 +144,8 @@ export class GatewayConnection {
   #pending: ReturnType<typeof setTimeout> | null = null;
   #beatSentAt: number | null = null;
   #latencyMs: number | null = null;
+  #release: ((sent: boolean) => void) | null = null;
+  #entry = 0;
 
   constructor(options: GatewayOptions) {
     this.#options = options;
@@ -91,11 +176,17 @@ export class GatewayConnection {
       return;
     }
     this.#stopped = false;
-    this.#open();
+    this.#enter();
+  }
+
+  connectedFor(_guildId: Snowflake): boolean {
+    return this.connected;
   }
 
   stop(): void {
     this.#stopped = true;
+    this.#entry += 1;
+    this.#leaveGate(false);
     this.#clearTimers();
     if (this.#pending !== null) {
       clearTimeout(this.#pending);
@@ -104,6 +195,29 @@ export class GatewayConnection {
     const socket = this.#socket;
     this.#socket = null;
     socket?.close(NORMAL_CLOSURE, "bot stopped");
+  }
+
+  #enter(): void {
+    const { gate, shard } = this.#options;
+    if (gate === undefined || shard === undefined || (this.#sessionId !== null && this.#sequence !== null)) {
+      this.#open();
+      return;
+    }
+    const entry = this.#entry;
+    void gate.acquire(shard[0]).then((release) => {
+      if (this.#entry !== entry) {
+        release(false);
+        return;
+      }
+      this.#release = release;
+      this.#open();
+    });
+  }
+
+  #leaveGate(sent: boolean): void {
+    const release = this.#release;
+    this.#release = null;
+    release?.(sent);
   }
 
   #open(): void {
@@ -173,8 +287,13 @@ export class GatewayConnection {
     this.#lastAuth = "identify";
     this.#send({
       op: Opcode.IDENTIFY,
-      d: { token: `Bot ${this.#options.token}`, intents: this.#options.intents },
+      d: {
+        token: `Bot ${this.#options.token}`,
+        intents: this.#options.intents,
+        ...(this.#options.shard === undefined ? {} : { shard: this.#options.shard }),
+      },
     });
+    this.#leaveGate(true);
   }
 
   #authenticate(): void {
@@ -229,6 +348,10 @@ export class GatewayConnection {
         if (this.#lastAuth === "resume") {
           this.#sessionId = null;
           this.#sequence = null;
+          if (this.#options.gate !== undefined) {
+            socket.close(CLIENT_RESTART, "session expired");
+            return;
+          }
           this.#pending = setTimeout(() => {
             this.#pending = null;
             if (socket === this.#socket) {
@@ -272,6 +395,7 @@ export class GatewayConnection {
       return;
     }
     this.#clearTimers();
+    this.#leaveGate(false);
     this.#socket = null;
     if (this.#stopped) {
       return;
@@ -299,7 +423,7 @@ export class GatewayConnection {
     this.#pending = setTimeout(() => {
       this.#pending = null;
       if (!this.#stopped) {
-        this.#open();
+        this.#enter();
       }
     }, delay);
   }

@@ -193,6 +193,6 @@ test("the developer docs carry the real instance address and the protocol tables
   );
   assert.deepEqual(
     CLOSE_CODES.map((row) => row.name),
-    ["4008", "4009", "4010", "4013", "4014"],
+    ["4008", "4009", "4010", "4013", "4014", "4015", "4016", "4017"],
   );
 });

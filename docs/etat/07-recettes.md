@@ -1309,3 +1309,14 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - `AppRow.svelte` dessine toutes les rangées, v1 et v2, et ne laisse partir qu’un clic à la fois par bouton.
 - Nex juge la réponse d’une application personnelle avec `_written` (`core/pipeline.py`), qui lit aussi `app.layout` : un nouveau champ de texte d’un composant s’ajoute à `WRITTEN`.
 - Exemple du portail : `layout` dans `SDK_EXAMPLES`, exécuté par `j67a.test.ts`, `test_j67a.py`, puis contre un vrai serveur par `j67a.live.test.ts` et `test_j67a_live.py`.
+
+### Garde-fous de J67b (parts d’un robot)
+
+- **Un nouvel événement de robot s’ajoute à `BOT_EVENTS`** (`rcord-proto/src/sharding.rs`) et à la table de `docs/protocol/gateway.md` : `event_gate` lit cette table d’abord, un événement absent n’est jamais envoyé à un robot, et l’essai `every_bot_event_and_its_shard_are_documented_and_nothing_else_is` compare les deux dans les deux sens.
+- **Le relais d’une part passe par un repère dans le bus** : sous le verrou de `Fleets`, la nouvelle connexion s’abonne, ouvre sa file de reprise, prend la présence, puis envoie `Scope::Handover`. L’ancienne s’arrête au repère, la nouvelle commence après. Ne jamais s’abonner hors de ce verrou, ni envoyer un état entre l’abonnement et le repère : c’est ce qui garde chaque événement une fois et une seule.
+- **Ordre des verrous** : `Fleets`, puis `resume::SESSIONS`, puis le bus. Jamais l’inverse, et jamais d’attente (`await`) sous l’un d’eux.
+- **La part se vérifie avant tout droit** : `Audience::accepts` commence par `is_for(shard)`. Un événement adressé à un robot sans `guild_id` part à la part 0 : mettre `guild_id` dans les données d’un événement de serveur.
+- **« Robot hors ligne » se demande avec `BotRegistry::reaches(robot, serveur)`**, jamais avec la présence : une autre part peut vivre seule.
+- **`bot_voice::update` reste la porte d’un robot sans part** ; une part passe par `update_from_shard`, qui refuse un serveur d’une autre part (`40203`).
+- Essais : `state.bots.set_start_interval(Duration::ZERO)` ôte la cadence de 5 secondes ; la part d’un serveur d’essai est tirée au sort par son identifiant, créer des serveurs jusqu’à couvrir chaque part.
+- SDK : `ShardGroup` pilote une `GatewayConnection` par part ; `IdentifyGate` se prend avant d’ouvrir la socket, sinon la salle d’attente du serveur (3 secondes) ferme la connexion. Exemples du portail : `shards` et `shards-split`, exécutés contre un vrai serveur par `j67b.live.test.ts` et `test_j67b_live.py`.

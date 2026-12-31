@@ -697,6 +697,42 @@ export interface ReadyPayload {
   channels?: Channel[];
   voice_states?: VoiceState[];
   application?: { id: Snowflake; intents: number; sessions?: number };
+  shard?: ShardId;
+}
+
+export type ShardId = readonly [shardId: number, shardCount: number];
+
+export interface SessionStartLimit {
+  total: number;
+  remaining: number;
+  reset_after: number;
+  max_concurrency: number;
+}
+
+export interface GatewayBot {
+  url: string;
+  shards: number;
+  session_start_limit: SessionStartLimit;
+}
+
+export interface ShardReady {
+  shard: ShardId;
+  ready: ReadyPayload;
+}
+
+export interface ShardResumed {
+  shard: ShardId;
+}
+
+export interface ShardDisconnect {
+  shard: ShardId;
+  code: number;
+  reason: string;
+}
+
+export interface ShardError {
+  shard: ShardId;
+  error: Error;
 }
 
 export interface GuildCreatePayload {
@@ -942,6 +978,10 @@ export interface GatewayEvents {
   VOICE_SERVER_UPDATE: VoiceServerUpdate;
   VOICE_STATE_REFUSED: VoiceStateRefused;
   INTERACTION_CREATE: InteractionPayload;
+  SHARD_READY: ShardReady;
+  SHARD_RESUMED: ShardResumed;
+  SHARD_DISCONNECT: ShardDisconnect;
+  SHARD_ERROR: ShardError;
 }
 
 export type GatewayEventName = keyof GatewayEvents;

@@ -124,6 +124,10 @@ Le jeton ne part qu'en `https://` et `wss://`, ou vers la boucle locale (`localh
 
 `await bot.set_presence({"status": "dnd", "activities": [{"kind": "playing", "name": "rcord"}], "activities_in_guilds": True})` envoie l'opcode 3, renvoyé de lui-même après `READY` et `RESUMED`.
 
+## Plusieurs connexions (0.5)
+
+`AutoShardedClient(token, base_url)` remplace `RcordBot` pour un robot présent sur beaucoup de serveurs : il demande à l'instance le nombre de parts, les démarre à sa cadence et range chaque serveur sur la sienne. `ShardedBotClient(token, base_url, shard_count=4, shard_ids=[0, 1])` n'ouvre que les parts demandées, pour répartir un robot entre plusieurs programmes. `SHARD_READY`, `SHARD_RESUMED`, `SHARD_DISCONNECT` et `SHARD_ERROR` suivent chaque part ; `READY` arrive une fois, quand toutes sont prêtes. `bot.shards`, `bot.latencies` et `bot.shard_of(guild_id)` donnent l'état. Une part en échec n'arrête pas les autres ; un jeton révoqué arrête tout et le dit une fois (`on_fatal`).
+
 ## Cache
 
 `bot.cache` (`BotCache`) : guildes, salons, rôles et membres en LRU bornées, tenues par les événements du gateway, vidées à chaque `READY`, relues en REST si absentes (`guild`, `channel`, `guild_channels`, `guild_roles`, `role`, `member`, `member_permissions`, `member_channel_permissions`) ; `voice_state`, `voice_channel_of` et `voice_members` suivent les salons vocaux ; `cache=False` le coupe.

@@ -2,7 +2,9 @@ use crate::discretion::Discretion;
 use crate::error::AppResult;
 use crate::gateway::admission::{self, AccountTicket, FrameBucket, LobbyTicket};
 use crate::gateway::bots::{self, Admission, SessionSlot};
-use crate::gateway::dispatcher::{Audience, GatewayEvent};
+use crate::gateway::dispatcher::{Audience, GatewayEvent, Scope};
+use crate::gateway::resume::Lane;
+use crate::gateway::shards::{Robot, ShardRefusal, ShardSeat};
 use crate::gateway::voice_rights::{self, Standing};
 use crate::gateway::voice_round::Line;
 use crate::gateway::voice_sight::VoiceSight;
@@ -14,7 +16,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use rcord_db::repos::applications::BotAuth;
-use rcord_db::repos::{channels, friends, guilds, preferences, sessions, users};
+use rcord_db::repos::{applications, channels, friends, guilds, preferences, sessions, users};
 use rcord_proto::application::{
     bot_token_of, Intents, BOT_GATEWAY_FRAME_LIMIT, BOT_GATEWAY_FRAME_WINDOW_SECS,
     BOT_STABLE_SESSION_SECS,
@@ -23,12 +25,17 @@ use rcord_proto::gateway::{
     GatewayFrame, Identify, Opcode, PresenceStatus, ReadyApplication, ReadyEvent, ReadyUser,
     Resume, VoiceSignal, VoiceSignalEvent, VoiceSignalRequest, VoiceStateUpdate,
     CLOSE_HEARTBEAT_TIMEOUT, CLOSE_RATE_LIMITED, CLOSE_RECONNECT_BACKOFF, CLOSE_SESSION_LAGGED,
-    CLOSE_TOO_MANY_SESSIONS, HEARTBEAT_TOLERANCE,
+    CLOSE_SHARD_CONFLICT, CLOSE_SHARD_REFUSED, CLOSE_SHARD_REPLACED, CLOSE_TOO_MANY_SESSIONS,
+    HEARTBEAT_TOLERANCE,
 };
 use rcord_proto::ids::{ApplicationId, ChannelId, GuildId, SessionId, UserId};
 use rcord_proto::moderation::SESSIONS_REVOKED;
 use rcord_proto::presence::{CustomStatus, StatusUpdateRequest};
 use rcord_proto::rest::{Channel, Guild};
+use rcord_proto::sharding::{
+    unsupported_with_shard, Shard, SESSION_START_CONCURRENCY, SESSION_START_INTERVAL_SECS,
+    SHARDS_FULL, SHARDS_IN_USE, SHARD_CONFLICT_RETRY_SECS, SHARD_FOR_BOTS_ONLY, SHARD_REPLACED,
+};
 use rcord_proto::social::{VoiceSpeakingEvent, VoiceSpeakingRequest, VOICE_SPEAKING};
 use rcord_proto::voice::VOICE_RIGHTS_UPDATE;
 use std::collections::HashSet;
@@ -67,10 +74,28 @@ const BOT_CROWDED_REASON: &str = "this bot already holds its maximum number of g
 
 type Sink = SplitSink<WebSocket, Message>;
 
+enum BotSeat {
+    Whole(SessionSlot),
+    Part(ShardSeat, Intents),
+}
+
 struct BotSession {
     application_id: ApplicationId,
     since: std::time::Instant,
-    slot: SessionSlot,
+    seat: BotSeat,
+}
+
+impl BotSession {
+    fn part(&self) -> Option<&ShardSeat> {
+        match &self.seat {
+            BotSeat::Whole(_) => None,
+            BotSeat::Part(seat, _) => Some(seat),
+        }
+    }
+
+    fn shard(&self) -> Option<Shard> {
+        self.part().map(ShardSeat::shard)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -78,11 +103,21 @@ struct BotFilter {
     application_id: ApplicationId,
     bot_user_id: UserId,
     requested: Intents,
+    shard: Option<Shard>,
 }
 
 struct Admitted {
-    _permit: OwnedSemaphorePermit,
+    _permit: Option<OwnedSemaphorePermit>,
     _account: Option<AccountTicket>,
+}
+
+impl Admitted {
+    const fn apart() -> Self {
+        Self {
+            _permit: None,
+            _account: None,
+        }
+    }
 }
 
 struct Session {
@@ -94,6 +129,16 @@ struct Session {
     bot: Option<BotSession>,
     line: Line,
     _admitted: Admitted,
+}
+
+impl Session {
+    fn shard(&self) -> Option<Shard> {
+        self.bot.as_ref().and_then(BotSession::shard)
+    }
+
+    fn part(&self) -> Option<&ShardSeat> {
+        self.bot.as_ref().and_then(BotSession::part)
+    }
 }
 
 struct Principal {
@@ -109,6 +154,7 @@ enum Refusal {
     Crowded,
     AccountFull,
     ServerFull,
+    Closed(u16, String),
 }
 
 struct Snapshot {
@@ -153,12 +199,44 @@ fn close_message(code: u16, reason: &str) -> Message {
     }))
 }
 
+fn whole_seconds(wait: Duration) -> u64 {
+    wait.as_secs()
+        .saturating_add(u64::from(wait.subsec_nanos() > 0))
+}
+
 fn backoff_reason(wait: Duration) -> String {
-    format!(
-        "reconnecting too fast, retry_after={}",
-        wait.as_secs()
-            .saturating_add(u64::from(wait.subsec_nanos() > 0))
-    )
+    format!("reconnecting too fast, retry_after={}", whole_seconds(wait))
+}
+
+fn shard_refusal(refusal: ShardRefusal) -> Refusal {
+    let (code, reason) = match refusal {
+        ShardRefusal::WithoutShard => (
+            CLOSE_SHARD_CONFLICT,
+            format!("this bot still holds a connection without shard: close it first, retry_after={SHARD_CONFLICT_RETRY_SECS}"),
+        ),
+        ShardRefusal::OtherCount { held, count } => (
+            CLOSE_SHARD_CONFLICT,
+            format!("this bot still holds {held} connection(s) with num_shards={count}: close them first, retry_after={SHARD_CONFLICT_RETRY_SECS}"),
+        ),
+        ShardRefusal::TooSoon(wait) => (
+            CLOSE_RECONNECT_BACKOFF,
+            format!(
+                "one identify per {SESSION_START_INTERVAL_SECS} seconds for each shard_id % {SESSION_START_CONCURRENCY}, retry_after={}",
+                whole_seconds(wait)
+            ),
+        ),
+        ShardRefusal::Spent(wait) => (
+            CLOSE_RECONNECT_BACKOFF,
+            format!("session_start_limit reached, retry_after={}", whole_seconds(wait)),
+        ),
+        ShardRefusal::Full => (admission::CLOSE_TRY_AGAIN_LATER, SHARDS_FULL.into()),
+        ShardRefusal::Superseded => (CLOSE_SHARD_REPLACED, SHARD_REPLACED.into()),
+    };
+    Refusal::Closed(code, reason)
+}
+
+fn replaced() -> Closing {
+    Closing::Refused(CLOSE_SHARD_REPLACED, SHARD_REPLACED.into())
 }
 
 fn heartbeat_window(interval_ms: u64) -> Duration {
@@ -205,7 +283,7 @@ fn admit(state: &AppState, user_id: UserId, bot: bool) -> Result<Admitted, Refus
         .try_acquire_owned()
         .map_err(|_| Refusal::ServerFull)?;
     Ok(Admitted {
-        _permit: permit,
+        _permit: Some(permit),
         _account: account,
     })
 }
@@ -231,6 +309,7 @@ fn refusal_flow(refusal: Refusal) -> Flow {
             admission::CLOSE_TRY_AGAIN_LATER,
             admission::SERVER_FULL_REASON.into(),
         ),
+        Refusal::Closed(code, reason) => Flow::Close(code, reason),
     }
 }
 
@@ -341,6 +420,25 @@ async fn catch_up(
     }
 }
 
+enum Turn {
+    Begins,
+    Ends,
+    Stays,
+}
+
+fn turn_of(event: &GatewayEvent, session_id: &str, own: Option<Shard>) -> Turn {
+    let Some((taken, heir)) = event.handed_over() else {
+        return Turn::Stays;
+    };
+    if heir == session_id {
+        return Turn::Begins;
+    }
+    match own {
+        Some(own) if own.count == taken.count && own.id != taken.id => Turn::Stays,
+        _ => Turn::Ends,
+    }
+}
+
 async fn pump(
     state: AppState,
     session_id: String,
@@ -351,6 +449,8 @@ async fn pump(
     mut discretion: Option<Discretion>,
 ) {
     let mut sweep = tokio::time::interval(SWEEP_INTERVAL);
+    let shard = filter.and_then(|filter| filter.shard);
+    let mut waiting = shard.is_some();
     'session: loop {
         let frames = tokio::select! {
             _ = sweep.tick() => {
@@ -372,6 +472,15 @@ async fn pump(
                         else {
                             break;
                         };
+                        let superseded = filter.zip(shard).is_some_and(|(filter, shard)| {
+                            state
+                                .bots
+                                .is_superseded(filter.application_id, shard, &session_id)
+                        });
+                        if superseded {
+                            break;
+                        }
+                        waiting = false;
                         events = level;
                         sight.restart(&state, &mut audience).await;
                         resume::interrupt(&session_id);
@@ -379,6 +488,17 @@ async fn pump(
                     }
                     Err(RecvError::Closed) => break,
                 };
+                if event.scope == Scope::Handover(user_id) {
+                    match turn_of(&event, &session_id, shard) {
+                        Turn::Begins => waiting = false,
+                        Turn::Ends => break,
+                        Turn::Stays => {}
+                    }
+                    continue;
+                }
+                if waiting {
+                    continue;
+                }
                 if event.fanout.is_some() {
                     Vec::from_iter(audience.presence_frame(&event))
                 } else {
@@ -410,8 +530,15 @@ async fn pump(
     debug!("gateway session released");
 }
 
-async fn load_snapshot(state: &AppState, user_id: UserId) -> Option<Snapshot> {
-    let guild_list = guilds::list_for_user(&state.db.pool, user_id).await.ok()?;
+async fn load_snapshot(
+    state: &AppState,
+    user_id: UserId,
+    shard: Option<Shard>,
+) -> Option<Snapshot> {
+    let mut guild_list = guilds::list_for_user(&state.db.pool, user_id).await.ok()?;
+    if let Some(shard) = shard {
+        guild_list.retain(|guild| shard.covers(guild.id));
+    }
     let mut channel_list = Vec::new();
     let mut members = Vec::new();
     for guild in &guild_list {
@@ -430,42 +557,191 @@ async fn load_snapshot(state: &AppState, user_id: UserId) -> Option<Snapshot> {
     })
 }
 
+fn wanted_shard(
+    state: &AppState,
+    principal: &Principal,
+    raw: Option<&serde_json::Value>,
+    unsupported: Option<String>,
+) -> Result<Option<(BotAuth, Shard)>, Refusal> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let refused = |reason: String| Refusal::Closed(CLOSE_SHARD_REFUSED, reason);
+    let auth = principal
+        .bot
+        .ok_or_else(|| refused(SHARD_FOR_BOTS_ONLY.into()))?;
+    if let Some(reason) = unsupported {
+        return Err(refused(reason));
+    }
+    let shard = Shard::read(raw, state.bots.max_shards()).map_err(refused)?;
+    Ok(Some((auth, shard)))
+}
+
+async fn robot_of(state: &AppState, auth: &BotAuth) -> Result<Robot, Refusal> {
+    let record = applications::get(&state.db.pool, auth.application_id)
+        .await
+        .map_err(|_| Refusal::Unreadable)?
+        .ok_or(Refusal::Unauthorized)?;
+    Ok(Robot {
+        application_id: auth.application_id,
+        bot_user_id: auth.bot_user_id,
+        owner_id: record.owner_id,
+    })
+}
+
+fn whole_session(state: &AppState, auth: &BotAuth) -> Result<BotSession, Refusal> {
+    let now = std::time::Instant::now();
+    match state.bots.admit(auth.application_id, auth.intents, now) {
+        Admission::Admitted(slot) => {
+            resume::drop_detached(auth.bot_user_id, |shard| shard.is_some());
+            Ok(BotSession {
+                application_id: auth.application_id,
+                since: now,
+                seat: BotSeat::Whole(slot),
+            })
+        }
+        Admission::Backoff(wait) => Err(Refusal::Backoff(wait)),
+        Admission::Crowded if state.bots.open_shards(auth.application_id) > 0 => Err(
+            Refusal::Closed(CLOSE_TOO_MANY_SESSIONS, SHARDS_IN_USE.into()),
+        ),
+        Admission::Crowded => Err(Refusal::Crowded),
+    }
+}
+
+struct Opening {
+    events: broadcast::Receiver<GatewayEvent>,
+    link: resume::SessionLink,
+    announced: Option<PresenceStatus>,
+}
+
+struct Arrival {
+    seat: SessionId,
+    chosen: PresenceStatus,
+    custom: Option<CustomStatus>,
+}
+
+async fn arrival(state: &AppState, user_id: UserId, seat: SessionId) -> Arrival {
+    let chosen = chosen_status(state, user_id).await;
+    let custom = stored_custom(state, user_id).await;
+    shelter(state, user_id).await;
+    Arrival {
+        seat,
+        chosen,
+        custom,
+    }
+}
+
+fn open_part(
+    state: &AppState,
+    auth: &BotAuth,
+    robot: Robot,
+    lane: Lane,
+    (session_id, arrival): (&str, Arrival),
+) -> Result<(BotSession, Opening), Refusal> {
+    let now = std::time::Instant::now();
+    let user_id = auth.bot_user_id;
+    let open = |most_per_owner: usize| {
+        let events = state.events.subscribe();
+        let link = resume::open_shard(session_id, user_id, lane, most_per_owner);
+        let announced = presence::connect(user_id, arrival.seat, arrival.chosen, arrival.custom);
+        let _ = state
+            .events
+            .send(GatewayEvent::handover(user_id, lane.shard, session_id));
+        Opening {
+            events,
+            link,
+            announced,
+        }
+    };
+    let (seat, opening) = state
+        .bots
+        .claim_shard(robot, lane.shard, session_id, (auth.intents, now), open)
+        .map_err(shard_refusal)?;
+    let session = BotSession {
+        application_id: auth.application_id,
+        since: now,
+        seat: BotSeat::Part(seat, lane.requested),
+    };
+    Ok((session, opening))
+}
+
 async fn identify(
     state: &AppState,
     data: Option<serde_json::Value>,
 ) -> Result<(Session, Option<PresenceStatus>), Refusal> {
-    let identify = data
-        .and_then(|value| serde_json::from_value::<Identify>(value).ok())
-        .ok_or(Refusal::Unauthorized)?;
+    let data = data.ok_or(Refusal::Unauthorized)?;
+    let unsupported = unsupported_with_shard(&data);
+    let identify = serde_json::from_value::<Identify>(data).map_err(|_| Refusal::Unauthorized)?;
     let principal = resolve(state, &identify.token)
         .await
         .map_err(|_| Refusal::Unreadable)?
         .ok_or(Refusal::Unauthorized)?;
+    match wanted_shard(state, &principal, identify.shard.as_ref(), unsupported)? {
+        Some((auth, shard)) => identify_part(state, &identify, (principal.seat, auth), shard).await,
+        None => identify_whole(state, &identify, principal).await,
+    }
+}
+
+async fn identify_part(
+    state: &AppState,
+    identify: &Identify,
+    (seat, auth): (SessionId, BotAuth),
+    shard: Shard,
+) -> Result<(Session, Option<PresenceStatus>), Refusal> {
+    let user_id = auth.bot_user_id;
+    let user = users::find_by_id(&state.db.pool, user_id)
+        .await
+        .map_err(|_| Refusal::Unreadable)?
+        .ok_or(Refusal::Unauthorized)?;
+    let robot = robot_of(state, &auth).await?;
+    let requested = identify.intents.unwrap_or_else(Intents::all);
+    let lane = Lane {
+        shard,
+        requested,
+        owner_id: robot.owner_id,
+    };
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let arrival = arrival(state, user_id, seat).await;
+    let (bot, opening) = open_part(state, &auth, robot, lane, (&session_id, arrival))?;
+    let Some(snapshot) = load_snapshot(state, user_id, Some(shard)).await else {
+        resume::close(&session_id);
+        drop(bot);
+        depart(state, (user_id, seat), Some(shard), true).await;
+        return Err(Refusal::Unreadable);
+    };
+    let session = Starting {
+        user,
+        session_id,
+        seat,
+        bot: Some(bot),
+        requested,
+        discretion: None,
+        events: opening.events,
+        link: opening.link,
+        admitted: Admitted::apart(),
+    }
+    .begin(state, snapshot, &identify.token)
+    .await;
+    Ok((session, opening.announced))
+}
+
+async fn identify_whole(
+    state: &AppState,
+    identify: &Identify,
+    principal: Principal,
+) -> Result<(Session, Option<PresenceStatus>), Refusal> {
     let (user_id, seat) = (principal.user_id, principal.seat);
     let admitted = admit(state, user_id, principal.bot.is_some())?;
     let requested = identify.intents.unwrap_or_else(Intents::all);
-    let bot = match principal.bot {
-        Some(auth) => {
-            match state
-                .bots
-                .admit(auth.application_id, auth.intents, std::time::Instant::now())
-            {
-                Admission::Admitted(slot) => Some(BotSession {
-                    application_id: auth.application_id,
-                    since: std::time::Instant::now(),
-                    slot,
-                }),
-                Admission::Backoff(wait) => return Err(Refusal::Backoff(wait)),
-                Admission::Crowded => return Err(Refusal::Crowded),
-            }
-        }
+    let bot = match &principal.bot {
+        Some(auth) => Some(whole_session(state, auth)?),
         None => None,
     };
     let user = users::find_by_id(&state.db.pool, user_id)
         .await
         .map_err(|_| Refusal::Unreadable)?
         .ok_or(Refusal::Unauthorized)?;
-    let snapshot = load_snapshot(state, user_id)
+    let snapshot = load_snapshot(state, user_id, None)
         .await
         .ok_or(Refusal::Unreadable)?;
     let session_id = uuid::Uuid::new_v4().to_string();
@@ -479,58 +755,129 @@ async fn identify(
         ),
     };
     let link = resume::open(&session_id, user_id);
-    let chosen = chosen_status(state, user_id).await;
-    let custom = stored_custom(state, user_id).await;
-    shelter(state, user_id).await;
+    let Arrival { chosen, custom, .. } = arrival(state, user_id, seat).await;
     let announced = presence::connect(user_id, seat, chosen, custom);
-    let application = bot.as_ref().map(|active| ReadyApplication {
-        id: active.application_id,
-        intents: state.bots.intents(active.application_id) & requested,
-        sessions: u32::try_from(active.slot.rank()).unwrap_or(u32::MAX),
-    });
-    let (ready, guild_ids) = ready_event(
-        state,
+    let human = bot.is_none();
+    let session = Starting {
         user,
-        &session_id,
-        snapshot,
-        application,
-        discretion.as_ref(),
-    )
+        session_id,
+        seat,
+        bot,
+        requested,
+        discretion,
+        events,
+        link,
+        admitted,
+    }
+    .begin(state, snapshot, &identify.token)
     .await;
-    let sight = VoiceSight::new(user_id, &guild_ids, &ready.voice_states);
-    if bot.is_none() {
+    if human {
         crate::changelog::spawn_changelog_check(state, user_id);
     }
-    resume::record(
-        &session_id,
-        GatewayFrame::dispatch(0, "READY", serde_json::to_value(ready).unwrap_or_default()),
-    );
-    let filter = bot.as_ref().map(|active| BotFilter {
-        application_id: active.application_id,
-        bot_user_id: user_id,
-        requested,
-    });
-    tokio::spawn(pump(
-        state.clone(),
-        session_id.clone(),
-        (user_id, seat),
-        (Audience::new(user_id, guild_ids), sight),
-        events,
-        filter,
-        discretion,
-    ));
-    let line = open_line(state, user_id, seat, &identify.token);
-    let session = Session {
-        id: session_id,
-        user_id,
-        seat,
-        epoch: link.epoch,
-        inbox: link.inbox,
-        bot,
-        line,
-        _admitted: admitted,
-    };
     Ok((session, announced))
+}
+
+struct Starting {
+    user: rcord_proto::rest::User,
+    session_id: String,
+    seat: SessionId,
+    bot: Option<BotSession>,
+    requested: Intents,
+    discretion: Option<Discretion>,
+    events: broadcast::Receiver<GatewayEvent>,
+    link: resume::SessionLink,
+    admitted: Admitted,
+}
+
+impl Starting {
+    async fn begin(self, state: &AppState, snapshot: Snapshot, token: &str) -> Session {
+        let user_id = self.user.id;
+        let shard = self.bot.as_ref().and_then(BotSession::shard);
+        let application = self.bot.as_ref().map(|active| ReadyApplication {
+            id: active.application_id,
+            intents: state.bots.intents(active.application_id) & self.requested,
+            sessions: open_count(state, active),
+        });
+        let (ready, guild_ids) = ready_event(
+            state,
+            self.user,
+            &self.session_id,
+            snapshot,
+            (application, shard),
+            self.discretion.as_ref(),
+        )
+        .await;
+        let sight = VoiceSight::new(user_id, &guild_ids, &ready.voice_states);
+        resume::record(
+            &self.session_id,
+            GatewayFrame::dispatch(0, "READY", serde_json::to_value(ready).unwrap_or_default()),
+        );
+        let filter = self.bot.as_ref().map(|active| BotFilter {
+            application_id: active.application_id,
+            bot_user_id: user_id,
+            requested: self.requested,
+            shard,
+        });
+        tokio::spawn(pump(
+            state.clone(),
+            self.session_id.clone(),
+            (user_id, self.seat),
+            (Audience::new(user_id, guild_ids).within(shard), sight),
+            self.events,
+            filter,
+            self.discretion,
+        ));
+        Session {
+            line: open_line(state, user_id, self.seat, token),
+            id: self.session_id,
+            user_id,
+            seat: self.seat,
+            epoch: self.link.epoch,
+            inbox: self.link.inbox,
+            bot: self.bot,
+            _admitted: self.admitted,
+        }
+    }
+}
+
+async fn depart(
+    state: &AppState,
+    (user_id, seat): (UserId, SessionId),
+    shard: Option<Shard>,
+    told: bool,
+) {
+    let departure = presence::disconnect(user_id, seat);
+    if departure == presence::Departure::Offline {
+        crate::online_alerts::departed(state, user_id);
+    }
+    if departure != presence::Departure::Quiet {
+        presence::broadcast(state, user_id).await;
+    }
+    if !presence::seat_connected(user_id, seat) {
+        let ended = activity_log::close_seat(user_id, seat, presence::now_secs());
+        activity_log::persist(state, user_id, ended).await;
+    }
+    if !presence::is_connected(user_id) {
+        activities::disconnected(state, user_id);
+        if told {
+            voice_state::cut_off(state, user_id);
+        } else {
+            voice_rights::suspend_person(state, user_id);
+        }
+        whiteboard::forget(state, user_id);
+        return;
+    }
+    if let Some(shard) = shard.filter(|shard| told && !state.bots.holds_shard(user_id, *shard)) {
+        voice_state::cut_off_shard(state, user_id, shard);
+    }
+}
+
+fn open_count(state: &AppState, bot: &BotSession) -> u32 {
+    let open = match &bot.seat {
+        BotSeat::Whole(slot) => slot.rank(),
+        BotSeat::Part(..) => state.bots.open_shards(bot.application_id),
+    };
+    u32::try_from(open).unwrap_or(u32::MAX)
 }
 
 async fn ready_event(
@@ -538,7 +885,7 @@ async fn ready_event(
     user: rcord_proto::rest::User,
     session_id: &str,
     snapshot: Snapshot,
-    application: Option<ReadyApplication>,
+    (application, shard): (Option<ReadyApplication>, Option<Shard>),
     discretion: Option<&Discretion>,
 ) -> (ReadyEvent, Vec<GuildId>) {
     let user_id = user.id;
@@ -608,7 +955,7 @@ async fn ready_event(
             || seat.user_id == user_id
             || seat.channel_id.is_some_and(|room| visible.contains(&room))
     });
-    let ready = ReadyEvent {
+    let mut ready = ReadyEvent {
         session_id: session_id.to_string(),
         resume_gateway_url: "/gateway".into(),
         user: ReadyUser {
@@ -642,8 +989,33 @@ async fn ready_event(
             .unwrap_or_default(),
         message_request_ids: discretion.map(Discretion::held_dm_ids).unwrap_or_default(),
         safety,
+        shard,
     };
+    if let Some(shard) = shard {
+        keep_to_shard(&mut ready, shard);
+    }
     (ready, guild_ids)
+}
+
+fn keep_to_shard(ready: &mut ReadyEvent, shard: Shard) {
+    let placed =
+        |guild_id: Option<GuildId>| guild_id.map_or(shard.is_first(), |id| shard.covers(id));
+    ready.guilds.retain(|guild| shard.covers(guild.id));
+    ready
+        .channels
+        .retain(|channel| shard.covers(channel.guild_id));
+    ready.read_states.retain(|read| placed(read.guild_id));
+    ready.voice_states.retain(|seat| placed(seat.guild_id));
+    ready.emojis.retain(|emoji| shard.covers(emoji.guild_id));
+    ready.hidden_muted_guilds.retain(|id| shard.covers(*id));
+    ready.screening_pending.retain(|id| shard.covers(*id));
+    if !shard.is_first() {
+        ready.calls.clear();
+        ready.bookmarks.clear();
+        ready.close_friends.clear();
+        ready.reminders.clear();
+        ready.saved_channel_id = None;
+    }
 }
 
 async fn fresh_ready(state: &AppState, active: &Session) -> Option<GatewayFrame> {
@@ -651,11 +1023,22 @@ async fn fresh_ready(state: &AppState, active: &Session) -> Option<GatewayFrame>
         .await
         .ok()
         .flatten()?;
-    let snapshot = load_snapshot(state, active.user_id).await?;
-    let application = active.bot.as_ref().map(|bot| ReadyApplication {
-        id: bot.application_id,
-        intents: state.bots.intents(bot.application_id),
-        sessions: u32::try_from(state.bots.open_sessions(bot.application_id)).unwrap_or(u32::MAX),
+    let shard = active.shard();
+    let snapshot = load_snapshot(state, active.user_id, shard).await?;
+    let application = active.bot.as_ref().map(|bot| {
+        let granted = state.bots.intents(bot.application_id);
+        let (intents, open) = match &bot.seat {
+            BotSeat::Whole(_) => (granted, state.bots.open_sessions(bot.application_id)),
+            BotSeat::Part(_, requested) => (
+                granted & *requested,
+                state.bots.open_shards(bot.application_id),
+            ),
+        };
+        ReadyApplication {
+            id: bot.application_id,
+            intents,
+            sessions: u32::try_from(open).unwrap_or(u32::MAX),
+        }
     });
     let discretion = match active.bot {
         Some(_) => None,
@@ -670,7 +1053,7 @@ async fn fresh_ready(state: &AppState, active: &Session) -> Option<GatewayFrame>
         user,
         &active.id,
         snapshot,
-        application,
+        (application, shard),
         discretion.as_ref(),
     )
     .await;
@@ -679,6 +1062,29 @@ async fn fresh_ready(state: &AppState, active: &Session) -> Option<GatewayFrame>
         "READY",
         serde_json::to_value(ready).unwrap_or_default(),
     ))
+}
+
+async fn return_part(
+    state: &AppState,
+    auth: &BotAuth,
+    lane: Lane,
+    request: &Resume,
+) -> Result<(BotSession, resume::SessionLink), ResumeError> {
+    let robot = robot_of(state, auth).await.map_err(ResumeError::Full)?;
+    let attach = || resume::attach(&request.session_id, auth.bot_user_id, request.seq);
+    let (seat, link) = state
+        .bots
+        .return_to_shard(robot, lane.shard, &request.session_id, attach)
+        .map_err(|refusal| match refusal {
+            ShardRefusal::Superseded => ResumeError::Expired,
+            other => ResumeError::Full(shard_refusal(other)),
+        })?;
+    let session = BotSession {
+        application_id: auth.application_id,
+        since: std::time::Instant::now(),
+        seat: BotSeat::Part(seat, lane.requested),
+    };
+    Ok((session, link))
 }
 
 async fn resume_session(
@@ -693,23 +1099,40 @@ async fn resume_session(
         .map_err(|_| ResumeError::Unreadable)?
         .ok_or(ResumeError::Unauthorized)?;
     let (user_id, seat) = (principal.user_id, principal.seat);
-    let admitted = admit(state, user_id, principal.bot.is_some()).map_err(ResumeError::Full)?;
-    let bot = match principal.bot {
-        Some(auth) => {
-            let slot = state
-                .bots
-                .occupy(auth.application_id)
-                .ok_or(ResumeError::Crowded)?;
-            Some(BotSession {
-                application_id: auth.application_id,
-                since: std::time::Instant::now(),
-                slot,
-            })
-        }
+    let part = match &principal.bot {
+        Some(auth) => match resume::lane_of(&request.session_id, user_id) {
+            Some(lane) => Some(return_part(state, auth, lane, &request).await?),
+            None if state.bots.open_shards(auth.application_id) > 0 => {
+                return Err(ResumeError::Expired)
+            }
+            None => None,
+        },
         None => None,
     };
-    let link =
-        resume::attach(&request.session_id, user_id, request.seq).ok_or(ResumeError::Expired)?;
+    let (admitted, bot, link) = match part {
+        Some((bot, link)) => (Admitted::apart(), Some(bot), link),
+        None => {
+            let admitted =
+                admit(state, user_id, principal.bot.is_some()).map_err(ResumeError::Full)?;
+            let bot = match principal.bot {
+                Some(auth) => {
+                    let slot = state
+                        .bots
+                        .occupy(auth.application_id)
+                        .ok_or(ResumeError::Crowded)?;
+                    Some(BotSession {
+                        application_id: auth.application_id,
+                        since: std::time::Instant::now(),
+                        seat: BotSeat::Whole(slot),
+                    })
+                }
+                None => None,
+            };
+            let link = resume::attach(&request.session_id, user_id, request.seq)
+                .ok_or(ResumeError::Expired)?;
+            (admitted, bot, link)
+        }
+    };
     let line = open_line(state, user_id, seat, &request.token);
     let session = Session {
         id: request.session_id,
@@ -959,7 +1382,15 @@ async fn on_frame(
     ];
     if bot && frame.op == Opcode::VOICE_STATE_UPDATE {
         if let Some(user_id) = authenticated {
-            super::bot_voice::update(state, user_id, frame.d).await;
+            let origin = session
+                .as_ref()
+                .and_then(|active| Some((active.shard()?, active.id.as_str())));
+            match origin {
+                Some(origin) => {
+                    super::bot_voice::update_from_shard(state, user_id, origin, frame.d).await;
+                }
+                None => super::bot_voice::update(state, user_id, frame.d).await,
+            }
         }
         return Flow::Continue;
     }
@@ -1236,7 +1667,17 @@ pub async fn handle(socket: WebSocket, state: AppState, ticket: LobbyTicket) {
                         None => continue,
                     },
                 };
-                let Some(frame) = outbound else { break Closing::StreamInterrupted };
+                let part = session.as_ref().and_then(Session::part);
+                if part.is_some_and(ShardSeat::has_moved) {
+                    break replaced();
+                }
+                let Some(frame) = outbound else {
+                    break if part.is_some_and(ShardSeat::is_replaced) {
+                        replaced()
+                    } else {
+                        Closing::StreamInterrupted
+                    };
+                };
                 if frame.t.as_deref() == Some(SESSIONS_REVOKED) {
                     if is_cut(&state, &session) {
                         break closed_by(&state, &session, Pulse::Revoked).unwrap_or(Closing::Rejected);
@@ -1275,26 +1716,16 @@ pub async fn handle(socket: WebSocket, state: AppState, ticket: LobbyTicket) {
             }
         }
         resume::detach(&active.id, active.epoch);
-        let departure = presence::disconnect(active.user_id, active.seat);
-        if departure == presence::Departure::Offline {
-            crate::online_alerts::departed(&state, active.user_id);
-        }
-        if departure != presence::Departure::Quiet {
-            presence::broadcast(&state, active.user_id).await;
-        }
-        if !presence::seat_connected(active.user_id, active.seat) {
-            let ended = activity_log::close_seat(active.user_id, active.seat, presence::now_secs());
-            activity_log::persist(&state, active.user_id, ended).await;
-        }
-        if !presence::is_connected(active.user_id) {
-            activities::disconnected(&state, active.user_id);
-            if unread {
-                voice_rights::suspend_person(&state, active.user_id);
-            } else {
-                voice_state::cut_off(&state, active.user_id);
+        let shard = active.shard();
+        let held = match active.bot {
+            Some(bot) if shard.is_some() => {
+                drop(bot);
+                None
             }
-            whiteboard::forget(&state, active.user_id);
-        }
+            other => other,
+        };
+        depart(&state, (active.user_id, active.seat), shard, !unread).await;
+        drop(held);
     }
     debug!("gateway connection closed");
 }

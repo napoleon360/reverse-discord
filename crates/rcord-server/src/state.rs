@@ -18,7 +18,7 @@ use crate::stream_preview::StreamPreviews;
 use rcord_db::Db;
 use rcord_proto::calls::CALL_RING_TIMEOUT_SECS;
 use rcord_proto::gateway::ATTACHMENT_LINKS_CLOSED;
-use rcord_proto::ids::{GuildId, SnowflakeGenerator, UserId};
+use rcord_proto::ids::{SnowflakeGenerator, UserId};
 use std::sync::{Arc, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast::error::SendError;
@@ -42,17 +42,6 @@ pub struct EventBus {
     capacity: usize,
 }
 
-fn event_guild(event: &GatewayEvent) -> Option<GuildId> {
-    match event.scope {
-        Scope::Guild(guild_id) | Scope::Closed(guild_id) => Some(guild_id),
-        Scope::Channel { guild_id, .. }
-        | Scope::Joined { guild_id, .. }
-        | Scope::Left { guild_id, .. } => Some(guild_id),
-        Scope::User(_) | Scope::Presence(_) => dispatcher::payload_guild_id(&event.frame),
-        Scope::Everyone => None,
-    }
-}
-
 pub fn revokes_access(event: &GatewayEvent) -> bool {
     matches!(event.scope, Scope::Left { .. } | Scope::Closed(_))
         || dispatcher::changes_permissions(&event.frame)
@@ -72,7 +61,7 @@ impl EventBus {
 
     pub fn send(&self, event: GatewayEvent) -> Result<usize, SendError<GatewayEvent>> {
         if revokes_access(&event) {
-            match event_guild(&event) {
+            match event.guild_id() {
                 Some(guild_id) => self.access.revoke_guild(guild_id),
                 None => self.close_links(),
             }
@@ -333,7 +322,7 @@ mod tests {
     use super::*;
     use crate::storage::signed_url::UrlScope;
     use rcord_proto::gateway::{GUILD_MEMBER_UPDATE, MESSAGE_CREATE};
-    use rcord_proto::ids::{ChannelId, UserId};
+    use rcord_proto::ids::{ChannelId, GuildId, UserId};
     use serde_json::json;
 
     const GUILD: GuildId = GuildId::from_u64(7);

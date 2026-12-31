@@ -1,7 +1,7 @@
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
-use crate::gateway::presence;
 use crate::gateway::relay::{MemberFlags, Outbound, Sender};
+use crate::gateway::resume;
 use crate::gateway::voice_rights::{self, bots_crowded, Entry, Standing};
 use crate::gateway::voice_state::{self, Occupation, VoiceFlags, VoiceState};
 use crate::gateway::voice_verdict::bot_refusal;
@@ -24,11 +24,12 @@ use rcord_proto::bot_voice::{
     BOT_VOICE_REFUSED_CODE, BOT_VOICE_SPEAKING_HOLD_MS, BOT_VOICE_TICKET_BYTES,
     BOT_VOICE_TICKET_TTL_SECS, VOICE_SERVER_UPDATE, VOICE_STATE_REFUSED,
 };
-use rcord_proto::gateway::VoiceStateUpdate;
+use rcord_proto::gateway::{GatewayFrame, VoiceStateUpdate};
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::moderation::{TIMED_OUT, TIMED_OUT_CODE};
 use rcord_proto::relay::{RelayKind, RelayUplink};
 use rcord_proto::rest::{VOICE_CHANNEL_FULL, VOICE_CHANNEL_FULL_CODE};
+use rcord_proto::sharding::{Shard, WRONG_SHARD, WRONG_SHARD_CODE};
 use rcord_proto::social::{VoiceSpeakingEvent, VOICE_SPEAKING};
 use rcord_proto::voice::{constant_time_eq, SfuFeedOpen, VoiceMode, VoiceTarget};
 use rcord_proto::{ProtoError, VOICE_RIGHTS_UNREADABLE, VOICE_RIGHTS_UNREADABLE_CODE};
@@ -157,6 +158,12 @@ impl BotVoiceHub {
         lock(&self.live).retain(|(owner, _), _| *owner != bot_user_id);
     }
 
+    pub fn revoke_shard(&self, bot_user_id: UserId, shard: Shard) {
+        let kept = |seat: &BotSeat| seat.0 != bot_user_id || !shard.covers(seat.1);
+        lock(&self.tickets).retain(|seat, _| kept(seat));
+        lock(&self.live).retain(|seat, _| kept(seat));
+    }
+
     pub fn revoke_seat(&self, bot_user_id: UserId, guild_id: GuildId) {
         lock(&self.tickets).remove(&(bot_user_id, guild_id));
         lock(&self.live).remove(&(bot_user_id, guild_id));
@@ -204,24 +211,125 @@ fn refusal_of(error: AppError) -> (i32, String) {
     }
 }
 
-fn tell_refusal(
-    state: &AppState,
+#[derive(Clone, Copy)]
+struct Asker<'a> {
     bot_user_id: UserId,
-    guild_id: Option<GuildId>,
-    channel_id: Option<ChannelId>,
-    error: AppError,
-) {
-    let (code, message) = refusal_of(error);
-    let _ = state.events.send(GatewayEvent::user(
-        bot_user_id,
-        VOICE_STATE_REFUSED,
-        GatewayEvent::payload(&VoiceStateRefused {
+    origin: Option<(Shard, &'a str)>,
+}
+
+impl Asker<'_> {
+    async fn update(self, state: &AppState, data: Option<serde_json::Value>) {
+        let bot_user_id = self.bot_user_id;
+        let Some(request) =
+            data.and_then(|value| serde_json::from_value::<VoiceStateUpdate>(value).ok())
+        else {
+            self.refuse(state, None, None, bot_refusal());
+            return;
+        };
+        if state
+            .throttle(
+                &format!("bot-voice-state:{bot_user_id}"),
+                STATE_LIMIT,
+                STATE_WINDOW,
+            )
+            .is_err()
+        {
+            self.refuse(
+                state,
+                request.guild_id,
+                request.channel_id,
+                AppError::TooManyRequests,
+            );
+            return;
+        }
+        if request.dm_id.is_some() {
+            self.refuse(state, None, request.dm_id, bot_refusal());
+            return;
+        }
+        let shard = self.origin.map(|(shard, _)| shard);
+        if request
+            .guild_id
+            .zip(shard)
+            .is_some_and(|(guild_id, shard)| !shard.covers(guild_id))
+        {
+            self.refuse(
+                state,
+                request.guild_id,
+                request.channel_id,
+                AppError::Refused(ProtoError::new(WRONG_SHARD_CODE, WRONG_SHARD)),
+            );
+            return;
+        }
+        let Some(channel_id) = request.channel_id else {
+            match (request.guild_id, shard) {
+                (Some(guild_id), _) => {
+                    state.bot_voice.revoke_seat(bot_user_id, guild_id);
+                    voice_state::leave_guild_member(state, guild_id, bot_user_id);
+                }
+                (None, Some(shard)) => {
+                    state.bot_voice.revoke_shard(bot_user_id, shard);
+                    voice_state::leave_shard(state, bot_user_id, shard);
+                }
+                (None, None) => {
+                    state.bot_voice.revoke(bot_user_id);
+                    voice_state::leave(state, bot_user_id);
+                }
+            }
+            return;
+        };
+        let flags = VoiceFlags {
+            self_mute: request.self_mute,
+            self_deaf: request.self_deaf,
+            self_stream: false,
+            self_video: false,
+        };
+        if let Some((guild_id, current)) = request.guild_id.and_then(|guild_id| {
+            state
+                .voice
+                .get_in(bot_user_id, guild_id)
+                .filter(|current| current.channel_id == channel_id)
+                .map(|current| (guild_id, current))
+        }) {
+            voice_state::apply_flags(state, bot_user_id, channel_id, flags);
+            if !state.bot_voice.is_live(bot_user_id, guild_id) {
+                send_ticket(state, bot_user_id, &current);
+            }
+            return;
+        }
+        match join(state, bot_user_id, request.guild_id, channel_id, flags).await {
+            Ok(current) => send_ticket(state, bot_user_id, &current),
+            Err(error) => self.refuse(state, request.guild_id, Some(channel_id), error),
+        }
+    }
+
+    fn refuse(
+        self,
+        state: &AppState,
+        guild_id: Option<GuildId>,
+        channel_id: Option<ChannelId>,
+        error: AppError,
+    ) {
+        let (code, message) = refusal_of(error);
+        let payload = GatewayEvent::payload(&VoiceStateRefused {
             guild_id,
             channel_id,
             code,
             message,
-        }),
-    ));
+        });
+        match self.origin {
+            Some((_, session_id)) => {
+                let frame = GatewayFrame::dispatch(0, VOICE_STATE_REFUSED, payload);
+                let _ = resume::record(session_id, frame);
+            }
+            None => {
+                let _ = state.events.send(GatewayEvent::user(
+                    self.bot_user_id,
+                    VOICE_STATE_REFUSED,
+                    payload,
+                ));
+            }
+        }
+    }
 }
 
 fn send_ticket(state: &AppState, bot_user_id: UserId, current: &VoiceState) {
@@ -315,75 +423,24 @@ pub async fn bring_back(state: &AppState, bot_user_id: UserId, seat: &VoiceState
 }
 
 pub async fn update(state: &AppState, bot_user_id: UserId, data: Option<serde_json::Value>) {
-    let Some(request) =
-        data.and_then(|value| serde_json::from_value::<VoiceStateUpdate>(value).ok())
-    else {
-        tell_refusal(state, bot_user_id, None, None, bot_refusal());
-        return;
+    let asker = Asker {
+        bot_user_id,
+        origin: None,
     };
-    if state
-        .throttle(
-            &format!("bot-voice-state:{bot_user_id}"),
-            STATE_LIMIT,
-            STATE_WINDOW,
-        )
-        .is_err()
-    {
-        tell_refusal(
-            state,
-            bot_user_id,
-            request.guild_id,
-            request.channel_id,
-            AppError::TooManyRequests,
-        );
-        return;
-    }
-    if request.dm_id.is_some() {
-        tell_refusal(state, bot_user_id, None, request.dm_id, bot_refusal());
-        return;
-    }
-    let Some(channel_id) = request.channel_id else {
-        match request.guild_id {
-            Some(guild_id) => {
-                state.bot_voice.revoke_seat(bot_user_id, guild_id);
-                voice_state::leave_guild_member(state, guild_id, bot_user_id);
-            }
-            None => {
-                state.bot_voice.revoke(bot_user_id);
-                voice_state::leave(state, bot_user_id);
-            }
-        }
-        return;
+    asker.update(state, data).await;
+}
+
+pub async fn update_from_shard(
+    state: &AppState,
+    bot_user_id: UserId,
+    origin: (Shard, &str),
+    data: Option<serde_json::Value>,
+) {
+    let asker = Asker {
+        bot_user_id,
+        origin: Some(origin),
     };
-    let flags = VoiceFlags {
-        self_mute: request.self_mute,
-        self_deaf: request.self_deaf,
-        self_stream: false,
-        self_video: false,
-    };
-    if let Some((guild_id, current)) = request.guild_id.and_then(|guild_id| {
-        state
-            .voice
-            .get_in(bot_user_id, guild_id)
-            .filter(|current| current.channel_id == channel_id)
-            .map(|current| (guild_id, current))
-    }) {
-        voice_state::apply_flags(state, bot_user_id, channel_id, flags);
-        if !state.bot_voice.is_live(bot_user_id, guild_id) {
-            send_ticket(state, bot_user_id, &current);
-        }
-        return;
-    }
-    match join(state, bot_user_id, request.guild_id, channel_id, flags).await {
-        Ok(current) => send_ticket(state, bot_user_id, &current),
-        Err(error) => tell_refusal(
-            state,
-            bot_user_id,
-            request.guild_id,
-            Some(channel_id),
-            error,
-        ),
-    }
+    asker.update(state, data).await;
 }
 
 struct Pacer {
@@ -697,7 +754,10 @@ fn verdict(state: &AppState, session: &Session, connection: u64) -> Verdict {
         Some(_) => return Verdict::Close,
         None => return Verdict::Close,
     }
-    if !presence::is_connected(session.bot_user_id) {
+    if !state
+        .bots
+        .reaches(session.bot_user_id, Some(session.guild_id))
+    {
         return Verdict::Leave;
     }
     Verdict::Stay

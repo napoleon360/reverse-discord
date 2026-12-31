@@ -66,6 +66,7 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_VOICE_PUBLIC_PORT` | `50000` | port média annoncé |
 | `RCORD_SESSION_TTL_SECS` | `1209600` (14 jours) | durée d’une session |
 | `RCORD_MAX_WS_CONNECTIONS` | `200` | plafond de connexions gateway simultanées ; depuis J47d, une socket non identifiée attend dans une salle d’attente (8 par réseau IPv4 ou /64, 3 s pour s’identifier), un compte humain tient 16 sockets au plus (`4014`), et une instance pleine répond `1013` à l’`Identify` |
+| `RCORD_BOT_MAX_SHARDS` | `64` | de 1 à 256 ; nombre de connexions (parts) qu’un même robot peut ouvrir avec `shard` (J67b) ; une autre valeur arrête le démarrage. Ces connexions ont leurs propres places, quatre fois ce nombre pour l’instance et deux fois pour les robots d’un même propriétaire : elles ne prennent rien à `RCORD_MAX_WS_CONNECTIONS`. Sur un Raspberry Pi, `4` suffit à presque tous les robots |
 | `RCORD_GATEWAY_HEARTBEAT_MS` | `45000` | de 1 000 à 600 000 ; une connexion sans battement pendant deux intervalles est fermée (code 4009) |
 | `RCORD_GATEWAY_EVENT_BUFFER` | `1024` | de 16 à 65 536 événements ; une session trop en retard reçoit `Reconnect` puis le code 4010 |
 | `RCORD_ATTACHMENT_URL_SECRET` | vide | vide ou 32 octets au moins ; vide, un secret aléatoire est tiré à chaque démarrage et les liens de fichiers meurent au redémarrage |

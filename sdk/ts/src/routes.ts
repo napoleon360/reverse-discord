@@ -14,6 +14,7 @@ import type {
   DmChannel,
   DmMessage,
   EditMessage,
+  GatewayBot,
   Guild,
   GuildBan,
   GuildCounts,
@@ -81,6 +82,7 @@ export interface RouteDescription {
 
 export const BOT_ROUTES: readonly RouteDescription[] = [
   { method: "GET", path: "/users/me", helper: "me" },
+  { method: "GET", path: "/gateway/bot", helper: "gatewayBot" },
   { method: "GET", path: "/guilds", helper: "guilds" },
   { method: "GET", path: "/guilds/{id}", helper: "guild" },
   { method: "DELETE", path: "/guilds/{id}/members/me", helper: "leaveGuild" },
@@ -187,6 +189,10 @@ export class RcordApi {
 
   me(): Promise<User> {
     return this.rest.get<User>("/users/me");
+  }
+
+  gatewayBot(): Promise<GatewayBot> {
+    return this.rest.get<GatewayBot>("/gateway/bot");
   }
 
   guilds(): Promise<Guild[]> {

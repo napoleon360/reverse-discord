@@ -4,7 +4,7 @@ import type { CacheOptions } from "./cache.ts";
 import { DEFAULT_INTENTS, Opcode, gatewayUrlOf, requireSecureTransport } from "./constants.ts";
 import { BuilderError, GatewayFatalError, NotFoundError, VoiceError } from "./errors.ts";
 import { GatewayConnection } from "./gateway.ts";
-import type { BackoffOptions, SocketFactory } from "./gateway.ts";
+import type { BackoffOptions, GatewayLink, GuildFilter, LinkFactory, LinkOptions, SocketFactory } from "./gateway.ts";
 import { Interaction, messageBody, messageParts } from "./interaction.ts";
 import type { MessageInput } from "./interaction.ts";
 import { RestClient } from "./rest.ts";
@@ -138,7 +138,7 @@ export class RcordBot {
   user: User | null = null;
   applicationId: Snowflake | null = null;
   intents = 0;
-  #gateway: GatewayConnection;
+  #gateway: GatewayLink;
   #listeners = new Map<string, Array<Listener<unknown>>>();
   #interactions: Array<Listener<Interaction>> = [];
   #fatal: Array<Listener<GatewayFatalError>> = [];
@@ -155,7 +155,7 @@ export class RcordBot {
   #clock: () => number;
   #dms = new LruMap<Snowflake, Snowflake>(1_000);
 
-  constructor(options: RcordBotOptions) {
+  constructor(options: RcordBotOptions, createLink?: LinkFactory) {
     const token = options.token.trim();
     if (token === "") {
       throw new TypeError("a bot token is required");
@@ -177,20 +177,36 @@ export class RcordBot {
     this.commands = new InteractionRouter<RcordBot>(options.router ?? {});
     const gatewayUrl = options.gatewayUrl ?? gatewayUrlOf(options.baseUrl);
     requireSecureTransport(gatewayUrl, options.allowInsecure === true);
-    this.#gateway = new GatewayConnection({
+    const link: LinkOptions = {
       url: gatewayUrl,
       token,
       intents: options.intents ?? DEFAULT_INTENTS,
       logger: this.logger,
-      onDispatch: (event: string, data: unknown) => this.#dispatch(event, data),
-      onFatal: (error: GatewayFatalError) => this.#failed(error),
-      onDisconnect: () => {
-        for (const connection of this.#voice.values()) {
-          connection.gatewayLost();
-        }
-      },
       ...(options.createSocket === undefined ? {} : { createSocket: options.createSocket }),
       ...(options.backoff === undefined ? {} : { backoff: options.backoff }),
+    };
+    const dispatch = (event: string, data: unknown): void => this.#dispatch(event, data);
+    const fatal = (error: GatewayFatalError): void => this.#failed(error);
+    const lost = (covers: GuildFilter): void => this.#eachVoice(covers, (connection) => connection.gatewayLost());
+    if (createLink === undefined) {
+      this.#gateway = new GatewayConnection({ ...link, onDispatch: dispatch, onFatal: fatal, onDisconnect: () => lost(() => true) });
+      return;
+    }
+    this.#gateway = createLink(link, {
+      advice: () => this.api.gatewayBot(),
+      dispatch,
+      shardReady: (ready) => this.#identity(ready),
+      restored: (covers) => this.#eachVoice(covers, (connection) => connection.gatewayRestored()),
+      restorePresence: () => this.#restorePresence(),
+      lost,
+      emit: (event, data) => this.#emit(event, data),
+      ready: (ready) => {
+        this.logger.info(`connected as ${ready.user.username}`);
+        this.#emit("READY", ready);
+        this.#afterReady();
+      },
+      refused: (error) => this.#refused(error),
+      fatal,
     });
   }
 
@@ -342,6 +358,14 @@ export class RcordBot {
       connection.destroy();
     }
     this.#gateway.stop();
+  }
+
+  #eachVoice(covers: GuildFilter, act: (connection: VoiceConnection) => void): void {
+    for (const connection of [...this.#voice.values()]) {
+      if (covers(connection.guildId)) {
+        act(connection);
+      }
+    }
   }
 
   #requireApplication(): Snowflake {
@@ -613,11 +637,11 @@ export class RcordBot {
     return this.api.bulkDelete(channelId, ids, options);
   }
 
-  #voiceDriver(): VoiceDriver {
+  #voiceDriver(guildId: Snowflake): VoiceDriver {
     return {
       logger: this.logger,
-      sendState: (guildId, channelId, selfMute, selfDeaf) =>
-        this.#gateway.send(Opcode.VOICE_STATE_UPDATE, { guild_id: guildId, channel_id: channelId, self_mute: selfMute, self_deaf: selfDeaf }),
+      sendState: (target, channelId, selfMute, selfDeaf) =>
+        this.#gateway.send(Opcode.VOICE_STATE_UPDATE, { guild_id: target, channel_id: channelId, self_mute: selfMute, self_deaf: selfDeaf }, target),
       open: (update: VoiceServerUpdate) =>
         VoiceSession.open({
           baseUrl: this.rest.baseUrl,
@@ -626,7 +650,7 @@ export class RcordBot {
           logger: this.logger,
           ...(this.#createVoiceSocket === undefined ? {} : { createSocket: this.#createVoiceSocket }),
         }),
-      gatewayConnected: () => this.#gateway.connected,
+      gatewayConnected: () => this.#gateway.connectedFor(guildId),
       forget: (connection) => {
         if (this.#voice.get(connection.guildId) === connection) {
           this.#voice.delete(connection.guildId);
@@ -644,14 +668,14 @@ export class RcordBot {
   }
 
   joinVoice(guildId: Snowflake, channelId: Snowflake, options: VoiceConnectionOptions = {}): Promise<VoiceConnection> {
-    if (!this.#gateway.connected) {
+    if (!this.#gateway.connectedFor(guildId)) {
       return Promise.reject(new VoiceError("the gateway is not connected"));
     }
     const existing = this.#voice.get(guildId);
     if (existing !== undefined && existing.status !== "destroyed" && existing.status !== "disconnected") {
       return existing.move(channelId);
     }
-    const connection = new VoiceConnection(guildId, channelId, this.#voiceDriver(), options);
+    const connection = new VoiceConnection(guildId, channelId, this.#voiceDriver(guildId), options);
     this.#voice.set(guildId, connection);
     const waiting = connection.waitUntilReady(options.timeoutMs);
     connection.request();
@@ -663,7 +687,7 @@ export class RcordBot {
     if (connection !== undefined) {
       return connection.disconnect();
     }
-    return this.#gateway.send(Opcode.VOICE_STATE_UPDATE, { guild_id: guildId, channel_id: null, self_mute: false, self_deaf: false });
+    return this.#gateway.send(Opcode.VOICE_STATE_UPDATE, { guild_id: guildId, channel_id: null, self_mute: false, self_deaf: false }, guildId);
   }
 
   #run<T>(listeners: ReadonlyArray<Listener<T>>, value: T, label: string): void {
@@ -714,13 +738,24 @@ export class RcordBot {
     }
   }
 
+  #identity(ready: ReadyPayload): void {
+    this.user = ready.user;
+    this.applicationId = ready.application?.id ?? null;
+    this.intents = ready.application?.intents ?? 0;
+    this.cache.reset(ready);
+  }
+
+  #emit(event: string, data: unknown): void {
+    const listeners = this.#listeners.get(event);
+    if (listeners !== undefined) {
+      this.#run(listeners, data, event);
+    }
+  }
+
   #dispatch(event: string, data: unknown): void {
     if (event === "READY") {
       const ready = data as ReadyPayload;
-      this.user = ready.user;
-      this.applicationId = ready.application?.id ?? null;
-      this.intents = ready.application?.intents ?? 0;
-      this.cache.reset(ready);
+      this.#identity(ready);
       this.logger.info(`connected as ${ready.user.username}`);
       this.#restorePresence();
       if (this.#readyOnce) {
@@ -748,10 +783,7 @@ export class RcordBot {
     if (event === "VOICE_SERVER_UPDATE" || event === "VOICE_STATE_REFUSED" || event === "VOICE_STATE_UPDATE") {
       this.#voiceEvent(event, data);
     }
-    const listeners = this.#listeners.get(event);
-    if (listeners !== undefined) {
-      this.#run(listeners, data, event);
-    }
+    this.#emit(event, data);
     if (event === "INTERACTION_CREATE") {
       this.#route(
         new Interaction(data as InteractionPayload, this.rest, {
@@ -784,6 +816,10 @@ export class RcordBot {
       connection.destroy();
     }
     this.#run(this.#fatal, error, "onFatal");
+    this.#refused(error);
+  }
+
+  #refused(error: Error): void {
     this.#started?.reject(error);
     this.#started = null;
   }

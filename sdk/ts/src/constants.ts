@@ -35,6 +35,9 @@ export const CloseCode = {
   RATE_LIMITED: 4008,
   RECONNECT_BACKOFF: 4013,
   TOO_MANY_SESSIONS: 4014,
+  SHARD_REFUSED: 4015,
+  SHARD_REPLACED: 4016,
+  SHARD_CONFLICT: 4017,
 } as const;
 
 export const Permissions = {

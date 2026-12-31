@@ -1,6 +1,6 @@
 # Journal des versions de rcord-bot (TypeScript)
 
-## 0.5.0 — 31 décembre 2026 (jalon J67a)
+## 0.5.0 — 31 décembre 2026 (jalons J67a et J67b)
 
 Composants v2 : un message de robot entièrement mis en page. Même API conceptuelle que le SDK Python 0.5.0, aux conventions de nommage près. Toujours aucune dépendance d’exécution. La version change dans le dépôt ; le paquet n’est pas publié sur npm.
 
@@ -13,7 +13,20 @@ Composants v2 : un message de robot entièrement mis en page. Même API conceptu
 - Webhooks : `flags` et `components` dans `executeWebhook`, avec des boutons de lien seulement.
 - `ErrorCodes.LAYOUT_INVALID` (`40200`), `LAYOUT_MEDIA_REFUSED` (`40201`) et `LAYOUT_LOCKED` (`40202`).
 
-Rien à changer dans un robot 0.4 : `ActionRowBuilder`, les embeds et `content` gardent leur forme et leurs limites.
+### Plusieurs connexions (J67b)
+
+- `AutoShardedClient` demande à l’instance combien de connexions ouvrir (`api.gatewayBot()`, `GET /gateway/bot`), les démarre à la cadence du serveur et range chaque serveur sur la sienne. `ShardedBotClient` prend `shardCount` et, pour répartir un robot entre plusieurs programmes, `shardIds`. Les deux héritent de `RcordBot` : commandes, cogs, cache et voix ne changent pas.
+- Événements : `SHARD_READY`, `SHARD_RESUMED`, `SHARD_DISCONNECT` et `SHARD_ERROR`. `READY` arrive une seule fois, quand toutes les parts sont prêtes, avec tous les serveurs.
+- Chaque part reprend seule après une coupure. Une part refusée (`4015`) ou reprise ailleurs (`4016`) s’arrête sans arrêter les autres ; un jeton révoqué arrête tout, et `onFatal` le dit une fois.
+- État : `shards`, `latencies`, `shardCount`, `shardOf(guildId)` ; `latencyMs` devient une moyenne. `shardIndex(guildId, nombre)` donne la part d’un serveur.
+- Trop peu de démarrages restants (`session_start_limit`) : erreur claire avec le délai, avant toute connexion. Instance injoignable au départ : nouvel essai, comme `RcordBot`.
+- `CloseCode.SHARD_REFUSED`, `SHARD_REPLACED`, `SHARD_CONFLICT` et `ErrorCodes.WRONG_SHARD` (`40203`).
+
+### De la 0.4 à la 0.5
+
+Rien à changer dans un robot 0.4 : `ActionRowBuilder`, les embeds et `content` gardent leur forme et leurs limites, et `RcordBot` garde sa connexion unique.
+
+Pour passer à plusieurs connexions : arrêtez l’ancien programme, puis remplacez `RcordBot` par `AutoShardedClient`. Un robot ne mélange pas les deux formes : tant que l’une est connectée, l’autre est refusée (`4014` ou `4017`). Un compteur gardé en mémoire ne voit que les serveurs des parts de son programme.
 
 ## 0.4.0 — 31 décembre 2026 (jalon J66b)
 

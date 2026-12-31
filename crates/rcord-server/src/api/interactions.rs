@@ -6,7 +6,6 @@ use super::{dms as dm_api, messages as message_api, personal_apps};
 use crate::auth::{generate_token, throttle_bot, AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
-use crate::gateway::presence;
 use crate::state::AppState;
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::StatusCode;
@@ -906,7 +905,7 @@ async fn require_bot_access(
         .await?
         .filter(|granted| granted.contains(Permissions::VIEW_CHANNEL))
         .ok_or_else(channel_refused)?;
-    if !presence::is_connected(bot_user_id) {
+    if !state.bots.reaches(bot_user_id, Some(guild_id)) {
         return Err(offline());
     }
     Ok(granted)
@@ -1645,7 +1644,7 @@ async fn require_dm_bot(
     if rcord_db::repos::friends::blocked_between(&state.db.pool, bot_user_id, user_id).await? {
         return Err(bot_dm_blocked());
     }
-    if !presence::is_connected(bot_user_id) {
+    if !state.bots.reaches(bot_user_id, None) {
         return Err(offline());
     }
     Ok(DM_APP_PERMISSIONS)
@@ -1662,7 +1661,7 @@ async fn dispatch(
     let channel_id = place.channel_id();
     let app_permissions = match (guild_id, target.personal) {
         (_, true) => {
-            if !presence::is_connected(target.bot_user_id) {
+            if !state.bots.reaches(target.bot_user_id, None) {
                 return Err(offline());
             }
             Permissions::empty()

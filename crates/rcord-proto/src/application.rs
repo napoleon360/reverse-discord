@@ -94,60 +94,10 @@ pub enum EventGate {
 }
 
 pub fn event_gate(event: &str) -> EventGate {
+    if let Some(told) = crate::sharding::bot_event(event) {
+        return told.gate;
+    }
     match event {
-        "READY"
-        | "RESUMED"
-        | "INTERACTION_CREATE"
-        | "SESSIONS_REVOKED"
-        | crate::bot_voice::VOICE_SERVER_UPDATE
-        | crate::bot_voice::VOICE_STATE_REFUSED => EventGate::Always,
-        "GUILD_CREATE"
-        | "GUILD_UPDATE"
-        | "GUILD_DELETE"
-        | "GUILD_ROLE_CREATE"
-        | "GUILD_ROLE_UPDATE"
-        | "GUILD_ROLE_DELETE"
-        | "GUILD_EMOJIS_UPDATE"
-        | "GUILD_STICKERS_UPDATE"
-        | "CHANNEL_CREATE"
-        | "CHANNEL_UPDATE"
-        | "CHANNEL_DELETE"
-        | "CHANNEL_OVERWRITE_UPDATE"
-        | "CHANNEL_OVERWRITE_DELETE"
-        | "CHANNEL_PERMISSIONS_SYNC"
-        | "CHANNEL_PINS_UPDATE"
-        | "THREAD_CREATE"
-        | "THREAD_UPDATE"
-        | "FORUM_UPDATE"
-        | "FORUM_POST_UPDATE"
-        | "GUILD_SCREENING_UPDATE"
-        | crate::onboarding::GUILD_ONBOARDING_UPDATE
-        | crate::super_reactions::GUILD_SUPER_REACTIONS_UPDATE => {
-            EventGate::Intent(Intents::GUILDS)
-        }
-        "GUILD_MEMBER_ADD"
-        | "GUILD_MEMBER_UPDATE"
-        | "GUILD_MEMBER_REMOVE"
-        | "GUILD_MEMBER_PROFILE_UPDATE"
-        | "GUILD_BAN_ADD"
-        | "GUILD_BAN_REMOVE" => EventGate::Intent(Intents::GUILD_MEMBERS),
-        "VOICE_STATE_UPDATE" | "STAGE_STATE_UPDATE" | "VOICE_CHANNEL_STATUS_UPDATE" => {
-            EventGate::Intent(Intents::GUILD_VOICE_STATES)
-        }
-        "MESSAGE_CREATE"
-        | "MESSAGE_UPDATE"
-        | "MESSAGE_DELETE"
-        | "MESSAGE_DELETE_BULK"
-        | "TYPING_START"
-        | "POLL_VOTE_UPDATE"
-        | "MESSAGE_CROSSPOSTED" => EventGate::Intent(Intents::GUILD_MESSAGES),
-        "REACTION_ADD" | "REACTION_REMOVE" | "MESSAGE_REACTION_REMOVE_ALL" => {
-            EventGate::Intent(Intents::GUILD_REACTIONS)
-        }
-        "DM_MESSAGE_CREATE" | "DM_MESSAGE_UPDATE" | "DM_MESSAGE_DELETE" | "DM_PINS_UPDATE"
-        | "DM_REACTION_ADD" | "DM_REACTION_REMOVE" | "DM_UPDATE" | "DM_DELETE" => {
-            EventGate::Intent(Intents::DIRECT_MESSAGES)
-        }
         "PRESENCE_UPDATE"
         | "USER_UPDATE"
         | "USER_SETTINGS_UPDATE"
