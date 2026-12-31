@@ -92,6 +92,11 @@
       <p class="ui-hint">
         rcord ne vérifie pas votre âge et ne demande jamais votre date de naissance : seul ce choix est enregistré.
       </p>
+      {#if !sheltered}
+        <p class="ui-hint" data-testid="protected-sites">
+          Protéger ce compte retire aussitôt leur accès aux sites à qui vous aviez donné votre adresse e-mail ou vos serveurs.
+        </p>
+      {/if}
       {#if safety.locked}
         <p class="ui-alert warning" data-testid="protected-locked">
           Un parent lié a verrouillé cette protection. Vous pouvez rompre le lien à tout moment dans Espace Famille ; il en

@@ -593,7 +593,8 @@ La case « Compte protégé, pour un adolescent » de l’inscription, ou l’in
 - les médias sensibles sont masqués au départ, et « Tout afficher » n’est plus proposé ;
 - les salons 18+ disparaissent, avec les événements du serveur qui s’y tiennent ;
 - votre activité en cours et votre place dans les classements de parties d’un serveur ne sont montrées qu’à vos amis ; le résultat d’une partie reste écrit dans le salon où vous l’avez jouée ;
-- rcord prévient avant chaque lien extérieur.
+- rcord prévient avant chaque lien extérieur ;
+- les sites à qui vous aviez donné votre adresse e-mail ou vos serveurs perdent leur accès aussitôt ; vous pouvez vous y connecter de nouveau, sans partager ces deux informations.
 
 rcord ne vérifie pas l’âge et n’enregistre que ce choix, jamais une date de naissance.
 

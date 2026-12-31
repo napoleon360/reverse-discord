@@ -1,5 +1,6 @@
 use super::{begin_immediate, id_list};
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
+use rcord_proto::oauth::OauthScopes;
 use rcord_proto::safety::{SafetySettings, SensitiveMedia, FAMILY_REQUEST_TTL_SECS};
 use sqlx::{SqliteExecutor, SqlitePool};
 use std::collections::HashSet;
@@ -140,6 +141,13 @@ pub async fn set_protected(
     if outcome != Protection::Changed {
         tx.rollback().await?;
         return Ok(outcome);
+    }
+    if wanted {
+        sqlx::query("DELETE FROM oauth_grants WHERE user_id = ? AND (scopes & ?) <> 0")
+            .bind(id)
+            .bind(OauthScopes::SHELTERED.bits())
+            .execute(&mut *tx)
+            .await?;
     }
     sqlx::query(
         "INSERT INTO account_safety (user_id, protected) VALUES (?1, ?2)

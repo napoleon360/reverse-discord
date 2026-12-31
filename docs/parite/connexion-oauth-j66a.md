@@ -55,7 +55,7 @@ Marques : **identique**, **adapté à rcord** (avec la raison), **non fait** (av
 | Adresse de retour | Adresse complète et domaine en grand, en forme `xn--` s'il contient des lettres étrangères | adapté à rcord : la personne reconnaît le site avant d'accepter |
 | Bouton d'accord | « Autoriser » attend une seconde au premier plan, sans autre clic ; une application renommée ou modifiée entre-temps est relue | adapté à rcord : un double clic fait ailleurs n'accorde rien |
 | Droits accordés en bloc | L'adresse e-mail et la liste des serveurs se décochent | adapté à rcord : vie privée |
-| Compte de mineur | Ces deux droits sont décochés et verrouillés ; le site reçoit la même réponse que pour un refus | adapté à rcord : le site ne doit pas apprendre que le compte est protégé |
+| Compte de mineur | Ces deux droits sont décochés et verrouillés ; le site reçoit la même réponse que pour un refus. Les accès déjà donnés qui portaient un de ces droits sont retirés quand le compte devient protégé | adapté à rcord : le site ne doit pas apprendre que le compte est protégé |
 | Personne non connectée : connexion puis retour à la demande | Idem | identique |
 | Choix du serveur et permissions pour un robot | Idem, mêmes contrôles que `/bot-invite/` | identique |
 

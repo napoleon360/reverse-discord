@@ -713,16 +713,23 @@ pub async fn install(
     Path(application_id): Path<u64>,
     Json(body): Json<InstallRequest>,
 ) -> AppResult<Json<ApplicationInstall>> {
-    install_for(&state, user.id, application_id, &body)
-        .await
-        .map(Json)
+    install_for(
+        &state,
+        user.id,
+        application_id,
+        body.guild_id,
+        Some(body.permissions),
+    )
+    .await
+    .map(Json)
 }
 
 pub(super) async fn install_for(
     state: &AppState,
     user_id: UserId,
     application_id: u64,
-    body: &InstallRequest,
+    guild_id: GuildId,
+    shown: Option<Permissions>,
 ) -> AppResult<ApplicationInstall> {
     state.throttle(
         &format!("application-install:{user_id}"),
@@ -731,7 +738,6 @@ pub(super) async fn install_for(
     )?;
     let record = installable(state, application_id).await?;
     let pool = &state.db.pool;
-    let guild_id = body.guild_id;
     super::guilds::require_permission(state, guild_id, user_id, Permissions::MANAGE_GUILD).await?;
     if moderation::is_banned(pool, guild_id, record.bot_user_id).await? {
         return Err(AppError::Forbidden);
@@ -749,7 +755,7 @@ pub(super) async fn install_for(
         guild_id,
         authority: user_id,
         actor: user_id,
-        permissions: body.permissions,
+        permissions: shown.ok_or_else(super::guide::settings_changed)?,
     };
     let role_id = seat_bot(state, &record, seat).await?;
     describe_install(state, &record, guild_id, Some(role_id)).await

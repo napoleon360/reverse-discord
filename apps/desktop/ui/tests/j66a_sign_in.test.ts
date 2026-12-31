@@ -133,6 +133,8 @@ test("a robot is added to a chosen server with permissions that can be unticked,
   const both = await consent({ preview: { ...preview, scopes: ["identify", "bot"] }, steady: true, robot: { id: "5", name: "Tableau", guilds: [guilds[1]] } });
   assert.equal(off(both.one("oauth-accept")), false, "a robot that is already there does not prevent the person from signing in");
   assert.match(both.one("oauth-robot-there").words(), /permissions ne changent pas/);
+  assert.equal(both.all('[data-testid="oauth-permissions"]').length, 0);
+  assert.match(source("../src/components/OAuth2AuthorizeView.svelte"), /permissions: accepted && asksRobot && !alreadyThere \? permissions : null/, "permissions that were not shown are never sent");
 });
 
 test("the screen keeps nothing on the device, always waits for a click and leaves only to the address given by rcord", () => {
@@ -144,6 +146,7 @@ test("the screen keeps nothing on the device, always waits for a click and leave
   assert.match(screen, /answerSignIn\(asking, preview, /);
   assert.match(source("../src/lib/oauthApi.ts"), /shown: \{ name: shown\.name, icon_url: shown\.icon_url, verified: shown\.verified \}/);
   assert.match(screen, /\(!same \|\| shareEmail\)[\s\S]*\(!same \|\| shareGuilds\)/, "a right that was unticked stays unticked when the request is read again");
+  assert.match(screen, /picked = same && bot\?\.guilds\.some\(/, "the server that was chosen stays chosen");
   for (const agreement of [screen, source("../src/components/BotInvite.svelte"), source("../src/components/EmbeddedActivityFrame.svelte")]) {
     assert.match(agreement, /whenSteady\(\(ready\) => \(steady = ready\)\)/);
     assert.match(agreement, /disabled=\{!steady( \|\||\})/);

@@ -223,7 +223,7 @@ async fn a_password_change_still_under_way_never_undoes_a_reset() {
 }
 
 #[tokio::test]
-async fn a_protected_account_loses_both_rights_at_once_and_they_never_come_back_alone() {
+async fn an_account_that_becomes_protected_loses_the_accesses_that_held_these_rights() {
     let db = seeded().await;
     given(&db.pool).await;
     assert_eq!(
@@ -233,30 +233,64 @@ async fn a_protected_account_loses_both_rights_at_once_and_they_never_come_back_
     safety::set_protected(&db.pool, ALICE, true)
         .await
         .expect("protected");
+    assert_eq!(scopes_read(&db.pool, "a-un").await, None);
     assert_eq!(
-        scopes_read(&db.pool, "a-un").await.as_deref(),
-        Some("identify")
+        traded(&db.pool, APP, "deux", NOW).await,
+        Exchanged::Refused,
+        "the pending code falls with the agreement"
     );
-    let Exchanged::Issued { scopes, .. } = traded(&db.pool, APP, "deux", NOW).await else {
-        panic!("the pending code still signs in");
-    };
-    assert_eq!(scopes.text(), "identify");
-    safety::set_protected(&db.pool, ALICE, false)
-        .await
-        .expect("open again");
-    for token in ["a-un", "a-deux"] {
-        assert_eq!(
-            scopes_read(&db.pool, token).await.as_deref(),
-            Some("identify")
-        );
-    }
-    safety::set_protected(&db.pool, ALICE, true)
-        .await
-        .expect("protected again");
     let Agreed::Given(scopes) = agreed(&db.pool, APP, "trois", NOW).await else {
         panic!("a protected account signs in");
     };
     assert_eq!(scopes.text(), "identify");
+    for (protected, moment) in [(false, "open again"), (true, "protected again")] {
+        safety::set_protected(&db.pool, ALICE, protected)
+            .await
+            .expect(moment);
+        assert_eq!(
+            count(&db.pool, "oauth_grants").await,
+            1,
+            "{moment}: an access without these rights stays"
+        );
+    }
+    let Exchanged::Issued { scopes, .. } = traded(&db.pool, APP, "trois", NOW).await else {
+        panic!("the code still signs in");
+    };
+    assert_eq!(scopes.text(), "identify");
+}
+
+#[tokio::test]
+async fn a_protection_written_by_another_path_still_takes_both_rights_away() {
+    for write in [
+        "INSERT INTO account_safety (user_id, protected) VALUES (1, 1)",
+        "UPDATE account_safety SET protected = 1 WHERE user_id = 1",
+    ] {
+        let db = seeded().await;
+        if write.starts_with("UPDATE") {
+            run(
+                &db.pool,
+                "INSERT INTO account_safety (user_id, protected) VALUES (1, 0)",
+            )
+            .await;
+        }
+        given(&db.pool).await;
+        run(&db.pool, write).await;
+        assert_eq!(
+            scopes_read(&db.pool, "a-un").await.as_deref(),
+            Some("identify"),
+            "{write}"
+        );
+        let Exchanged::Issued { scopes, .. } = traded(&db.pool, APP, "deux", NOW).await else {
+            panic!("the pending code still signs in: {write}");
+        };
+        assert_eq!(scopes.text(), "identify", "{write}");
+        run(&db.pool, "UPDATE account_safety SET protected = 0").await;
+        assert_eq!(
+            scopes_read(&db.pool, "a-un").await.as_deref(),
+            Some("identify"),
+            "the rights never come back alone: {write}"
+        );
+    }
 }
 
 #[tokio::test]

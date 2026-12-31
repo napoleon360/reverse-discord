@@ -100,7 +100,6 @@
     failure = null;
     refused = null;
     retryable = false;
-    picked = "";
     try {
       const read = await previewSignIn(asking.query);
       const bot = read.fault === undefined && read.scopes.includes("bot") ? await installPreview(read.application_id) : null;
@@ -111,6 +110,7 @@
       reader = read.account_id;
       shareEmail = read.email !== undefined && !read.sheltered && (!same || shareEmail);
       shareGuilds = !read.sheltered && (!same || shareGuilds);
+      picked = same && bot?.guilds.some((guild) => guild.id === picked) === true ? picked : "";
       robot = bot;
       preview = read;
     } catch (error) {
@@ -153,7 +153,7 @@
         shareEmail: accepted && shareEmail,
         shareGuilds: accepted && shareGuilds,
         guildId: accepted && asksRobot ? chosen : null,
-        permissions: accepted && asksRobot ? permissions : null,
+        permissions: accepted && asksRobot && !alreadyThere ? permissions : null,
       });
       if (mine !== turn) {
         return;

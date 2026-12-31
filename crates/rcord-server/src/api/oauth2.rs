@@ -22,7 +22,6 @@ use rcord_db::repos::oauth::{
     self, Agreed, Agreement, Client, CodeExchange, Exchanged, Issued, Renewal, Saved,
 };
 use rcord_db::repos::{guilds, roles, safety, sessions, users};
-use rcord_proto::application::InstallRequest;
 use rcord_proto::ids::{ApplicationId, GuildId, Snowflake, UserId};
 use rcord_proto::oauth::{
     is_local_address, redirect_matches, valid_code_challenge, valid_code_verifier, valid_state,
@@ -35,7 +34,7 @@ use rcord_proto::oauth::{
     OAUTH_REDIRECT_REFUSED, OAUTH_REDIRECT_REFUSED_CODE,
 };
 use rcord_proto::voice::constant_time_eq;
-use rcord_proto::{Permissions, ProtoError};
+use rcord_proto::ProtoError;
 use reqwest::Url;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -450,11 +449,14 @@ pub async fn decide(
         let guild_id = decision
             .guild_id
             .ok_or_else(|| AppError::BadRequest("a server is required".into()))?;
-        let request = InstallRequest {
+        let installed = install_for(
+            &state,
+            user.id,
+            application_id.as_u64(),
             guild_id,
-            permissions: decision.permissions.unwrap_or_else(Permissions::empty),
-        };
-        let installed = install_for(&state, user.id, application_id.as_u64(), &request).await?;
+            decision.permissions,
+        )
+        .await?;
         installed_in = Some((guild_id, installed.permissions));
     }
     let Some(redirect_uri) = personal else {

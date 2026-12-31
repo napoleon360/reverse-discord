@@ -53,7 +53,7 @@
   onMount(() => {
     void load();
     return onDispatch((event) => {
-      if (event === OAUTH_AUTHORIZATIONS_UPDATE || event === "RESUMED" || event === "READY") {
+      if (event === OAUTH_AUTHORIZATIONS_UPDATE || event === "USER_SAFETY_UPDATE" || event === "RESUMED" || event === "READY") {
         void load();
       }
     });
@@ -63,8 +63,8 @@
 <section class="ui-section" id="settings-anchor-authorized-apps" data-testid="authorized-apps">
   <h3 class="ui-section-title">Applications autorisées</h3>
   <p class="ui-hint">
-    Les sites et logiciels où vous vous êtes connecté avec rcord. Aucun ne peut lire vos messages. Changer votre mot de passe
-    retire tous ces accès.
+    Les sites et logiciels où vous vous êtes connecté avec rcord. Aucun de ces accès ne permet de lire vos messages. Changer
+    votre mot de passe les retire tous.
   </p>
   {#if notice !== null}
     <p class="ui-alert success" role="status" data-testid="authorized-apps-notice">{notice}</p>

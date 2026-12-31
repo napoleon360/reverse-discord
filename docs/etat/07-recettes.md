@@ -1273,6 +1273,8 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - **Un droit se relit à chaque lecture** : portées du jeton ∩ portées de l’accord, compte et propriétaire actifs, adresse vérifiée, appartenance au serveur, dans la même requête SQL (`oauth::access`). Ne pas garder un droit en mémoire.
 - **Une nouvelle route est fermée d’office aux jetons OAuth** : `AuthUser`, `Caller` et `/metrics` les refusent. Une route qui lit un jeton autrement doit appeler `auth::oauth::refusal`. L’essai `a_token_given_to_a_site_opens_no_other_door` (`e2e_j66a_oauth2_provider.rs`) relit les routes du code source : si une route est déclarée par une constante, il s’arrête et demande qu’on lui dise son chemin.
 - **Le site ne doit rien apprendre d’un compte protégé.** Une réponse nouvelle à un site se compare octet par octet à celle d’une personne qui a refusé (`a_site_cannot_tell_a_protected_account_from_a_person_who_refused`).
+- **Un compte qui devient protégé perd l’accord entier** s’il portait l’adresse ou les serveurs (`safety::set_protected`). Retirer seulement ces deux droits se verrait : aucun autre geste ne les retire ensemble sans nouvelle connexion.
+- **L’écran n’envoie que les permissions qu’il montre.** Robot annoncé comme déjà présent : `permissions` absent, et le serveur refuse (`40183`) s’il est parti entre-temps.
 - Une nouvelle portée : `OauthScope`, sa phrase dans `lib/oauth.ts`, son effet dans `api/oauth2.rs`, la fiche de parité et la documentation du portail.
 - Une route appelée par le navigateur d’un site s’ajoute à `is_open_to_every_site` ; elle ne doit jamais lire de cookie.
 - L’écran d’autorisation ne garde rien sur l’appareil et ne part que vers l’adresse rendue par le serveur.

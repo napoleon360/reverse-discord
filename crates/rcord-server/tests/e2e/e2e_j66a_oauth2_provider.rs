@@ -1429,41 +1429,54 @@ async fn a_site_cannot_tell_a_protected_account_from_a_person_who_refused() {
 }
 
 #[tokio::test]
-async fn an_account_that_becomes_protected_loses_both_rights_at_once() {
+async fn an_account_that_becomes_protected_looks_like_one_that_withdrew_its_agreement() {
     let server = spawn_server("devenu").await;
     let dev = server.register("dev_j66a_devenu").await;
     let alice = server.register("alice_j66a_devenu").await;
     server.proven_address(&alice, "alice@example.org").await;
     let site = server.site(&dev, false).await;
-    let given = server.signed_in(&alice, &site, EVERY_RIGHT).await;
-    let pending = server.code(&alice, &site, EVERY_RIGHT).await;
-    let safety = Some(json!({ "protected": true }));
-    server
-        .ok(Method::PATCH, "/users/@me/safety", &alice, safety)
-        .await;
-    let me = server.me(&given.access).await;
-    assert_eq!(me.status, StatusCode::OK);
-    assert!(!me.text.contains("email") && !me.text.contains("example.org"));
-    let guilds = "/oauth2/users/@me/guilds";
-    refused(
-        &server.call(Method::GET, guilds, &given.access, None).await,
-        StatusCode::FORBIDDEN,
-        "insufficient_scope",
-    );
-    assert_eq!(
-        tokens(&server.redeem(&site, &pending).await).scope,
-        "identify"
-    );
-    assert_eq!(
-        tokens(&server.renew(&site, &given.refresh).await).scope,
-        "identify"
-    );
-    assert_eq!(
-        server.authorized(&alice).await[0]["scopes"],
-        json!(["identify"])
-    );
-
+    let modest = server.site(&dev, false).await;
     let bob = server.register("bob_j66a_devenu").await;
+    let kept = server.signed_in(&alice, &modest, "identify").await;
+    let mut seen: Vec<Vec<(StatusCode, String)>> = Vec::new();
+    for (person, method, path, body) in [
+        (
+            &bob,
+            Method::DELETE,
+            format!("/oauth2/authorizations/{}", site.id),
+            None,
+        ),
+        (
+            &alice,
+            Method::PATCH,
+            "/users/@me/safety".to_string(),
+            Some(json!({ "protected": true })),
+        ),
+    ] {
+        let given = server.signed_in(person, &site, EVERY_RIGHT).await;
+        let pending = server.code(person, &site, EVERY_RIGHT).await;
+        server.ok(method, &path, person, body).await;
+        let guilds = "/oauth2/users/@me/guilds";
+        let answers = [
+            server.me(&given.access).await,
+            server.call(Method::GET, guilds, &given.access, None).await,
+            server.redeem(&site, &pending).await,
+            server.renew(&site, &given.refresh).await,
+        ];
+        refused(&answers[0], StatusCode::UNAUTHORIZED, "invalid_token");
+        seen.push(
+            answers
+                .into_iter()
+                .map(|answer| (answer.status, answer.text))
+                .collect(),
+        );
+    }
+    assert_eq!(seen[0], seen[1], "byte for byte");
+    assert_eq!(server.me(&kept.access).await.status, StatusCode::OK);
+    let left = server.authorized(&alice).await;
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0]["application_id"], json!(modest.id));
+
     let unproven = server.signed_in(&bob, &site, EVERY_RIGHT).await;
     assert_eq!(unproven.scope, "identify guilds guilds.members.read");
     assert!(!server.me(&unproven.access).await.text.contains("email"));
@@ -1724,6 +1737,47 @@ async fn a_robot_joins_through_the_same_screen_and_the_old_link_keeps_its_answer
         )
         .await;
     assert_eq!(answer.status, StatusCode::FORBIDDEN);
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_robot_that_left_never_returns_with_permissions_the_screen_did_not_show() {
+    let server = spawn_server("parti").await;
+    let dev = server.register("dev_j66a_parti").await;
+    let owner = server.register("owner_j66a_parti").await;
+    let site = server.site(&dev, true).await;
+    let guild = server.guild(&owner, &[]).await;
+    let modest = Permissions::VIEW_CHANNEL;
+    let install = format!("/applications/{}/install", site.id);
+    let body = json!({ "guild_id": guild, "permissions": modest });
+    server.post(&install, &owner, body).await;
+    let reset = format!("/applications/{}/bot/reset-token", site.id);
+    let robot = server.post(&reset, &dev, json!({})).await;
+    let robot = format!("Bot {}", robot["token"].as_str().expect("robot token"));
+    let left = read(
+        server
+            .client
+            .delete(format!("{}/api/v1/guilds/{guild}/members/me", server.http))
+            .header("authorization", robot),
+    )
+    .await;
+    assert_eq!(left.status, StatusCode::OK, "{left:?}");
+
+    let asked = server.asked(&site, "identify bot");
+    let unseen = json!({ "guild_id": guild });
+    let answer = server.decided(&owner, asked.clone(), unseen).await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{answer:?}");
+    assert_eq!(answer.json()["code"], json!(SETTINGS_CHANGED));
+    let listed = format!("/guilds/{guild}/applications");
+    let installed = server.ok(Method::GET, &listed, &owner, None).await;
+    assert_eq!(installed, json!([]), "the robot stays out");
+    assert!(server.authorized(&owner).await.is_empty());
+
+    let seen = json!({ "guild_id": guild, "permissions": modest });
+    let answer = server.decided(&owner, asked, seen).await;
+    assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+    let installed = server.ok(Method::GET, &listed, &owner, None).await;
+    assert_eq!(installed[0]["permissions"], json!(modest));
     server.cleanup().await;
 }
 
