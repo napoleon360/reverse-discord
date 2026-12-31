@@ -220,10 +220,17 @@ pub enum Origin {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Delivery {
     pub author_id: UserId,
+    pub launched_by: Option<UserId>,
     pub message_id: MessageId,
     pub content: String,
     pub silent: bool,
     pub origin: Origin,
+}
+
+impl Delivery {
+    fn speakers(&self) -> impl Iterator<Item = UserId> {
+        std::iter::once(self.author_id).chain(self.launched_by)
+    }
 }
 
 pub fn notify(state: &AppState, delivery: Delivery) {
@@ -470,7 +477,11 @@ async fn candidates(state: &AppState, delivery: &Delivery) -> anyhow::Result<Vec
     };
     Ok(listed
         .into_iter()
-        .filter(|user_id| *user_id != delivery.author_id && !presence::is_connected(*user_id))
+        .filter(|user_id| {
+            *user_id != delivery.author_id
+                && Some(*user_id) != delivery.launched_by
+                && !presence::is_connected(*user_id)
+        })
         .collect())
 }
 
@@ -480,14 +491,18 @@ async fn decision_for(
     user_id: UserId,
 ) -> anyhow::Result<(NotifyDecision, Option<StreamerMode>)> {
     let pool = &state.db.pool;
-    if friends::blocked_between(pool, user_id, delivery.author_id).await? {
-        return Ok((NotifyDecision::Silent, None));
+    for speaker in delivery.speakers() {
+        if friends::blocked_between(pool, user_id, speaker).await?
+            || ignores::ignores(pool, user_id, speaker).await?
+        {
+            return Ok((NotifyDecision::Silent, None));
+        }
     }
     let held = match &delivery.origin {
         Origin::Dm { dm_id, .. } => message_requests::is_held(pool, user_id, *dm_id).await?,
         Origin::Channel { .. } => false,
     };
-    if held || ignores::ignores(pool, user_id, delivery.author_id).await? {
+    if held {
         return Ok((NotifyDecision::Silent, None));
     }
     let settings = preferences::settings(pool, user_id).await?;
@@ -804,6 +819,7 @@ mod tests {
     fn payloads_name_the_place_and_hide_sealed_content() {
         let channel = Delivery {
             author_id: UserId::from_u64(1),
+            launched_by: None,
             message_id: MessageId::from_u64(9),
             content: "Bonjour   à tous".into(),
             silent: false,

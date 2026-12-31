@@ -1,3 +1,5 @@
+import { IntegrationTypes, InteractionContexts } from "./constants.ts";
+import type { IntegrationType, InteractionContext } from "./constants.ts";
 import { BuilderError } from "./errors.ts";
 import type {
   ActionRow,
@@ -853,6 +855,37 @@ function permissionsProblem(spec: CommandSpec): string | null {
   return Number.isSafeInteger(bits) && bits >= 0 ? null : `default_member_permissions of ${spec.name} must be a non-negative integer`;
 }
 
+function listProblem(spec: CommandSpec, list: readonly string[] | undefined, known: readonly string[], what: string): string | null {
+  if (list === undefined) {
+    return null;
+  }
+  if (list.length === 0) {
+    return `command ${spec.name} needs at least one ${what}`;
+  }
+  if (new Set(list).size !== list.length) {
+    return `command ${spec.name} lists the same ${what} twice`;
+  }
+  const unknown = list.find((entry) => !known.includes(entry));
+  return unknown === undefined ? null : `command ${spec.name} names an unknown ${what}: ${JSON.stringify(unknown)}`;
+}
+
+function placesProblem(spec: CommandSpec): string | null {
+  const problem =
+    listProblem(spec, spec.contexts, Object.values(InteractionContexts), "context") ??
+    listProblem(spec, spec.integration_types, Object.values(IntegrationTypes), "installation");
+  if (problem !== null) {
+    return problem;
+  }
+  const contexts = spec.contexts ?? [];
+  if (contexts.includes("private_channel") && spec.integration_types !== undefined && !spec.integration_types.includes("user_install")) {
+    return `command ${spec.name} runs in private conversations only when a person can install it`;
+  }
+  if (contexts.includes("bot_dm") && (spec.type ?? 1) !== 1) {
+    return `context menu ${spec.name} cannot run in direct messages`;
+  }
+  return null;
+}
+
 function contextProblem(spec: CommandSpec): string | null {
   if (!isContextMenuName(spec.name)) {
     return `context menu name ${JSON.stringify(spec.name)} must be 1 to 32 characters without surrounding spaces`;
@@ -864,6 +897,10 @@ function contextProblem(spec: CommandSpec): string | null {
 }
 
 export function commandProblem(spec: CommandSpec): string | null {
+  const places = placesProblem(spec);
+  if (places !== null) {
+    return places;
+  }
   const type = spec.type ?? 1;
   if (type !== 1 && type !== 2 && type !== 3) {
     return `command type of ${spec.name} must be 1 (slash), 2 (user menu) or 3 (message menu)`;
@@ -945,6 +982,8 @@ export class ContextMenuCommandBuilder {
   #name = "";
   #type: 2 | 3;
   #permissions: number | null = null;
+  #contexts: InteractionContext[] | null = null;
+  #installations: IntegrationType[] | null = null;
 
   constructor(type: ContextMenuType | 2 | 3 = "user", name?: string) {
     this.#type = menuType(type);
@@ -987,16 +1026,33 @@ export class ContextMenuCommandBuilder {
     return this;
   }
 
+  setContexts(...contexts: InteractionContext[]): this {
+    this.#contexts = [...contexts];
+    return this;
+  }
+
+  setIntegrationTypes(...types: IntegrationType[]): this {
+    this.#installations = [...types];
+    return this;
+  }
+
   toJSON(): CommandSpec {
     if (this.#name === "") {
       throw new BuilderError("a context menu needs a name");
     }
-    return {
+    const spec: CommandSpec = {
       name: this.#name,
       description: "",
       type: this.#type,
       ...(this.#permissions === null ? {} : { default_member_permissions: this.#permissions }),
+      ...(this.#contexts === null ? {} : { contexts: [...this.#contexts] }),
+      ...(this.#installations === null ? {} : { integration_types: [...this.#installations] }),
     };
+    const problem = commandProblem(spec);
+    if (problem !== null) {
+      throw new BuilderError(problem);
+    }
+    return spec;
   }
 }
 
@@ -1183,9 +1239,21 @@ export class SlashCommandSubcommandGroupBuilder {
 export class SlashCommandBuilder extends OptionHolder {
   #branches: Array<SlashCommandSubcommandBuilder | SlashCommandSubcommandGroupBuilder> = [];
   #permissions: number | null = null;
+  #contexts: InteractionContext[] | null = null;
+  #installations: IntegrationType[] | null = null;
 
   setDefaultMemberPermissions(bits: number | bigint | null): this {
     this.#permissions = memberPermissions(bits);
+    return this;
+  }
+
+  setContexts(...contexts: InteractionContext[]): this {
+    this.#contexts = [...contexts];
+    return this;
+  }
+
+  setIntegrationTypes(...types: IntegrationType[]): this {
+    this.#installations = [...types];
     return this;
   }
 
@@ -1214,6 +1282,8 @@ export class SlashCommandBuilder extends OptionHolder {
       description: this.description,
       ...(options.length > 0 ? { options } : {}),
       ...(this.#permissions === null ? {} : { default_member_permissions: this.#permissions }),
+      ...(this.#contexts === null ? {} : { contexts: [...this.#contexts] }),
+      ...(this.#installations === null ? {} : { integration_types: [...this.#installations] }),
     };
     const problem = commandProblem(spec);
     if (problem !== null) {

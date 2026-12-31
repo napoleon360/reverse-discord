@@ -1,6 +1,6 @@
 # rcord-bot (Python)
 
-SDK officiel pour écrire un robot rcord en Python 3.11 ou plus, en `asyncio`, avec **la seule bibliothèque standard**, typé strictement (`py.typed`, zéro erreur `pyright --strict`, donc zéro erreur Pylance). Il couvre toute l'API des robots (J31, J32, J45, J50a) : REST complet avec erreurs typées, gateway robuste, client WebSocket RFC 6455 intégré, commandes slash et sous-commandes, menus contextuels `USER` et `MESSAGE`, boutons, menus, modales, réponses différées (automatiques si besoin) et suivis, fichiers et `attachment://` (multipart écrit à la main), messages privés, surcharges de salon, exclusions et journal d'audit paginé, cache local borné, routeur d'interactions et cogs à décorateurs, voix sur plusieurs serveurs (paquets Opus de 20 ms, fichiers Ogg Opus, pont ffmpeg facultatif). Version 0.3.0 : nouveautés et migration depuis la 0.2 dans [CHANGELOG.md](CHANGELOG.md).
+SDK officiel pour écrire un robot rcord en Python 3.11 ou plus, en `asyncio`, avec **la seule bibliothèque standard**, typé strictement (`py.typed`, zéro erreur `pyright --strict`, donc zéro erreur Pylance). Il couvre toute l'API des robots (J31, J32, J45, J50a) : REST complet avec erreurs typées, gateway robuste, client WebSocket RFC 6455 intégré, commandes slash et sous-commandes, menus contextuels `USER` et `MESSAGE`, boutons, menus, modales, réponses différées (automatiques si besoin) et suivis, fichiers et `attachment://` (multipart écrit à la main), messages privés, surcharges de salon, exclusions et journal d'audit paginé, cache local borné, routeur d'interactions et cogs à décorateurs, voix sur plusieurs serveurs (paquets Opus de 20 ms, fichiers Ogg Opus, pont ffmpeg facultatif). Version 0.4.0 : nouveautés et migration depuis la 0.3 dans [CHANGELOG.md](CHANGELOG.md).
 
 ## Installation
 
@@ -93,6 +93,21 @@ Les décorateurs (`slash`, `slash_group` avec `.subcommand(chemin)` et `.autocom
 - Échéances : `deadline` vaut 3 s pour un menu, 5 s pour une commande slash ; `auto_defer=True` (ou `AutoDefer(ephemeral=True)`) sur une commande, ou `interaction.auto_defer(...)`, diffère la réponse une seconde avant l'échéance ; `InteractionExpiredError` (`phase` `"response"` ou `"token"`, 15 minutes) est levée avant tout envoi, et un 404 du serveur devient la même erreur. Horloge réglable par `clock=` sur le robot.
 - Fichiers : `files=[...]` sur `reply`, `update`, `follow_up`, `edit_reply`, `edit_follow_up`, `bot.send_message` et `bot.edit_message` (`AttachmentBuilder(chemin | octets | flux, name=, description=, spoiler=)` ou un chemin) ; `attachments=[...]` (identifiants à garder) lors d'une modification ; une réponse éphémère refuse les fichiers (`EphemeralFilesError` avant l'envoi).
 
+## Applications personnelles
+
+`integration_types=["guild_install", "user_install"]` dit qui installe la commande, `contexts=["guild", "private_channel"]` où elle sert. L'application propose aussi l'installation par une personne dans le portail des développeurs, « Installations possibles ». La personne l'installe pour elle et s'en sert partout où elle écrit, sauf dans une conversation secrète.
+
+Le robot n'entre nulle part : il reçoit la commande, et seulement elle. `interaction.is_personal` vaut alors vrai, `in_private_channel` dit si elle vient d'une conversation privée, `guild_id` vaut `""` dans ce cas. Pas d'historique, de membres, de noms de salon ou de serveur, de rôles ni de permissions. La réponse publique suit les droits de la personne et porte « Utilisé par » et son nom ; sans « Utiliser des applications externes » dans le salon, elle n'est visible que par elle, et le reçu ne le dit pas. Cinq messages de suivi au plus. `ErrorCodes.PERSONAL_ANSWER_REFUSED` : la réponse n'est pas partie ; la personne sait pourquoi, l'application non.
+
+## OAuth 2.0
+
+`OAuthClient` sert à un site, côté serveur : `start(scopes)` rend `url`, `state` et `code_verifier` à garder dans la session de la personne ; `read_callback(adresse, state)` vérifie le retour et rend le code ; `await exchange_code(code, code_verifier)`, `refresh(jeton)` et `revoke(jeton)` font le reste, `user`, `guilds` et `member` lisent ce que la personne a accepté. `authorize_url(["applications.commands"])` propose d'installer l'application pour soi.
+
+- PKCE en S256 seulement ; une application publique (sans secret) ne peut pas s'en passer.
+- Le secret ne sort ni dans une erreur ni par `repr`, et le client refuse d'être sérialisé. Ne le mettez jamais dans une page.
+- Un jeton de rafraîchissement sert une fois : gardez celui que `refresh` vient de rendre.
+- Une page qui ouvre l'accord dans une petite fenêtre ne reçoit rien par `window.opener` : utilisez une redirection ordinaire.
+
 ## API REST typée
 
 `bot.api` (`RcordApi`) expose les 68 routes ouvertes aux robots (`BOT_ROUTES`), avec des modèles `TypedDict` (`rcord_bot.models`) ; chaque action accepte `reason=`, envoyée dans `X-Audit-Log-Reason`. Débit tenu d'avance (20 requêtes par 10 secondes, 4 places réservées aux réponses d'interaction), pause globale sur 429 selon `retry_after` ou `Retry-After`, nouvel essai des lectures sur 502, 503, 504 et coupure. Options : `rate_limit=RateLimit(...)` ou `False`, `on_rate_limit=...`, `transport=...` (tests).
@@ -129,4 +144,4 @@ python -B -m unittest discover -s tests          # unitaires, et tests réels si
 npx pyright@1.1.408                               # pyrightconfig.json : mode strict, Python 3.11
 ```
 
-Les tests réels (`tests/test_live.py`, `tests/test_j50b_live.py`) démarrent un `rcord-server` éphémère (et `rcord-voice` pour le SFU) sous `target/` ; `RCORD_SERVER_BIN` et `RCORD_VOICE_BIN` choisissent les exécutables.
+Les tests réels (`tests/test_live.py`, `tests/test_j50b_live.py`, `tests/test_j66b_live.py`) démarrent un `rcord-server` éphémère (et `rcord-voice` pour le SFU) sous `target/` ; `RCORD_SERVER_BIN` et `RCORD_VOICE_BIN` choisissent les exécutables.

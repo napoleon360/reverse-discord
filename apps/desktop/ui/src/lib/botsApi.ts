@@ -7,6 +7,7 @@ import type {
   AvailableCommand,
   CreatedApplication,
   InstallPreview,
+  IntegrationType,
   CommandChoice,
   InteractionAccepted,
   ModalValue,
@@ -24,7 +25,7 @@ export function createApplication(name: string, description: string): Promise<Cr
 
 export function updateApplication(
   applicationId: Id,
-  patch: { name?: string; description?: string },
+  patch: { name?: string; description?: string; integration_types?: IntegrationType[] },
 ): Promise<Application> {
   return request<Application>("PATCH", `/applications/${idSegment(applicationId)}`, patch);
 }

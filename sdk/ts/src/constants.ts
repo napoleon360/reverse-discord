@@ -58,6 +58,7 @@ export const Permissions = {
   MANAGE_NICKNAMES: 1 << 21,
   MANAGE_ROLES: 1 << 22,
   USE_SOUNDBOARD: 1 << 23,
+  USE_EXTERNAL_APPS: 1 << 24,
 } as const;
 
 export const CHANNEL_SCOPED_PERMISSIONS: number =
@@ -75,7 +76,8 @@ export const CHANNEL_SCOPED_PERMISSIONS: number =
   Permissions.MENTION_EVERYONE |
   Permissions.PRIORITY_SPEAKER |
   Permissions.MANAGE_ROLES |
-  Permissions.USE_SOUNDBOARD;
+  Permissions.USE_SOUNDBOARD |
+  Permissions.USE_EXTERNAL_APPS;
 
 export const CommandType = {
   CHAT_INPUT: 1,
@@ -84,6 +86,21 @@ export const CommandType = {
 } as const;
 
 export type CommandTypeValue = (typeof CommandType)[keyof typeof CommandType];
+
+export const IntegrationTypes = {
+  GUILD_INSTALL: "guild_install",
+  USER_INSTALL: "user_install",
+} as const;
+
+export type IntegrationType = (typeof IntegrationTypes)[keyof typeof IntegrationTypes];
+
+export const InteractionContexts = {
+  GUILD: "guild",
+  BOT_DM: "bot_dm",
+  PRIVATE_CHANNEL: "private_channel",
+} as const;
+
+export type InteractionContext = (typeof InteractionContexts)[keyof typeof InteractionContexts];
 
 export const OverwriteType = {
   ROLE: 0,
@@ -104,6 +121,7 @@ export const RateLimits = {
   INTERACTION_TOKEN_TTL_MS: 900_000,
   AUTOCOMPLETE_WAIT_MS: 3_000,
   FOLLOWUPS_MAX: 10,
+  PERSONAL_FOLLOWUPS_MAX: 5,
   MODAL_TTL_MS: 600_000,
   DM_OPENS_PER_MINUTE: 5,
   DM_MESSAGES_PER_SECOND: 1,

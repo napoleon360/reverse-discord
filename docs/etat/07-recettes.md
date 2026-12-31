@@ -1279,3 +1279,14 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - Une route appelée par le navigateur d’un site s’ajoute à `is_open_to_every_site` ; elle ne doit jamais lire de cookie.
 - L’écran d’autorisation ne garde rien sur l’appareil et ne part que vers l’adresse rendue par le serveur.
 - **Un bouton qui donne un droit attend `whenSteady`** (`lib/steady.ts`) : la page doit être au premier plan, sans clic, depuis une seconde. Sans cela, le second clic d’un double clic fait ailleurs tombe sur « Autoriser ». Utilisé par l’écran d’autorisation, par `/bot-invite/` et par la demande d’identité d’une application lancée dans un salon vocal.
+
+### Garde-fous de J66b (applications personnelles)
+
+- **Une interaction dit par quelle porte elle passe** : `Pending.personal`. `offered_here` (`personal_apps.rs`) tranche : robot membre du serveur et commande offerte aux serveurs, la porte du serveur, avec tous ses contrôles ; sinon l’installation personnelle. Un refus de la première ne bascule jamais vers la seconde.
+- **Ce qui part à l’application passe par `public_identity`, `identity_of` et `only_the_text`.** Un nouveau champ d’`INTERACTION_CREATE` se demande d’abord s’il parle de quelqu’un, d’un salon ou d’un serveur. L’essai `a_command_runs_where_the_robot_never_was_and_opens_no_door_to_it` compare la liste exacte des clés.
+- **Rien ne dit à l’application pourquoi sa réponse n’est pas partie**, ni qu’elle n’a été vue que par la personne : même reçu (`Sent::receipt`), un seul code (`40196`). Un nouveau motif s’ajoute à `AnswerRefusal`, jamais au refus rendu au robot.
+- **Une réponse publique est un message de la personne** : `launched_by` choisit de qui relire les droits, l’AutoMod, le mode lent et les blocages. Une nouvelle règle d’envoi de message lit `launched_by().unwrap_or(author_id)`.
+- **`still_standing` ouvre chaque route à jeton** : installation, appartenance, salon et conversation relus à chaque appel. Une raison de plus de couper s’ajoute dans `standing`.
+- **Une installation tombe par déclencheur SQL**, dans l’écriture qui la rend invalide ; l’appelant annonce ensuite avec `withdrawn`, qui oublie aussi les jetons en cours.
+- Une nouvelle permission se classe dans `Permissions` (proto), `permissionFlags.ts`, `settingsTree.ts`, les deux SDK et Nex (`core/permissions.py`, `locales`) ; l’essai de parité du SDK TypeScript et `test_permissions` de Nex le vérifient.
+- **Exemples du portail** : `SDK_EXAMPLES` (`devDocs.ts`) est exécuté tel quel par `sdk/ts/tests/j66b.test.ts` et `sdk/python/tests/test_j66b.py` (en CI, instance simulée), puis par `j66b.live.test.ts` et `test_j66b_live.py` contre un vrai `rcord-server`.

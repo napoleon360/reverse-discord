@@ -7,9 +7,9 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { sdkExample } from "../../../apps/desktop/ui/src/lib/devDocs.ts";
 import * as sdk from "../src/index.ts";
 import { Permissions } from "../src/index.ts";
+import { runExample } from "./documented.ts";
 import {
   COMMUNITY_INTENTS,
   COMMUNITY_PERMISSIONS,
@@ -390,25 +390,6 @@ async function radioFixes(t: TestContext, harness: Harness, flavour: string, com
 }
 
 const TINY_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64");
-const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...args: string[]) => (...values: unknown[]) => Promise<unknown>;
-const SDK_NAMES = Object.keys(sdk).filter((name) => /^[A-Za-z_$][\w$]*$/.test(name));
-
-async function runExample(id: string, context: Record<string, unknown>): Promise<string[]> {
-  const code = sdkExample(id, "ts");
-  const run = new AsyncFunction("context", "sdk", `const { ${Object.keys(context).join(", ")} } = context;\nconst { ${SDK_NAMES.join(", ")} } = sdk;\n${code}`);
-  const logged: string[] = [];
-  const original = console.log;
-  console.log = (...values: unknown[]) => {
-    logged.push(values.map((value) => String(value)).join(" "));
-  };
-  try {
-    await run(context, sdk);
-  } finally {
-    console.log = original;
-  }
-  return logged;
-}
-
 async function entries(source: AsyncIterable<sdk.AuditLogItem>): Promise<sdk.AuditLogItem[]> {
   const found: sdk.AuditLogItem[] = [];
   for await (const entry of source) {

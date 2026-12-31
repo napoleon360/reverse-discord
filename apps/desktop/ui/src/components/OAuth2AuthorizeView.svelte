@@ -5,9 +5,10 @@
   import { motion } from "../lib/avatarMotion";
   import { installPreview } from "../lib/botsApi";
   import { avatarPicture, initials } from "../lib/format";
-  import { FAULTS, FORBIDDEN, readRequest, requestedFlags, signsIn } from "../lib/oauth";
+  import { FAULTS, forbiddenTo, readRequest, requestedFlags, signsIn } from "../lib/oauth";
   import type { AuthorizationPreview, OauthScope } from "../lib/oauth";
   import { answerSignIn, previewSignIn, refusalKind, refusalText } from "../lib/oauthApi";
+  import { NEVER_RECEIVED, RECEIVED } from "../lib/personalApps";
   import { accountSwitcher } from "../lib/profileModal";
   import { whenSteady } from "../lib/steady";
   import { app, selectGuild } from "../lib/store";
@@ -36,6 +37,7 @@
   let busy = $state(false);
   let leaving = $state(false);
   let joined = $state<{ id: string; name: string } | null>(null);
+  let carried = $state(false);
   let turn = 0;
   let reader: string | null = null;
 
@@ -164,6 +166,8 @@
       } else if (outcome.installed_in !== undefined) {
         const id = outcome.installed_in;
         joined = { id, name: choices.find((choice) => choice.value === id)?.label ?? "votre serveur" };
+      } else if (outcome.installed_for_you === true) {
+        carried = true;
       } else {
         finish();
       }
@@ -233,6 +237,14 @@
           <button type="button" class="button-primary" onclick={() => finish(joined?.id ?? null)}>Ouvrir le serveur</button>
           <button type="button" class="button-quiet" onclick={() => finish()}>Fermer</button>
         </div>
+      {:else if carried}
+        <h2 id="oauth-title">{preview.name}</h2>
+        <p class="lead" role="status" data-testid="oauth-carried">
+          Cette application est installée pour vous : tapez « / » dans un salon, un message privé ou un groupe.
+        </p>
+        <div class="actions">
+          <button type="button" class="button-primary" onclick={() => finish()} data-testid="oauth-carried-close">Ouvrir rcord</button>
+        </div>
       {:else}
         {@render picture(icon, preview.name, false)}
         <h2 id="oauth-title">{preview.name}</h2>
@@ -293,6 +305,21 @@
               {/if}
             </section>
           {/if}
+          {#if preview.personal !== undefined}
+            <section class="block" aria-labelledby="oauth-personal" data-testid="oauth-personal">
+              <h3 id="oauth-personal">{preview.personal.installed === true ? "Déjà installée pour vous" : "L'installer pour vous"}</h3>
+              <p class="ui-hint">
+                Ses commandes vous suivent dans vos salons, vos messages privés et vos groupes. Ses réponses publiques portent
+                « Utilisé par » et votre nom. À chaque commande, elle reçoit :
+              </p>
+              {#each RECEIVED as line (line)}
+                <p class="right"><Icon name="check" size={16} />{line}</p>
+              {/each}
+              <p class="ui-hint">
+                {NEVER_RECEIVED} Pour la retirer : Paramètres, Connexions & Applications autorisées.
+              </p>
+            </section>
+          {/if}
           {#if asksRobot}
             <section class="block" aria-labelledby="oauth-robot">
               <h3 id="oauth-robot">Ajouter son robot à un serveur</h3>
@@ -334,7 +361,7 @@
           <section class="block" aria-labelledby="oauth-never" data-testid="oauth-never">
             <h3 id="oauth-never">Avec votre compte, elle ne pourra pas</h3>
             <ul>
-              {#each FORBIDDEN as line (line)}
+              {#each forbiddenTo(preview.personal !== undefined) as line (line)}
                 <li><Icon name="close" size={16} />{line}</li>
               {/each}
             </ul>

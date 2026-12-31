@@ -124,6 +124,21 @@ from .errors import (
 from .files import AttachmentBuilder, PreparedFile, attachment_refs, check_file_name, multipart_body, prepare_files
 from .gateway import CloseDecision, GatewayConnection, backoff_delay, close_decision
 from .interaction import Interaction, message_parts
+from .models import IntegrationType, InteractionContext
+from .oauth import (
+    OAUTH_SCOPES,
+    OAuthClient,
+    OAuthError,
+    OAuthGuild,
+    OAuthMember,
+    OAuthScope,
+    OAuthTokens,
+    OAuthUser,
+    PkcePair,
+    SignInStart,
+    pkce_pair,
+    random_token,
+)
 from .permissions import MemberAccess, channel_permissions, layered_overwrites, permission_names
 from .rest import RateLimit, RateLimitEvent, RestClient, SlidingWindow, announced_wait, audit_reason_header, retry_delay
 from .router import (
@@ -145,7 +160,7 @@ from .routes import BOT_ROUTES, RcordApi, RouteDescription
 from .voice import Disconnect, PlaybackResult, VoiceConnection, VoiceDriver, VoiceSession
 from .websocket import WebSocket
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "ALL_PERMISSIONS",
@@ -155,8 +170,20 @@ __all__ = [
     "CHANNEL_SCOPED_PERMISSIONS",
     "DEFAULT_INTENTS",
     "ERROR_EXPLANATIONS",
+    "IntegrationType",
+    "InteractionContext",
+    "OAUTH_SCOPES",
+    "OAuthClient",
+    "OAuthError",
+    "OAuthGuild",
+    "OAuthMember",
+    "OAuthScope",
+    "OAuthTokens",
+    "OAuthUser",
     "OPUS_SILENCE",
+    "PkcePair",
     "RCORD_EPOCH_MS",
+    "SignInStart",
     "TERMINAL_VOICE_CODES",
     "TIMEOUT_MAX_SECONDS",
     "TIMEOUT_MIN_SECONDS",
@@ -300,7 +327,9 @@ __all__ = [
     "parse_duration",
     "parse_opus_head",
     "permission_names",
+    "pkce_pair",
     "prepare_files",
+    "random_token",
     "read_ogg_opus",
     "redact_path",
     "require_secure_transport",

@@ -68,8 +68,8 @@ pub async fn insert(
     sqlx::query(
         "INSERT INTO message_app_data
              (message_id, application_id, webhook_id, automation_id, feed_id, follow_id, author_name,
-              author_avatar, embeds_json, components_json, interaction_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              author_avatar, embeds_json, components_json, interaction_json, personal_user_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (message_id) DO UPDATE SET
              embeds_json = excluded.embeds_json,
              components_json = excluded.components_json,
@@ -90,6 +90,7 @@ pub async fn insert(
             .as_ref()
             .map(|interaction| json_of(serde_json::to_string(interaction))),
     )
+    .bind(app.launched_by().map(|id| id.as_u64() as i64))
     .execute(pool)
     .await?;
     Ok(())

@@ -24,11 +24,12 @@
   import type { MarkdownContext, MentionLabel } from "../lib/markdown";
   import { rolePaint } from "../lib/permissions";
   import { pendingInteractions, press } from "../lib/slashCommands";
-  import { app, findUser, isEveryoneRole, memberColor } from "../lib/store";
+  import { app, findUser, isEveryoneRole, launcherOf, lookupUser, memberColor } from "../lib/store";
   import { streamer } from "../lib/streamerMode";
   import { dismissEphemeral } from "../lib/accountActions";
   import EmbedMarkdown from "./EmbedMarkdown.svelte";
   import Icon from "./Icon.svelte";
+  import InteractionCaption from "./InteractionCaption.svelte";
   import RcordSelect from "./RcordSelect.svelte";
   import SensitiveTile from "./SensitiveTile.svelte";
 
@@ -56,9 +57,6 @@
   const parts = $derived(message.app ?? {});
   const embeds = $derived(parts.embeds ?? []);
   const rows = $derived(parts.components ?? []);
-  const invoker = $derived(
-    parts.interaction === undefined ? null : displayName(findUser($app, parts.interaction.user_id), parts.interaction.user_id),
-  );
   const label = $derived(parts.author_name ?? displayName(findUser($app, message.author_id), message.author_id));
   const busy = $derived(
     new Set(
@@ -69,6 +67,15 @@
   );
 
   const context = $derived(embedContext(embeds));
+  const launcher = $derived(launcherOf(message));
+  const reserved = $derived(launcher !== null && launcher !== $app.user?.id);
+  const reservedNote = $derived(reserved && rows.some((row) => row.components.some((entry) => entry.type !== "button" || entry.style !== "link")));
+
+  $effect(() => {
+    if (launcher !== null) {
+      lookupUser(message.author_id);
+    }
+  });
 
   const deferred = $derived(parts.interaction?.deferred === true);
   const stale = $derived(deferred && deferredStale(snowflakeDate(message.id)?.getTime() ?? null, Date.now()));
@@ -196,13 +203,8 @@
   }
 </script>
 
-{#if parts.interaction !== undefined && invoker !== null}
-  <p class="caption" data-testid="interaction-caption">
-    <Icon name="reply" size={14} />
-    <strong>{invoker}</strong> a utilisé <code
-      >{parts.interaction.context_menu === true ? "" : "/"}{parts.interaction.name}</code
-    >
-  </p>
+{#if launcher === null}
+  <InteractionCaption {message} />
 {/if}
 
 {#if deferred}
@@ -331,7 +333,7 @@
           <button
             type="button"
             class={`button ${button.style}`}
-            disabled={button.disabled === true || busy.has(button.custom_id ?? "")}
+            disabled={reserved || button.disabled === true || busy.has(button.custom_id ?? "")}
             aria-busy={busy.has(button.custom_id ?? "")}
             data-testid={`component-button-${button.custom_id ?? ""}`}
             onclick={() => void trigger(button.custom_id ?? "")}
@@ -353,13 +355,13 @@
               placeholder={select.placeholder ?? "Choisir…"}
               label={select.placeholder ?? "Menu de l'application"}
               testid={`component-select-${select.custom_id}`}
-              disabled={select.disabled === true || busy.has(select.custom_id)}
+              disabled={reserved || select.disabled === true || busy.has(select.custom_id)}
               compact
               onchange={(value: string) => void trigger(select.custom_id, [value])}
             />
           </div>
         {:else}
-          <fieldset class="multi" disabled={select.disabled === true || busy.has(select.custom_id)}>
+          <fieldset class="multi" disabled={reserved || select.disabled === true || busy.has(select.custom_id)}>
             <legend>{select.placeholder ?? "Choisir"}</legend>
             {#each select.options as option (option.value)}
               <label class="choice">
@@ -394,13 +396,13 @@
               placeholder={entityPlaceholder(entity)}
               label={entityPlaceholder(entity)}
               testid={`component-select-${entity.custom_id}`}
-              disabled={entity.disabled === true || busy.has(entity.custom_id)}
+              disabled={reserved || entity.disabled === true || busy.has(entity.custom_id)}
               compact
               onchange={(value: string) => void trigger(entity.custom_id, [value])}
             />
           </div>
         {:else}
-          <fieldset class="multi entities" disabled={entity.disabled === true || busy.has(entity.custom_id)}>
+          <fieldset class="multi entities" disabled={reserved || entity.disabled === true || busy.has(entity.custom_id)}>
             <legend>{entityPlaceholder(entity)}</legend>
             {#each entityChoices(entity) as option (option.value)}
               <label class="choice">
@@ -430,6 +432,10 @@
   </div>
 {/each}
 
+{#if reservedNote}
+  <p class="ephemeral" data-testid="components-reserved">Seule la personne qui a lancé la commande peut utiliser ces boutons.</p>
+{/if}
+
 {#if notice !== null}
   <p class="notice" role="alert">{notice}</p>
 {/if}
@@ -443,18 +449,6 @@
 {/if}
 
 <style>
-  .caption {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 2px 0 4px;
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-  }
-  .caption code {
-    color: var(--text-normal);
-    font-family: var(--rcord-font-mono, monospace);
-  }
   .embed {
     container-type: inline-size;
     display: flex;

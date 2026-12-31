@@ -282,7 +282,7 @@ pub async fn deliver_with_card(
             super::notices::insert_card(&mut tx, slot.message_id, slot.user_id, card, now).await?;
         }
         read_states::advance_dm_author(&mut tx, dm_id, system_id, slot.message_id).await?;
-        read_states::bump_dm_unread(&mut tx, dm_id, system_id).await?;
+        read_states::bump_dm_unread(&mut tx, dm_id, system_id, None).await?;
         placed.push(Placed {
             user_id: slot.user_id,
             dm_id,

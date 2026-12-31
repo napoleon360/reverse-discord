@@ -544,5 +544,6 @@ pub async fn head(
         public_names: super::public_web::exported_names(pool, user_id).await?,
         invite_waits: super::insights::exported(pool, user_id).await?,
         authorized_applications: super::oauth::exported(pool, user_id).await?,
+        personal_applications: super::user_apps::exported(pool, user_id).await?,
     }))
 }

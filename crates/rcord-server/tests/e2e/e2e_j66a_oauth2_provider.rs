@@ -33,6 +33,7 @@ const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const FRAME_TIMEOUT: Duration = Duration::from_secs(20);
 const SETTINGS_CHANGED: i64 = 40183;
 const REDIRECT_REFUSED: i64 = 40193;
+const INSTALL_REFUSED: i64 = 40197;
 const ACCOUNT_CHANGED: i64 = 40194;
 
 struct TestServer {
@@ -664,7 +665,14 @@ async fn a_bad_request_stays_in_rcord_until_the_person_clicks() {
             "invalid_scope",
         ),
         (json!({ "scope": "email" }), "invalid_scope"),
-        (json!({ "scope": "applications.commands" }), "invalid_scope"),
+        (
+            json!({ "scope": "identify applications.commands" }),
+            "invalid_scope",
+        ),
+        (
+            json!({ "scope": "guilds applications.commands" }),
+            "invalid_scope",
+        ),
         (json!({ "scope": "" }), "invalid_scope"),
         (
             json!({ "code_challenge": null, "code_challenge_method": null }),
@@ -693,6 +701,15 @@ async fn a_bad_request_stays_in_rcord_until_the_person_clicks() {
         assert_eq!(returned(&location, "state").as_deref(), Some("xyz"));
         assert_eq!(returned(&location, "code"), None);
     }
+    let answer = server
+        .call(
+            Method::POST,
+            "/oauth2/authorize/preview",
+            &alice.token,
+            Some(changed(json!({ "scope": "applications.commands" }))),
+        )
+        .await;
+    refused_code(&answer, StatusCode::FORBIDDEN, INSTALL_REFUSED);
     let answer = server
         .decided(
             &alice,

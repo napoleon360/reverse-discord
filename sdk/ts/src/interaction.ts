@@ -1,5 +1,6 @@
 import { ActionRowBuilder, EmbedBuilder, ModalBuilder, embeds, rows } from "./builders.ts";
 import { RateLimits } from "./constants.ts";
+import type { IntegrationType, InteractionContext } from "./constants.ts";
 import { BuilderError, InteractionExpiredError, NotFoundError, ephemeralFilesRefusal } from "./errors.ts";
 import { attachmentRefs, prepareFiles } from "./files.ts";
 import type { FileInput, PreparedFile } from "./files.ts";
@@ -96,6 +97,10 @@ export class Interaction {
   readonly token: string;
   readonly applicationId: Snowflake;
   readonly guildId: Snowflake;
+  readonly context: InteractionContext;
+  readonly dmId: Snowflake | null;
+  readonly integrationType: IntegrationType;
+  readonly locale: string | null;
   readonly channelId: Snowflake;
   readonly user: User;
   readonly data: InteractionData;
@@ -116,7 +121,11 @@ export class Interaction {
     this.id = payload.id;
     this.token = payload.token;
     this.applicationId = payload.application_id;
-    this.guildId = payload.guild_id;
+    this.guildId = payload.guild_id ?? "";
+    this.context = payload.context ?? "guild";
+    this.dmId = payload.dm_id ?? null;
+    this.integrationType = payload.integration_type ?? "guild_install";
+    this.locale = payload.locale ?? null;
     this.channelId = payload.channel_id;
     this.user = payload.user;
     this.data = payload.data;
@@ -130,6 +139,14 @@ export class Interaction {
 
   get kind(): InteractionKind {
     return this.data.type;
+  }
+
+  get isPersonal(): boolean {
+    return this.integrationType === "user_install";
+  }
+
+  get inPrivateChannel(): boolean {
+    return this.context === "private_channel";
   }
 
   get isCommand(): boolean {

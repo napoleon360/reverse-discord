@@ -4,6 +4,7 @@ import { ApiError } from "./api";
 import type { Id } from "./api";
 import type { AvailableCommand, CommandChoice, ModalCreate, ModalValue, OptionValue } from "./appTypes";
 import { isSlashCommand } from "./appTypes";
+import { USER_APPLICATIONS_UPDATE, refusedAnswer } from "./personalApps";
 import { INTERACTION_WAIT_MS, commandOptions, contextCommands, findCommand } from "./botKit";
 import {
   autocompleteCommand,
@@ -16,6 +17,7 @@ import {
 } from "./botsApi";
 import { answerTrace, readModal, scopedDm } from "./interactionTrace";
 import { onDispatch } from "./panels";
+import { describe } from "./store";
 import { pushToast } from "./toasts";
 
 export type PendingInteraction = {
@@ -64,10 +66,16 @@ function failure(error: unknown): string {
     if (error.code === 40090) {
       return error.message;
     }
+    if (error.code === 40199) {
+      return "Seule la personne qui a lancé cette commande peut utiliser ses boutons et ses menus.";
+    }
     if (error.status === 429) {
       return "Trop de requêtes, réessayez dans un instant.";
     }
-    return error.message;
+    if (error.status === 404) {
+      return "Cette commande n'est plus disponible.";
+    }
+    return describe(error);
   }
   return "L'interaction n'a pas pu être envoyée.";
 }
@@ -203,12 +211,17 @@ export async function runContext(
   }
 }
 
-export async function runSlash(guildId: Id, channelId: Id, content: string): Promise<SlashOutcome> {
+export async function runSlash(
+  guildId: Id,
+  channelId: Id,
+  content: string,
+  chosen: Id | null = null,
+): Promise<SlashOutcome> {
   const commands = await commandsFor(guildId);
   if (commands === null) {
-    return { kind: "unloaded", message: "Les commandes du serveur n'ont pas pu être chargées, réessayez." };
+    return { kind: "unloaded", message: "Les commandes n'ont pas pu être chargées, réessayez." };
   }
-  const command = findCommand(commands, content);
+  const command = findCommand(commands, content, chosen);
   if (command === null) {
     return { kind: "none" };
   }
@@ -328,6 +341,29 @@ onDispatch((event, payload) => {
     if (interactionId !== null) {
       rememberEarly(earlyAnswers, interactionId, Date.now(), (at) => at);
       settle(interactionId);
+    }
+    return;
+  }
+  if (event === "INTERACTION_REFUSED") {
+    const refused = refusedAnswer(payload);
+    if (refused !== null) {
+      const label = get(pendingInteractions).find((known) => known.id === refused.interactionId)?.label;
+      rememberEarly(earlyAnswers, refused.interactionId, Date.now(), (at) => at);
+      settle(refused.interactionId);
+      pushToast({
+        title: label === undefined ? "Réponse d'application non publiée" : `La réponse de ${label} n'a pas été publiée`,
+        body: refused.text,
+        tone: "info",
+        action: null,
+      });
+    }
+    return;
+  }
+  if (event === USER_APPLICATIONS_UPDATE) {
+    const known = [...fetchedAt.keys()];
+    fetchedAt.clear();
+    for (const scope of known) {
+      void commandsFor(scope, true);
     }
     return;
   }

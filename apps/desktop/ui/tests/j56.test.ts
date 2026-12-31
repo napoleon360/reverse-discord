@@ -310,7 +310,7 @@ test("entrance sounds respect the listener's switch, channel, deafen and soundbo
 
 test("permission flags and their bits agree with the permission constants", () => {
   const constants = permissions as unknown as Record<string, number>;
-  assert.equal(PERMISSION_FLAGS.length, 24);
+  assert.equal(PERMISSION_FLAGS.length, 25);
   assert.equal(new Set(PERMISSION_FLAGS.map((flag) => flag.bit)).size, PERMISSION_FLAGS.length);
   let all = 0;
   for (const flag of PERMISSION_FLAGS) {

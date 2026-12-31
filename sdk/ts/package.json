@@ -1,7 +1,7 @@
 {
   "name": "rcord-bot",
-  "version": "0.3.0",
-  "description": "Official SDK for rcord bots: typed REST and errors, resilient gateway, builders, context menus, cogs, modals, files, direct messages, moderation helpers, cache and Opus voice in several servers, with no runtime dependency.",
+  "version": "0.4.0",
+  "description": "Official SDK for rcord bots: typed REST and errors, resilient gateway, builders, context menus, cogs, modals, user-installed apps, OAuth 2.0 helper, files, direct messages, moderation helpers, cache and Opus voice in several servers, with no runtime dependency.",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -25,8 +25,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "check": "tsc -p tsconfig.json",
-    "test": "node --test tests/unit.test.ts tests/sdk.test.ts tests/j50b.test.ts",
-    "test:live": "node --test --test-concurrency=1 tests/live.test.ts tests/j50b.live.test.ts",
+    "test": "node --test tests/unit.test.ts tests/sdk.test.ts tests/j50b.test.ts tests/j66b.test.ts",
+    "test:live": "node --test --test-concurrency=1 tests/live.test.ts tests/j50b.live.test.ts tests/j66b.live.test.ts",
     "starter": "node examples/starter-bot.ts"
   },
   "devDependencies": {

@@ -1,7 +1,7 @@
 use super::messages::{erase, hydrate_shared, post, revise_from_app};
 use super::moderation::require_participation;
 use super::roles::{channel_access, ChannelAccess};
-use super::{app_media, dms as dm_api, messages as message_api};
+use super::{app_media, dms as dm_api, messages as message_api, personal_apps};
 use crate::auth::{generate_token, throttle_bot, AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
@@ -19,7 +19,7 @@ use rcord_db::repos::{
 };
 use rcord_proto::application::{
     find_option, ApplicationCommand, CommandChoice, CommandOption, CommandOptionType, CommandType,
-    InteractionContext, APPLICATION_OFFLINE, APPLICATION_OFFLINE_CODE,
+    IntegrationType, InteractionContext, APPLICATION_OFFLINE, APPLICATION_OFFLINE_CODE,
 };
 use rcord_proto::gateway::{
     MessageCreate, MessageDelete, MessageUpdate, MESSAGE_CREATE, MESSAGE_DELETE, MESSAGE_UPDATE,
@@ -41,6 +41,7 @@ use rcord_proto::interaction::{
     INTERACTION_MODAL_CREATE, INTERACTION_TOKEN_TTL_SECS, MODAL_INVALID_CODE, MODAL_TTL_SECS,
     OPTION_STRING_MAX_CHARS,
 };
+use rcord_proto::personal_apps::{AnswerRefusal, INTERFACE_LOCALE, PERSONAL_FOLLOWUPS_MAX};
 use rcord_proto::rest::{CreateMessageRequest, Message};
 use rcord_proto::social::{
     CreateDmMessageRequest, DmChannel, DmMessage, DmMessageCreateEvent, DmMessageDeleteEvent,
@@ -60,6 +61,7 @@ pub const EPHEMERAL_APPLICATION_BYTES_MAX: usize = 4 * 1024 * 1024;
 pub const MODALS_MAX: usize = 2_048;
 pub const USER_LIVE_MAX: usize = 32;
 pub const APPLICATION_LIVE_MAX: usize = 1_024;
+pub const PERSONAL_LIVE_MAX: usize = 512;
 const USER_LIMIT: u32 = 10;
 const USER_WINDOW: Duration = Duration::from_secs(10);
 const OWED_ANSWER: Duration = Duration::from_secs(30);
@@ -106,9 +108,18 @@ pub struct Pending {
     pub followups: Vec<MessageId>,
     pub reserved: usize,
     pub deadline: Duration,
+    pub personal: bool,
 }
 
 impl Pending {
+    const fn followups_max(&self) -> usize {
+        if self.personal {
+            PERSONAL_FOLLOWUPS_MAX
+        } else {
+            FOLLOWUPS_MAX
+        }
+    }
+
     fn alive(&self, now: Instant) -> bool {
         let age = now.saturating_duration_since(self.opened);
         if self.answered {
@@ -141,6 +152,7 @@ pub struct OpenModal {
     pub components: Vec<TextInput>,
     pub message_id: Option<MessageId>,
     pub opened: Instant,
+    pub personal: bool,
 }
 
 impl OpenModal {
@@ -219,9 +231,18 @@ impl InteractionHub {
         }
         let application_live = table
             .values()
-            .filter(|entry| entry.application_id == pending.application_id && entry.alive(now))
+            .filter(|entry| {
+                entry.application_id == pending.application_id
+                    && entry.personal == pending.personal
+                    && entry.alive(now)
+            })
             .count();
-        if application_live >= APPLICATION_LIVE_MAX {
+        let share = if pending.personal {
+            PERSONAL_LIVE_MAX
+        } else {
+            APPLICATION_LIVE_MAX
+        };
+        if application_live >= share {
             return Opening::ApplicationCrowded;
         }
         table.insert(id, pending);
@@ -285,7 +306,7 @@ impl InteractionHub {
 
     fn reserve_followup(&self, id: InteractionId) -> bool {
         match lock(&self.pending).get_mut(&id) {
-            Some(entry) if entry.followups.len() + entry.reserved < FOLLOWUPS_MAX => {
+            Some(entry) if entry.followups.len() + entry.reserved < entry.followups_max() => {
                 entry.reserved += 1;
                 true
             }
@@ -300,7 +321,7 @@ impl InteractionHub {
         }
     }
 
-    fn finish(&self, id: InteractionId) {
+    pub(super) fn finish(&self, id: InteractionId) {
         lock(&self.pending).remove(&id);
         lock(&self.waiters).remove(&id);
     }
@@ -356,6 +377,15 @@ impl InteractionHub {
         lock(&self.pending).retain(|_, entry| entry.user_id != user_id);
         lock(&self.ephemerals).retain(|_, entry| entry.user_id != user_id);
         lock(&self.modals).retain(|_, entry| entry.user_id != user_id);
+    }
+
+    pub fn forget_personal(&self, user_id: UserId, application_id: ApplicationId) {
+        lock(&self.pending).retain(|_, entry| {
+            !(entry.personal && entry.user_id == user_id && entry.application_id == application_id)
+        });
+        lock(&self.modals).retain(|_, entry| {
+            !(entry.personal && entry.user_id == user_id && entry.application_id == application_id)
+        });
     }
 
     pub fn forget_application(&self, application_id: ApplicationId) {
@@ -890,36 +920,41 @@ struct Target {
     data: InteractionData,
     message: Option<Message>,
     deadline: Duration,
+    personal: bool,
 }
 
 enum Place {
     Guild(ChannelAccess),
     Dm(DmChannel),
+    Shared(DmChannel),
 }
 
 impl Place {
     fn channel_id(&self) -> ChannelId {
         match self {
             Self::Guild(access) => access.channel.id,
-            Self::Dm(channel) => channel.id,
+            Self::Dm(channel) | Self::Shared(channel) => channel.id,
         }
     }
 
     fn guild_id(&self) -> Option<GuildId> {
         match self {
             Self::Guild(access) => Some(access.channel.guild_id),
-            Self::Dm(_) => None,
+            Self::Dm(_) | Self::Shared(_) => None,
         }
     }
 
-    fn guild(self) -> AppResult<ChannelAccess> {
+    const fn context(&self) -> InteractionContext {
         match self {
-            Self::Guild(access) => Ok(access),
-            Self::Dm(_) => Err(AppError::BadRequest(
-                "context menus run in servers only".into(),
-            )),
+            Self::Guild(_) => InteractionContext::Guild,
+            Self::Dm(_) => InteractionContext::BotDm,
+            Self::Shared(_) => InteractionContext::PrivateChannel,
         }
     }
+}
+
+fn servers_only() -> AppError {
+    AppError::BadRequest("context menus run in servers only".into())
 }
 
 fn dm_members(channel: &DmChannel) -> Vec<UserId> {
@@ -976,9 +1011,14 @@ async fn interaction_place(
 ) -> AppResult<Place> {
     if let Some(found) = dms::get(&state.db.pool, channel_id).await? {
         refuse_blocked_official(state, &found, user_id).await?;
-        let channel = dm_api::interactive_channel(state, channel_id.as_u64(), user_id).await?;
-        official_in(state, &channel).await?;
-        return Ok(Place::Dm(channel));
+        if personal_apps::in_official_conversation(state, channel_id).await? {
+            let channel = dm_api::interactive_channel(state, channel_id.as_u64(), user_id).await?;
+            official_in(state, &channel).await?;
+            return Ok(Place::Dm(channel));
+        }
+        return personal_apps::conversation_of(state, channel_id, user_id)
+            .await
+            .map(Place::Shared);
     }
     interaction_access(state, channel_id, user_id)
         .await
@@ -1073,24 +1113,32 @@ async fn interaction_access(
     Ok(access)
 }
 
+struct Found {
+    command: ApplicationCommand,
+    application: applications::ApplicationRecord,
+    personal: bool,
+}
+
 async fn command_of(
     state: &AppState,
-    guild_id: GuildId,
+    access: &ChannelAccess,
     viewer: UserId,
     command_id: CommandId,
     expected: CommandType,
-) -> AppResult<(ApplicationCommand, applications::ApplicationRecord)> {
+) -> AppResult<Found> {
+    let guild_id = access.channel.guild_id;
     let command = applications::command(&state.db.pool, command_id)
         .await?
         .filter(|command| command.guild_id.is_none_or(|scope| scope == guild_id))
         .filter(|command| command.kind == expected)
         .filter(|command| command.runs_in(InteractionContext::Guild))
         .ok_or(AppError::NotFound)?;
-    let application = applications::get(&state.db.pool, command.application_id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    if !guilds::is_member(&state.db.pool, guild_id, application.bot_user_id).await? {
-        return Err(AppError::NotFound);
+    let application = personal_apps::application_of(state, &command).await?;
+    let seated = guilds::is_member(&state.db.pool, guild_id, application.bot_user_id).await?;
+    let personal = !personal_apps::offered_here(&command, seated);
+    if personal {
+        personal_apps::require_usable(state, viewer, &command, InteractionContext::Guild).await?;
+        personal_apps::require_welcome(state, access, application.bot_user_id).await?;
     }
     if command.default_member_permissions.is_some() {
         let granted = guilds::member_permissions(&state.db.pool, guild_id, viewer).await?;
@@ -1098,7 +1146,53 @@ async fn command_of(
             return Err(AppError::Forbidden);
         }
     }
-    Ok((command, application))
+    Ok(Found {
+        command,
+        application,
+        personal,
+    })
+}
+
+async fn shared_command_of(
+    state: &AppState,
+    viewer: UserId,
+    command_id: CommandId,
+    expected: CommandType,
+) -> AppResult<Found> {
+    let command = applications::command(&state.db.pool, command_id)
+        .await?
+        .filter(|command| command.kind == expected)
+        .ok_or(AppError::NotFound)?;
+    personal_apps::require_usable(state, viewer, &command, InteractionContext::PrivateChannel)
+        .await?;
+    let application = personal_apps::application_of(state, &command).await?;
+    Ok(Found {
+        command,
+        application,
+        personal: true,
+    })
+}
+
+async fn found_command(
+    state: &AppState,
+    place: &Place,
+    viewer: UserId,
+    command_id: CommandId,
+    expected: CommandType,
+) -> AppResult<Found> {
+    match place {
+        Place::Guild(access) => command_of(state, access, viewer, command_id, expected).await,
+        Place::Dm(channel) => {
+            let (command, application) =
+                dm_command_of(state, channel, command_id, expected).await?;
+            Ok(Found {
+                command,
+                application,
+                personal: false,
+            })
+        }
+        Place::Shared(_) => shared_command_of(state, viewer, command_id, expected).await,
+    }
 }
 
 async fn command_target(
@@ -1108,25 +1202,22 @@ async fn command_target(
     command_id: CommandId,
     options: &[OptionValue],
 ) -> AppResult<Target> {
-    let (command, application, resolved) = match place {
-        Place::Guild(access) => {
-            let guild_id = access.channel.guild_id;
-            let (command, application) =
-                command_of(state, guild_id, viewer, command_id, CommandType::ChatInput).await?;
-            let resolved =
-                resolved_options(state, &command, Scope::Guild(guild_id), viewer, options).await?;
-            (command, application, resolved)
-        }
-        Place::Dm(channel) => {
-            let (command, application) =
-                dm_command_of(state, channel, command_id, CommandType::ChatInput).await?;
-            let members = dm_members(channel);
-            let resolved =
-                resolved_options(state, &command, Scope::Dm(&members), viewer, options).await?;
-            (command, application, resolved)
-        }
+    let Found {
+        command,
+        application,
+        personal,
+    } = found_command(state, place, viewer, command_id, CommandType::ChatInput).await?;
+    let members = match place {
+        Place::Dm(channel) | Place::Shared(channel) => dm_members(channel),
+        Place::Guild(_) => Vec::new(),
     };
+    let scope = match place {
+        Place::Guild(access) => Scope::Guild(access.channel.guild_id),
+        Place::Dm(_) | Place::Shared(_) => Scope::Dm(&members),
+    };
+    let resolved = resolved_options(state, &command, scope, viewer, options).await?;
     Ok(Target {
+        personal,
         application_id: application.id,
         bot_user_id: application.bot_user_id,
         name: command.name.clone(),
@@ -1165,20 +1256,45 @@ async fn resolved_member(
 
 async fn user_command_target(
     state: &AppState,
-    access: &ChannelAccess,
+    place: &Place,
     viewer: UserId,
     command_id: CommandId,
     target_id: UserId,
 ) -> AppResult<Target> {
-    let guild_id = access.channel.guild_id;
-    let (command, application) =
-        command_of(state, guild_id, viewer, command_id, CommandType::User).await?;
-    let (user, member) = resolved_member(state, &access.channel, target_id).await?;
+    if matches!(place, Place::Dm(_)) {
+        return Err(servers_only());
+    }
+    let Found {
+        command,
+        application,
+        personal,
+    } = found_command(state, place, viewer, command_id, CommandType::User).await?;
     let key = target_id.to_string();
     let mut resolved = ResolvedData::default();
-    resolved.users.insert(key.clone(), user);
-    resolved.members.insert(key, member);
+    match place {
+        Place::Guild(access) if !personal => {
+            let (user, member) = resolved_member(state, &access.channel, target_id).await?;
+            resolved.users.insert(key.clone(), user);
+            resolved.members.insert(key, member);
+        }
+        Place::Guild(access) => {
+            let guild_id = access.channel.guild_id;
+            if !guilds::is_member(&state.db.pool, guild_id, target_id).await? {
+                return Err(AppError::NotFound);
+            }
+            let user = personal_apps::identity_of(state, target_id).await?;
+            resolved.users.insert(key, user);
+        }
+        Place::Dm(channel) | Place::Shared(channel) => {
+            if !dm_members(channel).contains(&target_id) {
+                return Err(AppError::NotFound);
+            }
+            let user = personal_apps::identity_of(state, target_id).await?;
+            resolved.users.insert(key, user);
+        }
+    }
     Ok(Target {
+        personal,
         application_id: application.id,
         bot_user_id: application.bot_user_id,
         name: command.name.clone(),
@@ -1197,24 +1313,52 @@ async fn user_command_target(
 
 async fn message_command_target(
     state: &AppState,
-    access: &ChannelAccess,
+    place: &Place,
     viewer: UserId,
     command_id: CommandId,
     target_id: MessageId,
 ) -> AppResult<Target> {
-    let guild_id = access.channel.guild_id;
-    let (command, application) =
-        command_of(state, guild_id, viewer, command_id, CommandType::Message).await?;
-    let found = message_api::channel_message(state, &access.channel, target_id.as_u64()).await?;
-    let mut shown = vec![found];
-    hydrate_shared(state, &mut shown, viewer).await?;
-    let message = shown.remove(0);
+    if matches!(place, Place::Dm(_)) {
+        return Err(servers_only());
+    }
+    let Found {
+        command,
+        application,
+        personal,
+    } = found_command(state, place, viewer, command_id, CommandType::Message).await?;
+    let message = match place {
+        Place::Guild(access) => {
+            let found =
+                message_api::channel_message(state, &access.channel, target_id.as_u64()).await?;
+            let mut shown = vec![found];
+            hydrate_shared(state, &mut shown, viewer).await?;
+            shown.remove(0)
+        }
+        Place::Dm(channel) | Place::Shared(channel) => {
+            bot_message_of(dm_api::actionable_message(state, channel, target_id.as_u64()).await?)
+        }
+    };
     let mut resolved = ResolvedData::default();
-    if let Some(author) = users::find_by_id(&state.db.pool, message.author_id).await? {
+    let author = users::find_by_id(&state.db.pool, message.author_id).await?;
+    let message = if personal {
+        Message {
+            author_bot: author.as_ref().is_some_and(|author| author.bot),
+            ..personal_apps::only_the_text(&message)
+        }
+    } else {
+        message
+    };
+    if let Some(author) = author {
+        let author = if personal {
+            personal_apps::public_identity(author)
+        } else {
+            author
+        };
         resolved.users.insert(author.id.to_string(), author);
     }
     resolved.messages.insert(target_id.to_string(), message);
     Ok(Target {
+        personal,
         application_id: application.id,
         bot_user_id: application.bot_user_id,
         name: command.name.clone(),
@@ -1355,6 +1499,12 @@ async fn stored_clicked(
             dm_api::hydrate_shared(state, &mut shown, viewer).await?;
             Ok(bot_message_of(shown.remove(0)))
         }
+        Place::Shared(channel) => {
+            let stored = dm_api::dm_message(state, channel, message_id.as_u64()).await?;
+            let mut shown = vec![stored];
+            dm_api::hydrate_shared(state, &mut shown, viewer).await?;
+            Ok(bot_message_of(shown.remove(0)))
+        }
     }
 }
 
@@ -1377,14 +1527,21 @@ async fn component_target(
         None => stored_clicked(state, place, viewer, message_id).await?,
     };
     let app = message.app.as_deref().ok_or(AppError::NotFound)?;
+    let launcher = app.launched_by();
+    if launcher.is_some_and(|launcher| launcher != viewer) {
+        return Err(personal_apps::controls_reserved());
+    }
+    if launcher.is_none() && matches!(place, Place::Shared(_)) {
+        return Err(AppError::NotFound);
+    }
     let component = clicked(app, custom_id, &values)?;
     let members = match place {
-        Place::Dm(channel) => dm_members(channel),
+        Place::Dm(channel) | Place::Shared(channel) => dm_members(channel),
         Place::Guild(_) => Vec::new(),
     };
     let scope = match place {
         Place::Guild(access) => Scope::Guild(access.channel.guild_id),
-        Place::Dm(_) => Scope::Dm(&members),
+        Place::Dm(_) | Place::Shared(_) => Scope::Dm(&members),
     };
     entities_known(state, scope, viewer, component, &values).await?;
     let kind = component.kind();
@@ -1401,13 +1558,29 @@ async fn component_target(
     {
         return Err(AppError::NotFound);
     }
+    let personal = launcher.is_some();
+    if personal {
+        if !rcord_db::repos::user_apps::is_installed(&state.db.pool, viewer, application.id).await?
+        {
+            return Err(AppError::NotFound);
+        }
+        if let Place::Guild(access) = place {
+            personal_apps::require_welcome(state, access, application.bot_user_id).await?;
+        }
+    }
     let mut shown = vec![message];
     let stored = shown[0].app.as_ref().is_some_and(|app| !app.ephemeral);
     if stored && matches!(place, Place::Guild(_)) {
         hydrate_shared(state, &mut shown, viewer).await?;
     }
     let message = shown.remove(0);
+    let message = if personal {
+        personal_apps::as_the_app_wrote_it(&message)
+    } else {
+        message
+    };
     Ok(Target {
+        personal,
         application_id: application.id,
         bot_user_id: application.bot_user_id,
         name,
@@ -1451,6 +1624,7 @@ struct Opened {
     application_id: ApplicationId,
     waiter: Option<oneshot::Receiver<Vec<CommandChoice>>>,
     deadline: Duration,
+    personal: bool,
 }
 
 const DM_APP_PERMISSIONS: Permissions = Permissions::VIEW_CHANNEL
@@ -1483,20 +1657,32 @@ async fn require_dm_bot(
 async fn dispatch(
     state: &AppState,
     user_id: UserId,
-    guild_id: Option<GuildId>,
-    channel_id: ChannelId,
+    place: &Place,
     target: Target,
     modal: Option<ModalId>,
 ) -> AppResult<Opened> {
-    let app_permissions = match guild_id {
-        Some(guild_id) => {
+    let guild_id = place.guild_id();
+    let channel_id = place.channel_id();
+    let app_permissions = match (guild_id, target.personal) {
+        (_, true) => {
+            if !presence::is_connected(target.bot_user_id) {
+                return Err(offline());
+            }
+            Permissions::empty()
+        }
+        (Some(guild_id), false) => {
             require_bot_access(state, guild_id, channel_id, target.bot_user_id).await?
         }
-        None => require_dm_bot(state, channel_id, target.bot_user_id, user_id).await?,
+        (None, false) => require_dm_bot(state, channel_id, target.bot_user_id, user_id).await?,
     };
     let invoker = users::find_by_id(&state.db.pool, user_id)
         .await?
         .ok_or(AppError::NotFound)?;
+    let invoker = if target.personal {
+        personal_apps::public_identity(invoker)
+    } else {
+        invoker
+    };
     let id: InteractionId = state.next_id().await;
     let token = generate_token();
     let opening = state.interactions.open(
@@ -1517,6 +1703,7 @@ async fn dispatch(
             followups: Vec::new(),
             reserved: 0,
             deadline: target.deadline,
+            personal: target.personal,
         },
     );
     if opening != Opening::Opened {
@@ -1535,11 +1722,13 @@ async fn dispatch(
         application_id: target.application_id,
         guild_id,
         channel_id,
-        context: if guild_id.is_some() {
-            InteractionContext::Guild
+        context: place.context(),
+        integration_type: if target.personal {
+            IntegrationType::UserInstall
         } else {
-            InteractionContext::BotDm
+            IntegrationType::GuildInstall
         },
+        locale: Some(INTERFACE_LOCALE.into()),
         dm_id: guild_id.is_none().then_some(channel_id),
         user: invoker,
         data: target.data,
@@ -1556,6 +1745,7 @@ async fn dispatch(
         application_id: target.application_id,
         waiter,
         deadline: target.deadline,
+        personal: target.personal,
     })
 }
 
@@ -1568,23 +1758,14 @@ async fn autocomplete(
     focused: &str,
 ) -> AppResult<AutocompleteChoices> {
     let place = interaction_place(state, channel_id, user_id).await?;
-    let (command, application) = match &place {
-        Place::Guild(access) => {
-            command_of(
-                state,
-                access.channel.guild_id,
-                user_id,
-                command_id,
-                CommandType::ChatInput,
-            )
-            .await?
-        }
-        Place::Dm(channel) => {
-            dm_command_of(state, channel, command_id, CommandType::ChatInput).await?
-        }
-    };
+    let Found {
+        command,
+        application,
+        personal,
+    } = found_command(state, &place, user_id, command_id, CommandType::ChatInput).await?;
     let options = autocomplete_options(&command, given, focused)?;
     let target = Target {
+        personal,
         application_id: application.id,
         bot_user_id: application.bot_user_id,
         name: command.name.clone(),
@@ -1598,15 +1779,7 @@ async fn autocomplete(
         message: None,
         deadline: deadline(),
     };
-    let opened = dispatch(
-        state,
-        user_id,
-        place.guild_id(),
-        place.channel_id(),
-        target,
-        None,
-    )
-    .await?;
+    let opened = dispatch(state, user_id, &place, target, None).await?;
     let _finish = Finish {
         hub: &state.interactions,
         id: opened.id,
@@ -1683,24 +1856,20 @@ pub async fn create(
             command_id,
             target_id,
         } => {
-            let access = interaction_place(&state, channel_id, user.id)
-                .await?
-                .guild()?;
+            let place = interaction_place(&state, channel_id, user.id).await?;
             let target =
-                user_command_target(&state, &access, user.id, command_id, target_id).await?;
-            (Place::Guild(access), target)
+                user_command_target(&state, &place, user.id, command_id, target_id).await?;
+            (place, target)
         }
         InteractionRequest::MessageCommand {
             channel_id,
             command_id,
             target_id,
         } => {
-            let access = interaction_place(&state, channel_id, user.id)
-                .await?
-                .guild()?;
+            let place = interaction_place(&state, channel_id, user.id).await?;
             let target =
-                message_command_target(&state, &access, user.id, command_id, target_id).await?;
-            (Place::Guild(access), target)
+                message_command_target(&state, &place, user.id, command_id, target_id).await?;
+            (place, target)
         }
         InteractionRequest::ModalSubmit { modal_id, values } => {
             let modal = state
@@ -1714,9 +1883,24 @@ pub async fn create(
             if place.guild_id() != modal.guild_id {
                 return Err(AppError::NotFound);
             }
+            if modal.personal {
+                if !rcord_db::repos::user_apps::is_installed(
+                    &state.db.pool,
+                    user.id,
+                    modal.application_id,
+                )
+                .await?
+                {
+                    return Err(AppError::NotFound);
+                }
+                if let Place::Guild(access) = &place {
+                    personal_apps::require_welcome(&state, access, modal.bot_user_id).await?;
+                }
+            }
             let fields = submitted(&modal, &values);
             modal_taken = Some(modal.id);
             let target = Target {
+                personal: modal.personal,
                 application_id: modal.application_id,
                 bot_user_id: modal.bot_user_id,
                 name: modal.name.clone(),
@@ -1735,15 +1919,7 @@ pub async fn create(
             return Err(AppError::BadRequest("unexpected autocomplete".into()));
         }
     };
-    let opened = dispatch(
-        &state,
-        user.id,
-        place.guild_id(),
-        place.channel_id(),
-        target,
-        modal_taken,
-    )
-    .await?;
+    let opened = dispatch(&state, user.id, &place, target, modal_taken).await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(InteractionAccepted {
@@ -1753,6 +1929,7 @@ pub async fn create(
                 .unwrap_or(INTERACTION_DEADLINE_MS),
             automation_id: None,
             completed: false,
+            personal: opened.personal,
         }),
     )
         .into_response())
@@ -1804,11 +1981,12 @@ fn interaction_of(id: InteractionId, pending: &Pending, deferred: bool) -> Messa
         user_id: pending.user_id,
         deferred,
         context_menu: pending.kind == PendingKind::ContextMenu,
+        personal: pending.personal,
     }
 }
 
 async fn still_in_room(state: &AppState, pending: &Pending) -> AppResult<()> {
-    if pending.guild_id.is_none() || pending.opened.elapsed() < OWED_ANSWER {
+    if pending.personal || pending.guild_id.is_none() || pending.opened.elapsed() < OWED_ANSWER {
         return Ok(());
     }
     channel_access(state, pending.channel_id.as_u64(), pending.user_id)
@@ -1908,6 +2086,88 @@ async fn reply_public(
     post(state, pending.bot_user_id, access, body, None).await
 }
 
+async fn publish_for_person(
+    state: &AppState,
+    pending: &Pending,
+    interaction: MessageInteraction,
+    data: InteractionMessage,
+) -> AppResult<Message> {
+    state.throttle(
+        &format!("message:{}", pending.user_id),
+        message_api::SEND_LIMIT,
+        message_api::SEND_WINDOW,
+    )?;
+    if pending.guild_id.is_some() {
+        let access = personal_apps::shown_access(state, pending).await?;
+        let body = CreateMessageRequest {
+            content: data.content,
+            embeds: data.embeds,
+            components: data.components,
+            interaction: Some(interaction),
+            attachment_ids: data.files.iter().map(|file| file.id).collect(),
+            files: data.files,
+            ..CreateMessageRequest::default()
+        };
+        return post(state, pending.bot_user_id, access, body, None).await;
+    }
+    let channel =
+        personal_apps::conversation_of(state, pending.channel_id, pending.user_id).await?;
+    let parts = checked_parts(state, &data).await?;
+    let answer = dm_api::PersonalAnswer {
+        bot_user_id: pending.bot_user_id,
+        content: data.content,
+        app: AppMessage {
+            application_id: Some(pending.application_id),
+            interaction: Some(interaction),
+            ..parts
+        },
+        attachment_ids: data.files.iter().map(|file| file.id).collect(),
+    };
+    dm_api::deliver_personal(state, channel, pending.user_id, answer)
+        .await
+        .map(bot_message_of)
+}
+
+async fn reply_for_person(
+    state: &AppState,
+    id: InteractionId,
+    pending: &Pending,
+    data: InteractionMessage,
+    deferred: bool,
+) -> AppResult<Message> {
+    let interaction = interaction_of(id, pending, deferred);
+    let sent = personal_apps::Sent::of(pending, id, &data, deferred);
+    let parts = checked_parts(state, &data).await?;
+    ephemeral_text(
+        &data.content,
+        &parts,
+        deferred || (!data.ephemeral && !data.files.is_empty()),
+    )?;
+    if data.ephemeral {
+        return reply_ephemeral(state, pending, interaction, &data)
+            .await
+            .map(|posted| sent.receipt(&posted));
+    }
+    if !personal_apps::may_show(state, pending).await? {
+        if !data.files.is_empty() {
+            return Err(personal_apps::turned_down(
+                state,
+                id,
+                pending,
+                AnswerRefusal::Files,
+                None,
+            ));
+        }
+        return reply_ephemeral(state, pending, interaction, &data)
+            .await
+            .map(|posted| sent.receipt(&posted));
+    }
+    match publish_for_person(state, pending, interaction, data).await {
+        Ok(posted) => Ok(sent.receipt(&posted)),
+        Err(error) => Err(personal_apps::withheld(state, id, pending, error)),
+    }
+}
+
 async fn reply(
     state: &AppState,
     id: InteractionId,
@@ -1915,6 +2175,9 @@ async fn reply(
     data: InteractionMessage,
     deferred: bool,
 ) -> AppResult<Message> {
+    if pending.personal {
+        return reply_for_person(state, id, pending, data, deferred).await;
+    }
     let interaction = interaction_of(id, pending, deferred);
     if data.ephemeral {
         reply_ephemeral(state, pending, interaction, &data).await
@@ -1924,6 +2187,67 @@ async fn reply(
 }
 
 async fn rewrite(
+    state: &AppState,
+    id: InteractionId,
+    pending: &Pending,
+    message_id: MessageId,
+    data: InteractionMessage,
+) -> AppResult<Message> {
+    if !pending.personal {
+        return rewritten(state, pending, message_id, data).await;
+    }
+    let sent = personal_apps::Sent::of(pending, id, &data, false);
+    let private = state
+        .interactions
+        .ephemeral(message_id, Instant::now())
+        .is_some();
+    let parts = checked_parts(state, &data).await?;
+    let attached = !data.files.is_empty() || !data.attachments.is_empty();
+    ephemeral_text(&data.content, &parts, attached && !private)?;
+    if private && attached {
+        return Err(personal_apps::turned_down(
+            state,
+            id,
+            pending,
+            AnswerRefusal::Files,
+            None,
+        ));
+    }
+    match rewritten(state, pending, message_id, data).await {
+        Ok(message) => Ok(sent.receipt(&message)),
+        Err(error) if private => Err(error),
+        Err(AppError::BadRequest(problem)) => Err(AppError::BadRequest(problem)),
+        Err(error) => {
+            let refusal = personal_apps::withheld(state, id, pending, error);
+            drop_unfilled(state, pending, message_id).await?;
+            Err(refusal)
+        }
+    }
+}
+
+async fn drop_unfilled(
+    state: &AppState,
+    pending: &Pending,
+    message_id: MessageId,
+) -> AppResult<()> {
+    let kept = if pending.guild_id.is_some() {
+        message_apps::get(&state.db.pool, message_id).await?
+    } else {
+        dm_apps::get(&state.db.pool, message_id).await?
+    };
+    let unfilled = kept
+        .and_then(|app| app.interaction)
+        .is_some_and(|interaction| interaction.deferred && interaction.personal);
+    if !unfilled {
+        return Ok(());
+    }
+    match remove(state, pending, message_id).await {
+        Ok(()) | Err(AppError::NotFound) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+async fn rewritten(
     state: &AppState,
     pending: &Pending,
     message_id: MessageId,
@@ -1980,7 +2304,11 @@ async fn rewrite(
     if pending.guild_id.is_none() {
         return rewrite_dm(state, pending, message_id, data).await;
     }
-    let access = channel_access(state, pending.channel_id.as_u64(), pending.bot_user_id).await?;
+    let access = if pending.personal {
+        personal_apps::shown_access(state, pending).await?
+    } else {
+        channel_access(state, pending.channel_id.as_u64(), pending.bot_user_id).await?
+    };
     let current = messages::get(&state.db.pool, message_id)
         .await?
         .filter(|message| {
@@ -2223,6 +2551,7 @@ async fn show_modal(
         components: data.components.clone(),
         message_id: pending.message_id,
         opened,
+        personal: pending.personal,
     });
     let shown = ModalCreate {
         id: modal_id,
@@ -2246,7 +2575,14 @@ async fn show_modal(
     Ok(shown)
 }
 
-async fn require_bot_member(state: &AppState, pending: &Pending) -> AppResult<()> {
+async fn require_bot_member(
+    state: &AppState,
+    id: InteractionId,
+    pending: &Pending,
+) -> AppResult<()> {
+    if pending.personal {
+        return personal_apps::still_standing(state, id, pending).await;
+    }
     let Some(guild_id) = pending.guild_id else {
         let checked = require_dm_bot(
             state,
@@ -2345,7 +2681,7 @@ async fn answer(
         .interactions
         .claim(id, token, now)
         .map_err(claim_error)?;
-    require_bot_member(&state, &pending).await?;
+    require_bot_member(&state, id, &pending).await?;
     let answered = match body {
         InteractionResponse::AutocompleteResult { data } => {
             if let Some(problem) = autocomplete_problem(&data.choices) {
@@ -2385,7 +2721,7 @@ async fn answer(
         }
         InteractionResponse::UpdateMessage { data } => {
             let target = clicked_message(&pending)?;
-            let message = rewrite(&state, &pending, target, data).await?;
+            let message = rewrite(&state, id, &pending, target, data).await?;
             (message, Original::Clicked { id: target })
         }
         InteractionResponse::DeferredUpdateMessage => {
@@ -2422,7 +2758,7 @@ async fn resumed(state: &AppState, interaction_id: u64, token: &str) -> AppResul
         .answered(id, token, Instant::now())
         .map_err(claim_error)?;
     throttle_bot(state, peeked.bot_user_id)?;
-    require_bot_member(state, &peeked).await?;
+    require_bot_member(state, id, &peeked).await?;
     Ok(peeked)
 }
 
@@ -2486,7 +2822,8 @@ pub async fn edit_response(
         Err(refusal) => return Ok(refusal),
     };
     let files = data.files.clone();
-    match rewrite(&state, &pending, message_id, data).await {
+    let id = InteractionId::from_u64(interaction_id);
+    match rewrite(&state, id, &pending, message_id, data).await {
         Ok(message) => Ok(Json(message).into_response()),
         Err(error) => {
             super::bot_files::forget(&state, pending.bot_user_id, &files).await;
@@ -2526,6 +2863,7 @@ mod tests {
             followups: Vec::new(),
             reserved: 0,
             deadline: deadline(),
+            personal: false,
         }
     }
 
@@ -2542,6 +2880,7 @@ mod tests {
             components: Vec::new(),
             message_id: None,
             opened,
+            personal: false,
         }
     }
 
@@ -2857,6 +3196,7 @@ mod tests {
             kind: spec.kind,
             default_member_permissions: spec.default_member_permissions,
             contexts: spec.contexts,
+            integration_types: spec.integration_types,
         };
         let given: Vec<OptionValue> = serde_json::from_value(serde_json::json!([
             { "name": "queue", "options": [

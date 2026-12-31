@@ -335,6 +335,29 @@ pub async fn blocked_between(pool: &SqlitePool, left: UserId, right: UserId) -> 
     Ok(row.is_some())
 }
 
+pub async fn blocking_among(
+    pool: &SqlitePool,
+    people: &[UserId],
+    target: UserId,
+) -> sqlx::Result<Vec<UserId>> {
+    if people.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM relationships
+         WHERE target_id = ? AND kind = 'blocked'
+           AND user_id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(target.as_u64() as i64)
+    .bind(super::id_list(people))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|id| UserId::from_u64(id as u64))
+        .collect())
+}
+
 pub async fn count_friends_among(
     pool: &SqlitePool,
     user_id: UserId,

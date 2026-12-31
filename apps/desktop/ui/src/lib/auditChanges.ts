@@ -1,4 +1,5 @@
 import { formatDate } from "./format";
+import { PERMISSION_FLAGS } from "./permissionFlags";
 
 const CHANGE_LIMIT = 8;
 const VALUE_LIMIT = 60;
@@ -51,6 +52,9 @@ const LABELS: Record<string, string> = {
   allow_list: "Exceptions modifiées",
   exemptions: "Rôles ou salons exemptés modifiés",
   alert_channel: "Salon d'alertes modifié",
+  permissions: "Permissions",
+  allow: "Autorisé",
+  deny: "Refusé",
 };
 
 const WORDS: Record<string, string> = {
@@ -65,6 +69,7 @@ const WORDS: Record<string, string> = {
 };
 
 const ADDRESSES: ReadonlySet<string> = new Set(["previous", "slug"]);
+const RIGHTS: ReadonlySet<string> = new Set(["permissions", "allow", "deny"]);
 
 type Fields = Record<string, unknown>;
 
@@ -94,6 +99,25 @@ function show(key: string, value: unknown): string {
   return shorten(JSON.stringify(value));
 }
 
+const rightsIn = (bits: number): string =>
+  PERMISSION_FLAGS.filter((flag) => (bits & flag.bit) !== 0)
+    .map((flag) => flag.label)
+    .join(", ");
+
+function rightsLine(label: string, value: unknown): string | null {
+  if (typeof value === "number") {
+    return `${label} : ${rightsIn(value) || "aucune"}`;
+  }
+  if (!isRecord(value) || typeof value.new !== "number") {
+    return null;
+  }
+  const old = typeof value.old === "number" ? value.old : 0;
+  const added = rightsIn(value.new & ~old);
+  const removed = rightsIn(old & ~value.new);
+  const said = [added && `ajouts : ${added}`, removed && `retraits : ${removed}`].filter(Boolean).join(" ; ");
+  return said === "" ? `${label} : sans changement` : `${label}, ${said}`;
+}
+
 function pairs(changes: Fields): [string, unknown][] {
   const { old, new: next } = changes;
   if (!isRecord(old) || !isRecord(next)) {
@@ -118,6 +142,10 @@ export function changeLines(changes: unknown): ChangeLine[] {
     .slice(0, CHANGE_LIMIT)
     .map(([key, value]) => {
       const label = LABELS[key] ?? key;
+      const rights = RIGHTS.has(key) ? rightsLine(label, value) : null;
+      if (rights !== null) {
+        return { text: rights, address: false };
+      }
       const text =
         isRecord(value) && ("old" in value || "new" in value)
           ? `${label} : ${show(key, value.old)} → ${show(key, value.new)}`

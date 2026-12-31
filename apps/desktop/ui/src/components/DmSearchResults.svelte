@@ -2,7 +2,7 @@
   import type { DmMessage, SearchSort } from "../lib/api";
   import { closeDmSearch, dmSearchMore, resortDmSearch } from "../lib/dmSearch";
   import { accentColor, displayName } from "../lib/format";
-  import { app, dmTitle, findUser, ignores, mentionContext, revealDmMessage } from "../lib/store";
+  import { app, dmTitle, findUser, hushed, mentionContext, revealDmMessage } from "../lib/store";
   import Icon from "./Icon.svelte";
   import IgnoredMessage from "./IgnoredMessage.svelte";
   import { relink, relinked } from "../lib/relink";
@@ -111,7 +111,7 @@
             Aller au message
           </button>
         </div>
-        {#if ignores($app, hit.message.author_id)}
+        {#if hushed($app, hit.message)}
           <IgnoredMessage>{@render found()}</IgnoredMessage>
         {:else}
           {@render found()}

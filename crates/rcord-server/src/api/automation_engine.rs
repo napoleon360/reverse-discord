@@ -552,6 +552,7 @@ pub(super) async fn run_slash(
             user_id: invoker,
             deferred: false,
             context_menu: false,
+            personal: false,
         }),
     };
     let report = execute(state, &run, false).await;
@@ -562,6 +563,7 @@ pub(super) async fn run_slash(
         deadline_ms: 0,
         automation_id: Some(rule.id),
         completed: true,
+        personal: false,
     })
 }
 
@@ -584,10 +586,12 @@ pub(super) async fn slash_commands(
                     kind: rcord_proto::application::CommandType::ChatInput,
                     default_member_permissions: None,
                     contexts: rcord_proto::application::guild_contexts(),
+                    integration_types: None,
                 },
                 application_name: AUTOMATION_AUTHOR_NAME.into(),
                 application_icon_url: None,
                 automation_id: Some(rule.id),
+                personal: false,
             }),
             _ => None,
         })

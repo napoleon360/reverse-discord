@@ -210,6 +210,8 @@ pub fn event_gate(event: &str) -> EventGate {
         | crate::activity::GUILD_ACTIVITY_STATS_UPDATE
         | crate::interaction::INTERACTION_MODAL_CREATE
         | crate::interaction::INTERACTION_DEFERRED
+        | crate::personal_apps::USER_APPLICATIONS_UPDATE
+        | crate::personal_apps::INTERACTION_REFUSED
         | crate::full_profile::FRIEND_NICKNAME_UPDATE
         | crate::connections::USER_CONNECTIONS_UPDATE
         | crate::automod::GUILD_RAID_UPDATE
@@ -298,6 +300,8 @@ pub struct Application {
     pub guild_count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<crate::activity::ApplicationActivity>,
+    #[serde(default = "guild_install")]
+    pub integration_types: Vec<IntegrationType>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -313,11 +317,13 @@ pub struct UpdateApplicationRequest {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integration_types: Option<Vec<IntegrationType>>,
 }
 
 impl UpdateApplicationRequest {
     pub fn is_empty(&self) -> bool {
-        self.name.is_none() && self.description.is_none()
+        self.name.is_none() && self.description.is_none() && self.integration_types.is_none()
     }
 }
 
@@ -361,6 +367,10 @@ pub struct InstallPreview {
     pub guilds: Vec<InstallableGuild>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reads_messages: Option<bool>,
+    #[serde(default = "guild_install")]
+    pub integration_types: Vec<IntegrationType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personal: Option<crate::personal_apps::PersonalInstallPreview>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -532,6 +542,8 @@ pub struct CommandSpec {
     pub default_member_permissions: Option<Permissions>,
     #[serde(default = "guild_contexts", skip_serializing_if = "is_guild_only")]
     pub contexts: Vec<InteractionContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integration_types: Option<Vec<IntegrationType>>,
 }
 
 impl CommandSpec {
@@ -543,7 +555,60 @@ impl CommandSpec {
             kind: CommandType::ChatInput,
             default_member_permissions: None,
             contexts: guild_contexts(),
+            integration_types: None,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntegrationType {
+    #[default]
+    GuildInstall,
+    UserInstall,
+}
+
+impl IntegrationType {
+    pub const fn is_guild_install(&self) -> bool {
+        matches!(self, Self::GuildInstall)
+    }
+
+    pub const fn bit(self) -> i64 {
+        match self {
+            Self::GuildInstall => 1,
+            Self::UserInstall => 2,
+        }
+    }
+
+    pub fn from_bits(bits: i64) -> Vec<Self> {
+        let listed: Vec<Self> = [Self::GuildInstall, Self::UserInstall]
+            .into_iter()
+            .filter(|kind| bits & kind.bit() != 0)
+            .collect();
+        if listed.is_empty() {
+            guild_install()
+        } else {
+            listed
+        }
+    }
+
+    pub fn bits_of(kinds: &[Self]) -> i64 {
+        kinds.iter().fold(0, |bits, kind| bits | kind.bit())
+    }
+}
+
+pub fn guild_install() -> Vec<IntegrationType> {
+    vec![IntegrationType::GuildInstall]
+}
+
+pub fn integration_problem(kinds: &[IntegrationType]) -> Option<&'static str> {
+    let distinct: std::collections::HashSet<IntegrationType> = kinds.iter().copied().collect();
+    if kinds.is_empty() {
+        Some("integration_types needs at least one of guild_install and user_install")
+    } else if distinct.len() != kinds.len() {
+        Some("integration_types lists an installation twice")
+    } else {
+        None
     }
 }
 
@@ -553,6 +618,7 @@ pub enum InteractionContext {
     #[default]
     Guild,
     BotDm,
+    PrivateChannel,
 }
 
 impl InteractionContext {
@@ -564,11 +630,12 @@ impl InteractionContext {
         match self {
             Self::Guild => 1,
             Self::BotDm => 2,
+            Self::PrivateChannel => 4,
         }
     }
 
     pub fn from_bits(bits: i64) -> Vec<Self> {
-        let listed: Vec<Self> = [Self::Guild, Self::BotDm]
+        let listed: Vec<Self> = [Self::Guild, Self::BotDm, Self::PrivateChannel]
             .into_iter()
             .filter(|context| bits & context.bit() != 0)
             .collect();
@@ -611,11 +678,19 @@ pub struct ApplicationCommand {
     pub default_member_permissions: Option<Permissions>,
     #[serde(default = "guild_contexts", skip_serializing_if = "is_guild_only")]
     pub contexts: Vec<InteractionContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integration_types: Option<Vec<IntegrationType>>,
 }
 
 impl ApplicationCommand {
     pub fn runs_in(&self, context: InteractionContext) -> bool {
         self.contexts.contains(&context)
+    }
+
+    pub fn is_offered_to(&self, kind: IntegrationType) -> bool {
+        self.integration_types
+            .as_ref()
+            .is_none_or(|own| own.contains(&kind))
     }
 
     pub fn usable_with(&self, granted: Permissions) -> bool {
@@ -636,6 +711,8 @@ pub struct AvailableCommand {
     pub application_icon_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automation_id: Option<AutomationId>,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub personal: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -904,7 +981,29 @@ fn context_problem(spec: &CommandSpec) -> Option<String> {
     None
 }
 
-pub fn contexts_problem(spec: &CommandSpec, guild_scoped: bool) -> Option<String> {
+pub fn contexts_problem(
+    spec: &CommandSpec,
+    guild_scoped: bool,
+    application: &[IntegrationType],
+) -> Option<String> {
+    let personal = IntegrationType::UserInstall;
+    if let Some(own) = &spec.integration_types {
+        if let Some(problem) = integration_problem(own) {
+            return Some(format!("command {}: {problem}", spec.name));
+        }
+        if guild_scoped && own.contains(&personal) {
+            return Some(format!(
+                "command {} is scoped to a server and cannot be installed by a person",
+                spec.name
+            ));
+        }
+        if own.iter().any(|kind| !application.contains(kind)) {
+            return Some(format!(
+                "command {} asks for an installation that its application does not offer",
+                spec.name
+            ));
+        }
+    }
     if spec.contexts.is_empty() {
         return Some(format!("command {} needs at least one context", spec.name));
     }
@@ -919,6 +1018,25 @@ pub fn contexts_problem(spec: &CommandSpec, guild_scoped: bool) -> Option<String
             "command {} is scoped to a server and cannot run in direct messages",
             spec.name
         ));
+    }
+    if spec.contexts.contains(&InteractionContext::PrivateChannel) {
+        if guild_scoped {
+            return Some(format!(
+                "command {} is scoped to a server and cannot run in private conversations",
+                spec.name
+            ));
+        }
+        if !spec
+            .integration_types
+            .as_deref()
+            .unwrap_or(application)
+            .contains(&personal)
+        {
+            return Some(format!(
+                "command {} runs in private conversations only when a person can install it",
+                spec.name
+            ));
+        }
     }
     if direct && spec.kind.is_context_menu() {
         return Some(format!(
@@ -983,6 +1101,8 @@ mod tests {
         "READY",
         "RESUMED",
         "INTERACTION_CREATE",
+        crate::personal_apps::USER_APPLICATIONS_UPDATE,
+        crate::personal_apps::INTERACTION_REFUSED,
         "SESSIONS_REVOKED",
         "GUILD_CREATE",
         "GUILD_UPDATE",
@@ -1416,6 +1536,7 @@ mod tests {
             kind: CommandType::User,
             default_member_permissions: Some(Permissions::BAN_MEMBERS),
             contexts: guild_contexts(),
+            integration_types: None,
         };
         assert!(!gated.usable_with(Permissions::everyone_default()));
         assert!(gated.usable_with(Permissions::BAN_MEMBERS));

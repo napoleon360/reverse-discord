@@ -15,7 +15,7 @@
   import { openFullProfile } from "../lib/profileModal";
   import { LOCKED_MESSAGE, UNENCRYPTED_BADGE, lockedOut, secretSendBlock, unencryptedInSecret } from "../lib/secretGate";
   import type { SecretVaultStatus } from "../lib/secretGate";
-  import { app, closedDmSearch, editableContent, findUser, ignores, jumpToDmMessage, mentionContext, messageExcerpt, openChannelLink, openProfile, pendingReminder, postPoll, savedKey, editLastMessage, inDmCall, setAttention, settleEditRequest } from "../lib/store";
+  import { app, closedDmSearch, editableContent, findUser, hushed, jumpToDmMessage, launcherOf, mentionContext, messageExcerpt, openChannelLink, openProfile, pendingReminder, postPoll, savedKey, editLastMessage, inDmCall, setAttention, settleEditRequest } from "../lib/store";
   import { endCamera, startCamera } from "../lib/voiceSession";
   import { hideEmbeds } from "../lib/messageActions";
   import { dmMentionDirectory } from "../lib/deferredActions";
@@ -67,6 +67,7 @@
       : (channel.recipients.find((user) => user.id !== $app.user?.id && user.bot === true) ?? null),
   );
   const officialBot = $derived(botPeer?.official === true);
+  const personalPlace = $derived(!secret && !official && botPeer === null && channel.saved_notes !== true);
   const officialDown = $derived(
     officialBot &&
       botPeer !== null &&
@@ -539,6 +540,13 @@
   {@const sealed = secret && message.encrypted ? (sealedFiles[message.id] ?? []) : []}
   {@const opaque = secret && (message.attachments ?? []).some((file) => file.encrypted === true)}
   {@const transient = message.app?.ephemeral === true}
+  {#snippet usedBy()}
+    {#await import("./InteractionCaption.svelte") then loaded}
+      <loaded.default {message} />
+    {:catch}
+      <span class="sr-only">Module indisponible hors ligne.</span>
+    {/await}
+  {/snippet}
   {#snippet noticeButton()}
     {#if message.app !== undefined}
       {#await import("./AppMessageParts.svelte") then loaded}
@@ -601,10 +609,11 @@
     canReply={interactive && !official && !transient}
     canPin={!official && !transient}
     canEdit={interactive && own && !secret && !official}
-    canDelete={interactive && own && !official}
+    canDelete={interactive && (own || (selfId !== null && launcherOf(message) === selfId)) && !official}
     official={fromSystem}
     officialBot={author?.official === true}
     badge={unencryptedInSecret(message, secret) ? UNENCRYPTED_BADGE : null}
+    lead={launcherOf(message) === null ? undefined : usedBy}
     extra={noticeAction === undefined && card === undefined && !opaque && message.app === undefined ? undefined : noticeButton}
     onreact={(emoji, burst) => void toggleDmReaction(message.id, emoji, burst)}
     onreply={() => setDmReplyTarget(message)}
@@ -660,7 +669,7 @@
 {/snippet}
 
 {#snippet row(message: DmMessage, interactive: boolean)}
-  {#if message.author_id !== selfId && ignores($app, message.author_id)}
+  {#if message.author_id !== selfId && hushed($app, message)}
     <IgnoredMessage>{@render wholeRow(message, interactive)}</IgnoredMessage>
   {:else}
     {@render wholeRow(message, interactive)}
@@ -1058,8 +1067,8 @@
           ? "Envoi suspendu dans cette conversation secrète"
           : `Envoyer un message à ${title}`}
       label="Message privé"
-      commandGuild={officialBot ? dmScope(channel.id) : null}
-      commandChannel={officialBot ? channel.id : null}
+      commandGuild={officialBot || personalPlace ? dmScope(channel.id) : null}
+      commandChannel={officialBot || personalPlace ? channel.id : null}
       directory={dmMentionDirectory($app)}
       {uploadTarget}
       canAttach={!secret || secretUploader !== undefined}

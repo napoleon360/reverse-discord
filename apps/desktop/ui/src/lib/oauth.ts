@@ -26,9 +26,10 @@ export type AuthorizationPreview = {
   fault?: AuthorizationFault;
   email?: string;
   sheltered: boolean;
+  personal?: { account_id: string; verified: boolean; installed?: boolean };
 };
 
-export type AuthorizationOutcome = { location?: string; installed_in?: string };
+export type AuthorizationOutcome = { location?: string; installed_in?: string; installed_for_you?: boolean };
 
 export type AuthorizedApp = {
   application_id: string;
@@ -95,7 +96,11 @@ export const SCOPES: ReadonlyArray<{ id: OauthScope; label: string; hint: string
     hint: "Pseudo, rôles et date d'arrivée de la personne dans un de ses serveurs.",
   },
   { id: "bot", label: "Robot", hint: "Ajoute le robot de l'application à un serveur que la personne gère." },
-  { id: "applications.commands", label: "Commandes", hint: "Va avec « Robot » : ses commandes / arrivent avec lui." },
+  {
+    id: "applications.commands",
+    label: "Commandes",
+    hint: "Avec « Robot » : ses commandes arrivent dans le serveur. Sans « Robot » : l'application s'installe pour la personne.",
+  },
 ];
 
 const RIGHTS: Readonly<Record<OauthScope, string>> = {
@@ -104,15 +109,25 @@ const RIGHTS: Readonly<Record<OauthScope, string>> = {
   guilds: "Voir la liste de vos serveurs",
   "guilds.members.read": "Voir votre pseudo et vos rôles dans vos serveurs",
   bot: "A ajouté un robot à un de vos serveurs",
-  "applications.commands": "Y propose ses commandes",
+  "applications.commands": "Propose ses commandes",
 };
 
-export const FORBIDDEN: readonly string[] = [
+const FORBIDDEN: readonly string[] = [
   "Lire ou envoyer des messages en votre nom, privés compris",
   "Ouvrir vos conversations secrètes",
   "Connaître ou changer votre mot de passe",
   "Utiliser l'administration de rcord",
 ];
+
+const FORBIDDEN_TO_PERSONAL: readonly string[] = [
+  "Lire un message que vous ne lui envoyez pas, même privé",
+  "Écrire sans une commande de votre part",
+  ...FORBIDDEN.slice(1),
+];
+
+export function forbiddenTo(personal: boolean): readonly string[] {
+  return personal ? FORBIDDEN_TO_PERSONAL : FORBIDDEN;
+}
 
 export const FAULTS: Readonly<Record<AuthorizationFault, string>> = {
   invalid_request: "Il manque une information à la demande de ce site, ou elle est mal écrite.",
@@ -167,9 +182,6 @@ export function neededScopes(scopes: readonly OauthScope[]): OauthScope[] {
   const wanted = new Set(scopes);
   if (wanted.has("email") || wanted.has("guilds") || wanted.has("guilds.members.read")) {
     wanted.add("identify");
-  }
-  if (wanted.has("applications.commands")) {
-    wanted.add("bot");
   }
   return SCOPES.map((scope) => scope.id).filter((scope) => wanted.has(scope));
 }

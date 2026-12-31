@@ -420,6 +420,13 @@ La migration `0070` ajoute une table vide, `voice_departures`, et ne change rien
 
 La migration `0073` (R2) remplace cette table par `voice_places` : une ligne par personne assise en vocal ou coupée depuis moins de 5 minutes, avec son appareil et son salon ou son appel, sans heure ni historique. Elle permet à chacun de revenir seul après un redémarrage du serveur, et à personne d’autre. La base, et donc une sauvegarde, dit ainsi qui est en vocal, où et depuis quel appareil au moment de la copie. **Au premier démarrage après cette mise à jour, chaque personne en vocal doit cliquer pour rentrer, une fois** : la table part vide.
 
+La migration `0087` (J66b) ajoute la permission « Utiliser des applications externes ». Elle dit si la réponse d’une application personnelle est visible de tous ; sans elle, la personne qui l’a lancée est seule à la voir.
+
+- `@everyone` la reçoit dans chaque serveur où il peut écrire, comme sur Discord. Un serveur où `@everyone` n’écrit pas ne la reçoit pas.
+- **Un salon déjà fermé aux robots le reste.** Quand un réglage de salon refusait « Voir le salon » ou « Envoyer des messages » à un robot, ou à un rôle porté par un robot, la migration y refuse aussi cette permission à `@everyone`.
+- Aucune application existante ne devient personnelle : son auteur doit le choisir dans le portail.
+- Pour la couper partout sur un serveur : *Paramètres du serveur → Rôles → Tout le monde* (le rôle `@everyone`), puis désactiver « Utiliser des applications externes ». Pour un seul salon : *Modifier le salon → Permissions*. Le journal d’audit nomme les permissions ajoutées et retirées.
+
 La migration `0074` (R2) vide le texte des résumés de salon déjà périmés et le videra désormais dès qu’un message résumé est modifié, supprimé ou purgé.
 
 ### Notes de rappel posées sur des messages secrets : effacement définitif
@@ -961,3 +968,11 @@ Les membres partagent leurs thèmes, packs de sons et plugins JavaScript isolés
 - **Couper les accès d’une personne** : suspendre son compte ou changer son mot de passe (Panneau Admin ou `rcord-cli`) retire aussitôt tous les accès donnés à des sites. Rétablir le compte ne les ramène pas.
 - **Couper une application** : suspendre le compte de son propriétaire retire tous les accès qu’elle avait reçus ; les personnes devront accepter de nouveau.
 - **Sauvegarde restaurée.** `rcord-cli admin restore` et `restore.sh` effacent tous les accès donnés aux sites et affichent leur nombre : une ancienne sauvegarde ne rend pas un accès révoqué depuis.
+
+## 30. Applications personnelles (J66b)
+
+- **Rien à activer.** L’auteur d’une application choisit dans *Paramètres → Développeurs*, « Installations possibles », si une personne peut l’installer pour elle. Chacun installe et retire les siennes dans *Paramètres → Connexions*, « Applications personnelles » (50 au plus).
+- **Ce que l’application reçoit** : la commande qu’on lui envoie, l’identité publique de la personne, les identifiants du salon et du serveur. Ni historique, ni membres, ni noms de salon ou de serveur, ni conversation secrète.
+- **Ce qu’elle écrit est jugé comme un message de la personne** : droits, mode lent, exclusion, règlement, AutoMod et ses sanctions.
+- **Couper une application** : suspendre le compte de son propriétaire la retire à toutes les personnes. La bannir d’un serveur empêche aussi de s’y servir d’elle.
+- **Sauvegarde restaurée.** `rcord-cli admin restore` et `restore.sh` effacent les applications installées par les personnes et affichent leur nombre : une ancienne sauvegarde ne ramène pas une application retirée depuis. Chacun réinstalle les siennes.

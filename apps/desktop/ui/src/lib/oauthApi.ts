@@ -9,6 +9,7 @@ import type {
   AuthorizedApp,
   SignInRequest,
 } from "./oauth";
+import { installRefusal } from "./personalApps";
 import { describe } from "./store";
 
 export type RefusalKind = "unknown-site" | "unknown-address" | "account" | "request" | "other";
@@ -51,7 +52,10 @@ export function refusalText(failure: unknown, robot: boolean): string {
     if (failure.code === 40195) {
       return "Vous avez déjà autorisé 100 applications : retirez-en une dans Paramètres, Connexions & Applications autorisées.";
     }
-    if (robot && failure.status === 403 && failure.code === null) {
+    if (failure.code === 40197 || failure.code === 40198) {
+      return installRefusal(failure).text;
+    }
+    if (robot && failure.status === 403 && failure.code === 40003) {
       return "Il faut la permission « Gérer le serveur » pour ajouter un robot, et le robot ne doit pas y être banni.";
     }
   }

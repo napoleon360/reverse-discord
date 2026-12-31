@@ -28,6 +28,7 @@ bitflags! {
         const MANAGE_NICKNAMES  = 1 << 21;
         const MANAGE_ROLES      = 1 << 22;
         const USE_SOUNDBOARD    = 1 << 23;
+        const USE_EXTERNAL_APPS = 1 << 24;
     }
 }
 
@@ -48,6 +49,7 @@ impl Permissions {
             | Self::ATTACH_FILES
             | Self::ADD_REACTIONS
             | Self::USE_SOUNDBOARD
+            | Self::USE_EXTERNAL_APPS
     }
 
     pub fn channel_scoped() -> Self {
@@ -66,6 +68,7 @@ impl Permissions {
             | Self::PRIORITY_SPEAKER
             | Self::MANAGE_ROLES
             | Self::USE_SOUNDBOARD
+            | Self::USE_EXTERNAL_APPS
     }
 
     pub fn with_overwrite(self, allow: Self, deny: Self) -> Self {
@@ -182,7 +185,7 @@ mod tests {
         assert!(!Permissions::everyone_default().contains(Permissions::MANAGE_ROLES));
         assert!(!Permissions::MANAGE_ROLES.moderates());
         assert!(Permissions::ADMINISTRATOR.grants(Permissions::MANAGE_ROLES));
-        assert_eq!(Permissions::all().bits(), (1 << 24) - 1);
+        assert_eq!(Permissions::all().bits(), (1 << 25) - 1);
     }
 
     #[test]
@@ -191,5 +194,14 @@ mod tests {
         assert!(Permissions::everyone_default().contains(Permissions::USE_SOUNDBOARD));
         assert!(Permissions::channel_scoped().contains(Permissions::USE_SOUNDBOARD));
         assert!(!Permissions::USE_SOUNDBOARD.moderates());
+    }
+
+    #[test]
+    fn external_apps_are_a_default_channel_scoped_right() {
+        assert_eq!(Permissions::USE_EXTERNAL_APPS.bits(), 16_777_216);
+        assert!(Permissions::everyone_default().contains(Permissions::USE_EXTERNAL_APPS));
+        assert!(Permissions::channel_scoped().contains(Permissions::USE_EXTERNAL_APPS));
+        assert!(!Permissions::USE_EXTERNAL_APPS.moderates());
+        assert!(Permissions::ADMINISTRATOR.grants(Permissions::USE_EXTERNAL_APPS));
     }
 }

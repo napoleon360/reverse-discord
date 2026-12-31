@@ -19,6 +19,24 @@ pub(crate) fn heard(viewer: &str, author: &str) -> String {
     )
 }
 
+pub(crate) fn heard_message(viewer: &str) -> String {
+    heard_through(viewer, "message_app_data")
+}
+
+pub(crate) fn heard_dm_message(viewer: &str) -> String {
+    heard_through(viewer, "dm_message_app_data")
+}
+
+fn heard_through(viewer: &str, table: &str) -> String {
+    let launcher =
+        format!("(SELECT pa.personal_user_id FROM {table} pa WHERE pa.message_id = m.id)");
+    format!(
+        "{} AND {}",
+        heard(viewer, "m.author_id"),
+        heard(viewer, &launcher)
+    )
+}
+
 pub async fn ids(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<UserId>> {
     let rows = sqlx::query_as::<_, (i64,)>(
         "SELECT target_user_id FROM user_ignores WHERE user_id = ? ORDER BY target_user_id",

@@ -109,6 +109,12 @@ export const PERMISSION_FLAGS: readonly PermissionFlag[] = [
     hint: "Jouer les sons du soundboard et faire retentir son son d'entrée dans les salons vocaux.",
   },
   {
+    bit: 1 << 24,
+    key: "USE_EXTERNAL_APPS",
+    label: "Utiliser des applications externes",
+    hint: "Montrer à tous les réponses de ses applications personnelles. Sans cette permission, leurs réponses restent visibles par la personne seule.",
+  },
+  {
     bit: 1 << 5,
     key: "MUTE_MEMBERS",
     label: "Rendre muet",
@@ -168,6 +174,7 @@ const CHANNEL_KEYS: ReadonlySet<string> = new Set([
   "PRIORITY_SPEAKER",
   "MANAGE_ROLES",
   "USE_SOUNDBOARD",
+  "USE_EXTERNAL_APPS",
 ]);
 
 export const CHANNEL_PERMISSION_FLAGS: readonly PermissionFlag[] = PERMISSION_FLAGS.filter((flag) => CHANNEL_KEYS.has(flag.key));

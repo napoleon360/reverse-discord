@@ -437,12 +437,14 @@ pub async fn update_user(
     }
     throttle(&state, &admin)?;
     let owned = applications::list_for_owner(&state.db.pool, target).await?;
+    let clients = super::personal_apps::clients_of(&state, target).await?;
     let before = instance::admin_user(&state.db.pool, target).await?;
     let updated = Change::of(&state, Mark::Person(target))
         .write(instance::update_admin_user(&state.db.pool, target, &patch))
         .await?
         .ok_or(AppError::NotFound)?;
     if patch.is_disabled == Some(true) {
+        super::personal_apps::clients_left(&state, &clients);
         cut_off(&state, target, &owned).await?;
         rcord_db::repos::family::cancel_code(&state.db.pool, target).await?;
         let ended = rcord_db::repos::family::end_all(&state.db.pool, target).await?;

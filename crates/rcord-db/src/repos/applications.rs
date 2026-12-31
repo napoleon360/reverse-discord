@@ -1,8 +1,8 @@
 use super::users::{twin_exists, Bearer};
 use super::{begin_immediate, id_list};
 use rcord_proto::application::{
-    ApplicationCommand, AvailableCommand, CommandOption, CommandSpec, CommandType, Intents,
-    InteractionContext,
+    ApplicationCommand, AvailableCommand, CommandOption, CommandSpec, CommandType, IntegrationType,
+    Intents, InteractionContext,
 };
 use rcord_proto::ids::{ApplicationId, CommandId, GuildId, RoleId, Snowflake, UserId};
 use rcord_proto::Permissions;
@@ -21,6 +21,7 @@ pub struct ApplicationRecord {
     pub bot_user_id: UserId,
     pub intents: Intents,
     pub created_at: i64,
+    pub integration_types: Vec<IntegrationType>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,8 +59,8 @@ pub struct Removal {
     pub roles: Vec<(GuildId, RoleId)>,
 }
 
-type ApplicationRow = (i64, i64, String, String, Option<String>, i64, i64, i64);
-type CommandRow = (
+type ApplicationRow = (i64, i64, String, String, Option<String>, i64, i64, i64, i64);
+pub(crate) type CommandRow = (
     i64,
     i64,
     Option<i64>,
@@ -69,20 +70,21 @@ type CommandRow = (
     i64,
     Option<i64>,
     i64,
+    Option<i64>,
 );
 
 const COMMAND_COLUMNS: &str =
-    "id, application_id, guild_id, name, description, options_json, kind, default_member_permissions, contexts";
+    "id, application_id, guild_id, name, description, options_json, kind, default_member_permissions, contexts, integration_types";
 
 const APPLICATION_COLUMNS: &str =
-    "a.id, a.owner_id, a.name, a.description, a.icon_hash, a.bot_user_id, a.intents, a.created_at";
+    "a.id, a.owner_id, a.name, a.description, a.icon_hash, a.bot_user_id, a.intents, a.created_at, a.integration_types";
 
 fn snowflake(raw: i64) -> Snowflake {
     Snowflake::from_u64(raw as u64)
 }
 
 fn map_application(row: ApplicationRow) -> ApplicationRecord {
-    let (id, owner_id, name, description, icon_hash, bot_user_id, intents, created_at) = row;
+    let (id, owner_id, name, description, icon_hash, bot_user_id, intents, created_at, kinds) = row;
     ApplicationRecord {
         id: snowflake(id),
         owner_id: snowflake(owner_id),
@@ -92,11 +94,23 @@ fn map_application(row: ApplicationRow) -> ApplicationRecord {
         bot_user_id: snowflake(bot_user_id),
         intents: Intents::from_bits_truncate(intents as u64),
         created_at,
+        integration_types: IntegrationType::from_bits(kinds),
     }
 }
 
-fn map_command(row: CommandRow) -> ApplicationCommand {
-    let (id, application_id, guild_id, name, description, options_json, kind, gate, contexts) = row;
+pub(crate) fn map_command(row: CommandRow) -> ApplicationCommand {
+    let (
+        id,
+        application_id,
+        guild_id,
+        name,
+        description,
+        options_json,
+        kind,
+        gate,
+        contexts,
+        kinds,
+    ) = row;
     ApplicationCommand {
         id: snowflake(id),
         application_id: snowflake(application_id),
@@ -110,6 +124,7 @@ fn map_command(row: CommandRow) -> ApplicationCommand {
             .unwrap_or_default(),
         default_member_permissions: gate.map(|bits| Permissions::from_bits_truncate(bits as u64)),
         contexts: InteractionContext::from_bits(contexts),
+        integration_types: kinds.map(IntegrationType::from_bits),
     }
 }
 
@@ -339,6 +354,19 @@ async fn write_profile(
     Ok(updated)
 }
 
+pub async fn set_integration_types(
+    pool: &SqlitePool,
+    id: ApplicationId,
+    kinds: &[IntegrationType],
+) -> sqlx::Result<bool> {
+    let updated = sqlx::query("UPDATE applications SET integration_types = ? WHERE id = ?")
+        .bind(IntegrationType::bits_of(kinds).clamp(1, 3))
+        .bind(id.as_u64() as i64)
+        .execute(pool)
+        .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
 pub async fn set_icon(
     pool: &SqlitePool,
     id: ApplicationId,
@@ -516,8 +544,8 @@ pub async fn replace_commands(
         sqlx::query(
             "INSERT INTO application_commands
                  (id, application_id, guild_id, name, description, options_json, kind,
-                  default_member_permissions, contexts)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                  default_member_permissions, contexts, integration_types)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id.as_u64() as i64)
         .bind(application_id.as_u64() as i64)
@@ -530,7 +558,12 @@ pub async fn replace_commands(
             spec.default_member_permissions
                 .map(|gate| gate.bits() as i64),
         )
-        .bind(InteractionContext::bits_of(&spec.contexts).clamp(1, 3))
+        .bind(InteractionContext::bits_of(&spec.contexts).clamp(1, 7))
+        .bind(
+            spec.integration_types
+                .as_deref()
+                .map(IntegrationType::bits_of),
+        )
         .execute(&mut *tx)
         .await?;
     }
@@ -583,17 +616,20 @@ pub async fn guild_commands(
             i64,
             Option<i64>,
             i64,
+            Option<i64>,
             String,
             Option<String>,
         ),
     >(
         "SELECT c.id, c.application_id, c.guild_id, c.name, c.description, c.options_json,
-                c.kind, c.default_member_permissions, c.contexts, a.name, u.avatar_path
+                c.kind, c.default_member_permissions, c.contexts, c.integration_types, a.name,
+                u.avatar_path
          FROM application_commands c
          JOIN applications a ON a.id = c.application_id
          JOIN users u ON u.id = a.bot_user_id
          JOIN guild_members m ON m.user_id = a.bot_user_id AND m.guild_id = ?
          WHERE (c.guild_id IS NULL OR c.guild_id = ?) AND u.deleted_at IS NULL
+           AND (IFNULL(c.integration_types, 1) & 1) <> 0
          ORDER BY c.name, a.name",
     )
     .bind(guild_id.as_u64() as i64)
@@ -613,6 +649,7 @@ pub async fn guild_commands(
                 kind,
                 gate,
                 contexts,
+                kinds,
                 app_name,
                 avatar,
             )| {
@@ -627,10 +664,12 @@ pub async fn guild_commands(
                         kind,
                         gate,
                         contexts,
+                        kinds,
                     )),
                     application_name: app_name,
                     application_icon_url: avatar,
                     automation_id: None,
+                    personal: false,
                 }
             },
         )
@@ -727,6 +766,7 @@ pub async fn guild_applications(
             i64,
             i64,
             i64,
+            i64,
             Option<i64>,
         ),
     >(&format!(
@@ -751,6 +791,7 @@ pub async fn guild_applications(
                 bot_user_id,
                 intents,
                 created_at,
+                kinds,
                 role_id,
             )| {
                 (
@@ -763,6 +804,7 @@ pub async fn guild_applications(
                         bot_user_id,
                         intents,
                         created_at,
+                        kinds,
                     )),
                     role_id.map(snowflake),
                 )

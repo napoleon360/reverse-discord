@@ -344,6 +344,30 @@ pub struct ActionRow {
     pub components: Vec<Component>,
 }
 
+pub fn component_texts(rows: &[ActionRow]) -> Vec<&str> {
+    let mut texts = Vec::new();
+    for component in rows.iter().flat_map(|row| &row.components) {
+        match component {
+            Component::Button(button) => {
+                texts.extend(button.label.as_deref());
+                texts.extend(button.url.as_deref());
+            }
+            Component::Select(select) => {
+                texts.extend(select.placeholder.as_deref());
+                for option in &select.options {
+                    texts.push(option.label.as_str());
+                    texts.extend(option.description.as_deref());
+                }
+            }
+            Component::UserSelect(select)
+            | Component::RoleSelect(select)
+            | Component::MentionableSelect(select)
+            | Component::ChannelSelect(select) => texts.extend(select.placeholder.as_deref()),
+        }
+    }
+    texts
+}
+
 pub fn find_component<'a>(rows: &'a [ActionRow], custom_id: &str) -> Option<&'a Component> {
     rows.iter()
         .flat_map(|row| row.components.iter())
@@ -427,6 +451,8 @@ pub struct MessageInteraction {
     pub deferred: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub context_menu: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub personal: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -453,6 +479,15 @@ pub struct AppMessage {
     pub interaction: Option<MessageInteraction>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub ephemeral: bool,
+}
+
+impl AppMessage {
+    pub fn launched_by(&self) -> Option<UserId> {
+        self.interaction
+            .as_ref()
+            .filter(|interaction| interaction.personal)
+            .map(|interaction| interaction.user_id)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -513,6 +548,8 @@ pub struct InteractionAccepted {
     pub automation_id: Option<AutomationId>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub completed: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub personal: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -613,6 +650,13 @@ pub struct InteractionCreate {
     pub context: crate::application::InteractionContext,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dm_id: Option<ChannelId>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::application::IntegrationType::is_guild_install"
+    )]
+    pub integration_type: crate::application::IntegrationType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
     pub user: User,
     pub data: InteractionData,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1542,6 +1586,7 @@ mod tests {
             user_id: UserId::from_u64(2),
             deferred: false,
             context_menu: false,
+            personal: false,
         };
         assert!(serde_json::to_value(&interaction)
             .expect("json")

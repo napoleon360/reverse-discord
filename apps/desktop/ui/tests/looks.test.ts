@@ -583,7 +583,7 @@ test("clearing the look of a device keeps the drafts, the keys and the other acc
     visit.page.local.setItem(`${key}@${BRUNO}`, value);
   }
   const others = [visit.keys(BRUNO), await contents(visit.disk, `@${BRUNO}`)];
-  const kept = ["rcord.drafts.7", "rcord.outbox:onglet:7", "rcord.sealed.v1:7", "rcord.secretDms.v1:7", "rcord.place:7", "rcord.transfers.v1:7"];
+  const kept = ["rcord.drafts.7", "rcord.outbox:onglet:7", "rcord.sealed.v1:7", "rcord.secretDms.v1:7", "rcord.recentCommands.v1:7", "rcord.place:7", "rcord.transfers.v1:7"];
   kept.forEach((key) => visit.page.local.setItem(key, "x"));
   visit.page.session.setItem(`rcord.market.view@${ALICE}`, "{}");
   const market = visit.page.local.getItem("rcord.market.v1");

@@ -15,8 +15,9 @@
     app,
     editableContent,
     findUser,
-    ignores,
+    hushed,
     jumpToMessage,
+    launcherOf,
     lookupUser,
     memberColor,
     mentionContext,
@@ -57,7 +58,7 @@
   let { message, interactive = true, highlighted = false, onreact, onreactors, onrefresh }: Props = $props();
 
   const author = $derived(findUser($app, message.author_id));
-  const ignored = $derived(ignores($app, message.author_id));
+  const ignored = $derived(hushed($app, message));
   const profile = $derived($app.memberProfiles[message.author_id] ?? null);
   const reactionEmojis = $derived(usableEmojis($app.emojis, $app.guilds, $app.activeGuildId));
   $effect(() => {
@@ -84,6 +85,7 @@
         : null,
   );
   const own = $derived($app.user?.id === message.author_id);
+  const mayErase = $derived(own || ($app.user !== null && launcherOf(message) === $app.user.id));
   const worn = $derived(message.app === undefined ? memberCosmetics(author?.cosmetics, profile) : undefined);
   const decoration = $derived(
     worn === undefined ? null : chatDecoration(worn, $profileLook, own, $profileFrozen),
@@ -176,6 +178,14 @@
   {/await}
 {/snippet}
 
+{#snippet usedBy()}
+  {#await import("./InteractionCaption.svelte") then loaded}
+    <loaded.default {message} />
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
+  {/await}
+{/snippet}
+
 {#snippet whole()}
   <RichMessage
     id={message.id}
@@ -194,6 +204,7 @@
     avatarUrl={message.app?.author_avatar_url ?? profile?.avatar_url ?? author?.avatar_url ?? null}
     {decoration}
     {badge}
+    lead={launcherOf(message) === null ? undefined : usedBy}
     extra={message.app === undefined ? undefined : appParts}
     officialBot={author?.official === true}
     {reactionEmojis}
@@ -212,7 +223,7 @@
     canReply={interactive && grants(granted, SEND_MESSAGES)}
     canPin={canModerate}
     canEdit={interactive && own}
-    canDelete={interactive && (own || canModerate)}
+    canDelete={interactive && (mayErase || canModerate)}
     canReport={interactive && !own && $app.activeGuildId !== null}
     canSelect={interactive && canModerate}
     {selecting}

@@ -2816,6 +2816,7 @@
   "permissions.SEND_MESSAGES": "Send messages",
   "permissions.SPEAK": "Speak",
   "permissions.STREAM": "Share screen",
+  "permissions.USE_EXTERNAL_APPS": "Use external apps",
   "permissions.USE_SOUNDBOARD": "Use soundboard",
   "permissions.VIEW_AUDIT_LOG": "View audit log",
   "permissions.VIEW_CHANNEL": "View channels",

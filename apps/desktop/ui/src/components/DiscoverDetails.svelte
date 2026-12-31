@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { focusTrap } from "../lib/a11y";
   import type { Id } from "../lib/api";
-  import type { InstallableGuild } from "../lib/appTypes";
+  import type { InstallPreview, InstallableGuild } from "../lib/appTypes";
   import { installApplication, installPreview } from "../lib/botsApi";
   import { appCategoryLabel, bannerTone, categoryLabel, countLabel, onlineLabel } from "../lib/discover";
   import type { DiscoverableApp, DiscoverableGuild } from "../lib/discover";
@@ -15,6 +15,7 @@
   import { app, selectGuild } from "../lib/store";
   import { failureText } from "../lib/sharedActions";
   import Icon from "./Icon.svelte";
+  import PersonalInstall from "./PersonalInstall.svelte";
   import RcordSelect from "./RcordSelect.svelte";
   import RcordSwitch from "./RcordSwitch.svelte";
 
@@ -58,9 +59,11 @@
   let chosen = $state<Id | "">("");
   let installing = $state(false);
   let installed = $state<{ guildId: Id; guildName: string } | null>(null);
+  let preview = $state<InstallPreview | null>(null);
 
   const admin = $derived($app.isInstanceAdmin);
   const guildEntry = $derived(target.kind === "server" ? target.guild : null);
+  const forGuilds = $derived(preview?.integration_types?.includes("guild_install") !== false);
   const free = $derived((choices ?? []).filter((guild) => guild.installed !== true));
   const options = $derived(
     (choices ?? []).map((guild) => ({
@@ -77,8 +80,9 @@
       return;
     }
     void installPreview(subject.app.id)
-      .then((preview) => {
-        choices = preview.guilds ?? [];
+      .then((read) => {
+        preview = read;
+        choices = read.guilds ?? [];
       })
       .catch((failure: unknown) => {
         choices = [];
@@ -196,17 +200,18 @@
           <span class="stat"><Icon name="server" size={14} />{countLabel(subject.app.guild_count, "serveur")}</span>
           <span class="stat"><Icon name="hash" size={14} />{countLabel(subject.app.command_count, "commande")}</span>
         </p>
+        {#if forGuilds}
         <section class="install" aria-labelledby="discover-install-title">
           <h3 id="discover-install-title">Ajouter à un serveur</h3>
           {#if choices === null}
-            <p class="ui-hint" role="status">Recherche des serveurs que tu gères…</p>
+            <p class="ui-hint" role="status">Recherche des serveurs que vous gérez…</p>
           {:else if choices.length === 0}
             <p class="ui-hint" data-testid="discover-install-none">
               Il faut la permission « Gérer le serveur » sur au moins un serveur pour ajouter une application.
             </p>
           {:else if free.length === 0}
             <p class="ui-hint" data-testid="discover-install-done">
-              Cette application est déjà présente sur tous les serveurs que tu gères.
+              Cette application est déjà présente sur tous les serveurs que vous gérez.
             </p>
           {:else}
             <div class="install-row">
@@ -229,7 +234,7 @@
             </div>
             <p class="ui-hint">
               Le robot reçoit un rôle qui lui permet de voir les salons, d'écrire, de joindre des fichiers et de réagir ;
-              ajuste-le ensuite dans les rôles du serveur.
+              ajustez-le ensuite dans les rôles du serveur.
             </p>
           {/if}
           {#if installed !== null}
@@ -242,6 +247,10 @@
             </p>
           {/if}
         </section>
+        {/if}
+        {#if preview?.personal !== undefined}
+          <PersonalInstall {preview} onread={(read) => (preview = read)} ongone={onclose} />
+        {/if}
       {/if}
 
       {#if admin}

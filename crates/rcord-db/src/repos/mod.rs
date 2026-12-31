@@ -87,6 +87,7 @@ pub mod templates;
 pub mod threads;
 pub mod throttle;
 pub mod upload_sessions;
+pub mod user_apps;
 pub mod users;
 pub mod vanities;
 pub mod voice;
@@ -214,6 +215,8 @@ mod j65a_tests;
 mod j65b_tests;
 #[cfg(test)]
 mod j66a_tests;
+#[cfg(test)]
+mod j66b_tests;
 #[cfg(test)]
 mod lot5_tests;
 #[cfg(test)]

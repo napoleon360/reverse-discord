@@ -112,6 +112,9 @@ async fn standing_changed(
     if !shielded {
         return Ok(());
     }
+    if settings.protected {
+        super::personal_apps::tell(state, &[user_id]);
+    }
     super::guild_events::adult_rooms_reread(state, user_id).await?;
     presence::shelter(user_id, settings.protected);
     presence::broadcast(state, user_id).await;

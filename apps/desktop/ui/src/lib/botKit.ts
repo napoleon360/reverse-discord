@@ -95,12 +95,17 @@ export function slashSuggestions<T extends ApplicationCommand>(commands: readonl
     .slice(0, SLASH_SUGGESTION_LIMIT);
 }
 
-export function findCommand<T extends ApplicationCommand>(commands: readonly T[], content: string): T | null {
+export function findCommand<T extends ApplicationCommand>(
+  commands: readonly T[],
+  content: string,
+  chosen: string | null = null,
+): T | null {
   const input = slashInput(content.trim());
   if (input === null || input.name === "") {
     return null;
   }
-  return commands.find((command) => command.name === input.name) ?? null;
+  const named = commands.filter((command) => command.name === input.name);
+  return named.find((command) => command.id === chosen) ?? named[0] ?? null;
 }
 
 function branching(option: CommandOption): boolean {

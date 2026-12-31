@@ -244,12 +244,21 @@ struct Posted {
     post: Option<ThreadId>,
 }
 
+fn speaker_of(message: &Message) -> UserId {
+    message
+        .app
+        .as_ref()
+        .and_then(|app| app.launched_by())
+        .unwrap_or(message.author_id)
+}
+
 impl Later {
     pub fn start(self, state: &AppState, message: &Message, post: Option<ThreadId>) {
         let Some(guild_id) = self.rules.first().map(|rule| rule.guild_id) else {
             return;
         };
-        let Some(turn) = state.automod_ai.line_up(guild_id, message.author_id) else {
+        let author = speaker_of(message);
+        let Some(turn) = state.automod_ai.line_up(guild_id, author) else {
             for rule in &self.rules {
                 state.automod_ai.unread(rule.id);
             }
@@ -258,7 +267,7 @@ impl Later {
         let posted = Posted {
             channel_id: message.channel_id,
             message_id: message.id,
-            author: message.author_id,
+            author,
             content: message.content.clone(),
             shown: self.shown,
             post,
@@ -406,7 +415,7 @@ async fn act(
     let deletes = rule.deletes();
     let screening = Screening {
         channel: &channel,
-        author: message.author_id,
+        author: posted.author,
         granted: Permissions::empty(),
         content: &posted.shown,
         mentions: 0,
@@ -420,7 +429,7 @@ async fn act(
             close_post(state, thread_id).await?;
         }
         Audit::system(channel.guild_id, AuditActionType::AutomodDeleteMessage)
-            .target(message.author_id)
+            .target(posted.author)
             .changes(serde_json::json!({
                 "rule_id": rule.id,
                 "rule_name": rule.name,
@@ -620,10 +629,10 @@ pub async fn review(
     access.require(Permissions::MANAGE_MESSAGES)?;
     let channel = access.channel;
     let message = channel_message(&state, &channel, message_id).await?;
-    let author = message.author_id;
     let mut shown = vec![message];
     hydrate(&state, &mut shown, user.id).await?;
     let mut message = shown.remove(0);
+    let author = speaker_of(&message);
     let mut alert = message
         .automod
         .take()

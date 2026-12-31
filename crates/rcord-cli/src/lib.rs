@@ -722,6 +722,13 @@ async fn administer(
                     report.site_accesses_closed
                 )?;
             }
+            if report.personal_apps_removed > 0 {
+                writeln!(
+                    out,
+                    "{} applications installed by people for themselves removed: each person installs them again",
+                    report.personal_apps_removed
+                )?;
+            }
             Ok(())
         }
         AdminCommand::Purge => {

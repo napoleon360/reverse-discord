@@ -16,20 +16,22 @@ use rcord_db::repos::admission::Entry;
 use rcord_db::repos::applications::{
     self, ApplicationRecord, CommandReplacement, Creation, InstallRecord, NewApplication,
 };
-use rcord_db::repos::{guilds, moderation, sessions, users};
+use rcord_db::repos::{guilds, moderation, sessions, user_apps, users};
 use rcord_proto::application::{
-    bot_username, command_problem, valid_application_name, Application, ApplicationCommand,
-    ApplicationInstall, AvailableCommand, BotTokenReset, CommandScope, CommandSpec, CommandType,
-    CommandsUpdateEvent, CreateApplicationRequest, CreatedApplication, InstallPreview,
-    InstallRequest, InstallableGuild, Intents, InteractionContext, UpdateApplicationRequest,
-    UpdateIntentsRequest, APPLICATION_COMMANDS_UPDATE, APPLICATION_DESCRIPTION_MAX_CHARS,
-    APPLICATION_LIMIT, APPLICATION_LIMIT_CODE, BOT_PEER_REFUSED, BOT_PEER_REFUSED_CODE,
-    COMMAND_LIMIT, COMMAND_LIMIT_CODE, CONTEXT_COMMANDS_PER_TYPE, CONTEXT_COMMAND_LIMIT,
-    CONTEXT_COMMAND_LIMIT_CODE, MAX_APPLICATIONS_PER_USER, MAX_COMMANDS_PER_APPLICATION,
+    bot_username, command_problem, integration_problem, valid_application_name, Application,
+    ApplicationCommand, ApplicationInstall, AvailableCommand, BotTokenReset, CommandScope,
+    CommandSpec, CommandType, CommandsUpdateEvent, CreateApplicationRequest, CreatedApplication,
+    InstallPreview, InstallRequest, InstallableGuild, IntegrationType, Intents, InteractionContext,
+    UpdateApplicationRequest, UpdateIntentsRequest, APPLICATION_COMMANDS_UPDATE,
+    APPLICATION_DESCRIPTION_MAX_CHARS, APPLICATION_LIMIT, APPLICATION_LIMIT_CODE, BOT_PEER_REFUSED,
+    BOT_PEER_REFUSED_CODE, COMMAND_LIMIT, COMMAND_LIMIT_CODE, CONTEXT_COMMANDS_PER_TYPE,
+    CONTEXT_COMMAND_LIMIT, CONTEXT_COMMAND_LIMIT_CODE, MAX_APPLICATIONS_PER_USER,
+    MAX_COMMANDS_PER_APPLICATION,
 };
 use rcord_proto::canonical::canonical_username;
 use rcord_proto::ids::{ApplicationId, CommandId, GuildId, UserId};
 use rcord_proto::moderation::AuditActionType;
+use rcord_proto::personal_apps::PersonalInstallPreview;
 use rcord_proto::rest::User;
 use rcord_proto::{Permissions, ProtoError};
 use std::time::Duration;
@@ -125,6 +127,7 @@ async fn present(state: &AppState, record: &ApplicationRecord) -> AppResult<Appl
             .unwrap_or(u32::MAX),
         guild_count: u32::try_from(applications::guild_count(pool, record.bot_user_id).await?)
             .unwrap_or(u32::MAX),
+        integration_types: record.integration_types.clone(),
         activity,
     })
 }
@@ -254,11 +257,18 @@ pub async fn update(
 ) -> AppResult<Json<Application>> {
     if body.is_empty() {
         return Err(AppError::BadRequest(
-            "name or description is required".into(),
+            "name, description or integration_types is required".into(),
         ));
     }
     let record = owned(&state, application_id, user.id).await?;
     throttle_changes(&state, user.id)?;
+    if let Some(problem) = body
+        .integration_types
+        .as_deref()
+        .and_then(integration_problem)
+    {
+        return Err(AppError::BadRequest(problem.into()));
+    }
     let name = match body.name.as_deref() {
         Some(raw) => Some(
             valid_application_name(raw).ok_or_else(|| AppError::BadRequest(NAME_RULE.into()))?,
@@ -297,13 +307,38 @@ pub async fn update(
     if !kept {
         return Err(super::auth::lookalike_username());
     }
+    if let Some(kinds) = &body.integration_types {
+        offer(&state, &record, kinds).await?;
+    }
     let refreshed = applications::get(&state.db.pool, record.id)
         .await?
         .ok_or(AppError::NotFound)?;
     Ok(Json(present(&state, &refreshed).await?))
 }
 
+async fn offer(
+    state: &AppState,
+    record: &ApplicationRecord,
+    kinds: &[IntegrationType],
+) -> AppResult<()> {
+    let pool = &state.db.pool;
+    if IntegrationType::bits_of(kinds) == IntegrationType::bits_of(&record.integration_types) {
+        return Ok(());
+    }
+    let people = user_apps::installers(pool, record.id).await?;
+    applications::set_integration_types(pool, record.id, kinds).await?;
+    if kinds.contains(&IntegrationType::UserInstall) {
+        super::personal_apps::tell(state, &people);
+    } else {
+        super::personal_apps::withdrawn(state, record.id, &people);
+    }
+    let touched = applications::member_guilds(pool, record.bot_user_id).await?;
+    announce_commands(state, &touched, record.id);
+    Ok(())
+}
+
 async fn retire(state: &AppState, record: &ApplicationRecord) -> AppResult<()> {
+    let people = user_apps::installers(&state.db.pool, record.id).await?;
     let deleted = Change::of(state, Mark::Person(record.bot_user_id))
         .write(applications::delete(&state.db.pool, record.id, now()))
         .await?;
@@ -325,6 +360,7 @@ async fn retire(state: &AppState, record: &ApplicationRecord) -> AppResult<()> {
     }
     state.bots.forget(record.id);
     state.interactions.forget_application(record.id);
+    super::personal_apps::withdrawn(state, record.id, &people);
     super::activity_apps::retire(state, record.id).await;
     crate::gateway::voice_state::leave(state, removal.bot_user_id);
     announce_revocation(state, removal.bot_user_id, Cut::Everything);
@@ -496,9 +532,10 @@ pub async fn replace_commands(
     }
     checked_specs(&specs)?;
     let pool = &state.db.pool;
+    let kinds = record.integration_types.as_slice();
     for spec in &specs {
         if let Some(problem) =
-            rcord_proto::application::contexts_problem(spec, scope.guild_id.is_some())
+            rcord_proto::application::contexts_problem(spec, scope.guild_id.is_some(), kinds)
         {
             return Err(AppError::BadRequest(problem));
         }
@@ -559,6 +596,9 @@ pub async fn replace_commands(
         None => applications::member_guilds(pool, record.bot_user_id).await?,
     };
     announce_commands(&state, &touched, record.id);
+    if scope.guild_id.is_none() && kinds.contains(&IntegrationType::UserInstall) {
+        super::personal_apps::tell(&state, &user_apps::installers(pool, record.id).await?);
+    }
     let listed = applications::commands(pool, record.id, None).await?;
     Ok(Json(
         listed
@@ -584,6 +624,7 @@ pub async fn guild_commands(
             .filter(|available| available.command.runs_in(InteractionContext::Guild))
             .filter(|available| available.command.usable_with(granted)),
     );
+    listed.extend(super::personal_apps::guild_commands(&state, guild_id, user.id, granted).await?);
     Ok(Json(listed))
 }
 
@@ -594,6 +635,11 @@ pub async fn dm_commands(
 ) -> AppResult<Json<Vec<AvailableCommand>>> {
     let channel = super::dms::interactive_channel(&state, dm_id, user.id).await?;
     let pool = &state.db.pool;
+    if !super::personal_apps::in_official_conversation(&state, channel.id).await? {
+        return super::personal_apps::conversation_commands(&state, &channel, user.id)
+            .await
+            .map(Json);
+    }
     let Some(official) = rcord_db::repos::official_bot::designated(pool).await? else {
         return Ok(Json(Vec::new()));
     };
@@ -623,6 +669,7 @@ pub async fn dm_commands(
             application_name: record.name.clone(),
             application_icon_url: icon.clone(),
             automation_id: None,
+            personal: false,
         })
         .collect();
     Ok(Json(listed))
@@ -704,6 +751,27 @@ pub async fn install_preview(
         bot,
         guilds: choices,
         reads_messages: Some(record.intents.contains(Intents::MESSAGE_CONTENT)),
+        integration_types: record.integration_types.clone(),
+        personal: personal_preview(&state, user.id, record.id).await?,
+    }))
+}
+
+pub(super) async fn personal_preview(
+    state: &AppState,
+    user_id: UserId,
+    application_id: ApplicationId,
+) -> AppResult<Option<PersonalInstallPreview>> {
+    let pool = &state.db.pool;
+    if !user_apps::offers_personal_install(pool, application_id).await? {
+        return Ok(None);
+    }
+    let Some(client) = rcord_db::repos::oauth::client(pool, application_id).await? else {
+        return Ok(None);
+    };
+    Ok(Some(PersonalInstallPreview {
+        account_id: user_id,
+        verified: client.verified,
+        installed: user_apps::is_installed(pool, user_id, application_id).await?,
     }))
 }
 
@@ -739,6 +807,14 @@ pub(super) async fn install_for(
     let record = installable(state, application_id).await?;
     let pool = &state.db.pool;
     super::guilds::require_permission(state, guild_id, user_id, Permissions::MANAGE_GUILD).await?;
+    if !record
+        .integration_types
+        .contains(&IntegrationType::GuildInstall)
+    {
+        return Err(AppError::BadRequest(
+            "this application is installed by a person, not in a server".into(),
+        ));
+    }
     if moderation::is_banned(pool, guild_id, record.bot_user_id).await? {
         return Err(AppError::Forbidden);
     }

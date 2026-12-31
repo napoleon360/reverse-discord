@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MIGRATION_STEPS, REST_ROUTES, SDK_EXAMPLES, SDK_FEATURES, sdkExample } from "../src/lib/devDocs.ts";
+import { MIGRATION_04_STEPS, MIGRATION_STEPS, REST_ROUTES, SDK_EXAMPLES, SDK_FEATURES, sdkExample } from "../src/lib/devDocs.ts";
 
 test("every SDK 0.3 function has a short example in TypeScript and in Python", () => {
   assert.deepEqual(
     SDK_EXAMPLES.map((example) => example.id),
-    ["context-menu", "defer", "expired", "files", "reply-files", "dm", "permissions", "timeout", "audit-log", "voice-guilds", "bulk-delete", "voice-channels", "errors", "helpers"],
+    ["context-menu", "defer", "expired", "files", "reply-files", "dm", "permissions", "timeout", "audit-log", "voice-guilds", "bulk-delete", "voice-channels", "errors", "helpers", "personal-app", "sign-in"],
   );
   for (const example of SDK_EXAMPLES) {
     assert.ok(example.title !== "" && example.hint !== "", example.id);
@@ -37,6 +37,24 @@ test("the 0.2 to 0.3 migration guide pairs before and after for both languages",
   }
   assert.ok(MIGRATION_STEPS.some((step) => step.after.ts.includes("untimeout(")));
   assert.ok(MIGRATION_STEPS.some((step) => step.after.python.includes("set_permissions(")));
+});
+
+test("the 0.3 to 0.4 migration guide and the two new examples say what an application of a person receives", () => {
+  assert.ok(MIGRATION_04_STEPS.length >= 3);
+  for (const step of MIGRATION_04_STEPS) {
+    assert.ok(step.title !== "" && step.detail !== "");
+    for (const language of ["ts", "python"] as const) {
+      assert.equal(step.before[language] === "", step.after[language] === "", `${step.title} ${language}`);
+    }
+  }
+  assert.deepEqual(
+    SDK_EXAMPLES.filter((example) => example.since === "0.4").map((example) => example.id),
+    ["personal-app", "sign-in"],
+  );
+  assert.ok(REST_ROUTES.some((route) => route.path === "/users/@me/applications[/{id}]"));
+  assert.ok(REST_ROUTES.some((route) => route.summary.includes("window.opener")));
+  assert.match(SDK_FEATURES.find((row) => row.name === "Applications personnelles")?.detail ?? "", /Ni historique, ni membres/);
+  assert.match(SDK_FEATURES.find((row) => row.name === "OAuth 2.0")?.detail ?? "", /plain est refusé/);
 });
 
 test("the developer docs list the J50a routes and the 0.3 behaviours", () => {

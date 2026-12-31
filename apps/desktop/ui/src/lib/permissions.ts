@@ -24,8 +24,9 @@ export const MANAGE_WEBHOOKS = 1 << 20;
 export const MANAGE_NICKNAMES = 1 << 21;
 export const MANAGE_ROLES = 1 << 22;
 export const USE_SOUNDBOARD = 1 << 23;
+export const USE_EXTERNAL_APPS = 1 << 24;
 
-export const ALL_PERMISSIONS = (1 << 24) - 1;
+export const ALL_PERMISSIONS = (1 << 25) - 1;
 
 export const MODERATION_PERMISSIONS =
   MANAGE_MESSAGES | KICK_MEMBERS | BAN_MEMBERS | MODERATE_MEMBERS | ADMINISTRATOR;
@@ -59,7 +60,8 @@ export const CHANNEL_PERMISSIONS =
   MENTION_EVERYONE |
   PRIORITY_SPEAKER |
   MANAGE_ROLES |
-  USE_SOUNDBOARD;
+  USE_SOUNDBOARD |
+  USE_EXTERNAL_APPS;
 
 export function grants(mask: number, required: number): boolean {
   return (mask & ADMINISTRATOR) !== 0 || (mask & required) === required;

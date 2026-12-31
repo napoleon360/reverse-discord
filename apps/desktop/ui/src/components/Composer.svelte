@@ -626,7 +626,12 @@
         sending = true;
         const slashKit = slash ?? (await import("../lib/slashCommands"));
         slash = slashKit;
-        const outcome = await slashKit.runSlash(commandGuild, commandChannel, command);
+        const outcome = await slashKit.runSlash(
+          commandGuild,
+          commandChannel,
+          command,
+          binding?.kind === "app" ? binding.commandId : null,
+        );
         if (outcome.kind === "sent") {
           commandDone();
           return;
@@ -1132,6 +1137,10 @@
   });
 </script>
 
+{#snippet offline(what: string)}
+  <p class="notice" role="alert" data-testid="lazy-offline">{what} indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+{/snippet}
+
 <svelte:window
   ondragenter={onWindowDragEnter}
   ondragover={onWindowDragOver}
@@ -1186,7 +1195,7 @@
         sealed={uploader !== undefined}
       />
     {:catch}
-      <p class="notice" role="alert" data-testid="lazy-offline">Aperçu des pièces jointes indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+      {@render offline("Aperçu des pièces jointes")}
     {/await}
   {/if}
 
@@ -1205,7 +1214,7 @@
         onclose={closeSchedule}
       />
     {:catch}
-      <p class="notice" role="alert" data-testid="lazy-offline">Programmation indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+      {@render offline("Programmation")}
     {/await}
   {/if}
   {#if stampPreview.length > 0}
@@ -1227,7 +1236,7 @@
         }}
       />
     {:catch}
-      <p class="notice" role="alert" data-testid="lazy-offline">Sélecteur d'emoji indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+      {@render offline("Sélecteur d'emoji")}
     {/await}
   {/if}
 
@@ -1253,7 +1262,7 @@
         }}
       />
     {:catch}
-      <p class="notice" role="alert" data-testid="lazy-offline">Sélecteur de GIF et d'autocollants indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+      {@render offline("Sélecteur de GIF et d'autocollants")}
     {/await}
   {/if}
 
@@ -1268,7 +1277,7 @@
         }}
       />
     {:catch}
-      <p class="notice" role="alert" data-testid="lazy-offline">Création de sondage indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+      {@render offline("Création de sondage")}
     {/await}
   {/if}
 
@@ -1276,7 +1285,7 @@
     {#await import("./WhiteboardModal.svelte") then loaded}
       <loaded.default image={annotating.file} author={owner ?? "moi"} onsend={sendAnnotation} onclose={() => (annotating = null)} />
     {:catch}
-      <p class="notice" role="alert" data-testid="lazy-offline">Dessin indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+      {@render offline("Dessin")}
     {/await}
   {/if}
 
@@ -1290,7 +1299,7 @@
         onerror={recordingFailed}
       />
     {:catch}
-      <p class="notice" role="alert" data-testid="lazy-offline">Enregistrement vocal indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+      {@render offline("Enregistrement vocal")}
     {/await}
   {/if}
 
@@ -1571,7 +1580,7 @@
             }}
           />
         {:catch}
-          <p class="notice" role="alert" data-testid="lazy-offline">Choix de la durée indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+          {@render offline("Choix de la durée")}
         {/await}
       {/if}
     </div>

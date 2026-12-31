@@ -1,4 +1,4 @@
-use super::ignores::heard;
+use super::ignores::{heard, heard_dm_message, heard_message};
 use super::message_requests::HELD;
 use super::{begin_immediate, id_list};
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, UserId};
@@ -58,7 +58,7 @@ fn dm_state_select() -> String {
                 r.last_read_message_id, r.unread_count
          FROM dm_recipients d
          LEFT JOIN dm_read_states r ON r.dm_id = d.dm_id AND r.user_id = d.user_id",
-        heard = heard("d.user_id", "m.author_id"),
+        heard = heard_dm_message("d.user_id"),
     )
 }
 
@@ -79,7 +79,7 @@ pub async fn channels(
          LEFT JOIN channel_read_states r ON r.channel_id = c.id AND r.user_id = ?1
          WHERE c.kind IN ('text', 'voice') AND c.id IN (SELECT value FROM json_each(?2))
          ORDER BY c.id",
-        heard = heard("?1", "m.author_id"),
+        heard = heard_message("?1"),
     ))
     .bind(user_id.as_u64() as i64)
     .bind(id_list(channel_ids))
@@ -143,7 +143,7 @@ async fn mentions_after(
                     JOIN member_roles mr ON mr.role_id = rm.role_id
                     WHERE rm.message_id = m.id AND mr.user_id = ?1
                 ))",
-        heard = heard("?1", "m.author_id"),
+        heard = heard_message("?1"),
     ))
     .bind(user_id.as_u64() as i64)
     .bind(channel_id.as_u64() as i64)
@@ -339,7 +339,10 @@ pub(crate) async fn forget_mentions(
          WHERE channel_id = ? AND mention_count > 0 AND last_read_message_id < ?
            AND user_id IN (SELECT user_id FROM message_mentions WHERE message_id = ?)
            AND NOT EXISTS (SELECT 1 FROM messages m
-                           JOIN user_ignores ig ON ig.target_user_id = m.author_id
+                           JOIN user_ignores ig ON ig.target_user_id IN (
+                               m.author_id,
+                               (SELECT pa.personal_user_id FROM message_app_data pa
+                                WHERE pa.message_id = m.id))
                            WHERE m.id = ? AND ig.user_id = channel_read_states.user_id)",
     )
     .bind(channel_id.as_u64() as i64)
@@ -376,16 +379,20 @@ pub(crate) async fn bump_dm_unread(
     tx: &mut Transaction<'static, Sqlite>,
     dm_id: ChannelId,
     author_id: UserId,
+    launched_by: Option<UserId>,
 ) -> sqlx::Result<()> {
     sqlx::query(&format!(
         "INSERT INTO dm_read_states (user_id, dm_id, last_read_message_id, unread_count)
          SELECT r.user_id, r.dm_id, 0, 1 FROM dm_recipients r
          WHERE r.dm_id = ?1 AND r.user_id <> ?2 AND r.request_status IS NULL AND {heard}
+           AND {launcher_heard}
          ON CONFLICT (user_id, dm_id) DO UPDATE SET unread_count = unread_count + 1",
         heard = heard("r.user_id", "?2"),
+        launcher_heard = heard("r.user_id", "?3"),
     ))
     .bind(dm_id.as_u64() as i64)
     .bind(author_id.as_u64() as i64)
+    .bind(launched_by.map(|id| id.as_u64() as i64))
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -409,7 +416,7 @@ pub(crate) async fn recount_dm(
                                  AND q.{HELD})
          )
          WHERE dm_id = ?",
-        heard = heard("dm_read_states.user_id", "m.author_id"),
+        heard = heard_dm_message("dm_read_states.user_id"),
     ))
     .bind(dm_id.as_u64() as i64)
     .execute(&mut **tx)

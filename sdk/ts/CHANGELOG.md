@@ -1,6 +1,19 @@
 # Journal des versions de rcord-bot (TypeScript)
 
-## Non publié (jalons J51a-1, J51a-ui, J51d-2, J56, J61a, J61b, J63a, J62b, R2, S5, J63b, J64a, J64b, J65a, J65b, défauts du lot 6 et J66a)
+## 0.4.0 — 31 décembre 2026 (jalon J66b)
+
+Applications installables par une personne et aide OAuth 2.0. Même API conceptuelle que le SDK Python 0.4.0, aux conventions de nommage près. Toujours aucune dépendance d’exécution. La version change dans le dépôt ; le paquet n’est pas publié sur npm.
+
+### Ajouts
+
+- Applications personnelles : `SlashCommandBuilder` et `ContextMenuCommandBuilder` gagnent `setIntegrationTypes("guild_install", "user_install")` et `setContexts("guild", "private_channel")` (`CommandSpec.integration_types` et `contexts`, valeurs dans `IntegrationTypes` et `InteractionContexts`). Refus local d’une liste vide, d’un doublon, d’une valeur inconnue, de `private_channel` sans `user_install` et de `bot_dm` sur un menu contextuel, comme le serveur.
+- Interactions : `interaction.context`, `integrationType`, `isPersonal`, `inPrivateChannel`, `dmId` et `locale`. Une commande personnelle donne l’identité publique de la personne, les identifiants du salon et du serveur, la langue, les options et, pour un clic droit, la cible choisie (d’un message, son texte seulement). Elle ne donne ni historique, ni membres, ni nom de salon ou de serveur, ni rôles, ni pseudo, ni permissions (`appPermissions` vaut 0).
+- OAuth 2.0 : `OAuthClient` (`authorizeUrl`, `start`, `readCallback`, `exchangeCode`, `refresh`, `revoke`, `user`, `guilds`, `member`), `OAuthError`, `pkcePair`, `randomToken`, `sameSecret`. PKCE en S256 seulement (`plain` est refusé), `state` exigé et comparé en temps constant, instance en `https://` ou locale, aucune redirection suivie. Le secret et les jetons sont retirés des messages d’erreur ; `JSON.stringify` et `util.inspect` d’un client ne les montrent pas.
+- `Permissions.USE_EXTERNAL_APPS` (`1 << 24`, accordée par défaut à `@everyone`, réglable par salon). Sans elle, la réponse d’une application personnelle n’est visible que par la personne qui l’a lancée.
+- `ErrorCodes.PERSONAL_ANSWER_REFUSED` (`40196`) : la réponse n’est pas partie ; la personne sait pourquoi, l’application non. `PERSONAL_INSTALL_REFUSED` (`40197`), `PERSONAL_APPS_FULL` (`40198`, 50 par compte) et `PERSONAL_CONTROLS` (`40199`) concernent les personnes. `RateLimits.PERSONAL_FOLLOWUPS_MAX` : 5 messages de suivi.
+- `MessageInteraction.personal` : la réponse vient d’une application personnelle.
+
+### Depuis la 0.3, avec le serveur (jalons J51 à J66a)
 
 - « Se connecter avec rcord » (J66a) : `ErrorCodes.OAUTH_REDIRECT_REFUSED` (`40193`), `OAUTH_ACCOUNT_CHANGED` (`40194`) et `OAUTH_GRANTS_FULL` (`40195`), rendus par les écrans d’autorisation. Un jeton OAuth (`rcord_oat_…`) n’ouvre que `/oauth2/users/@me…` : le SDK d’un robot garde son en-tête `Bot`. Les aides OAuth du SDK viendront à part.
 - Suppressions en rafale et résumés 18+ (défauts du lot 6) : `ErrorCodes.DELETIONS_PACED` (`40192`) : supprimer des salons, des rôles ou des webhooks passe 20 fois d’affilée par serveur, puis une fois toutes les 2 secondes, pour les personnes comme pour les robots. Le SDK attend la durée annoncée et recommence, sans bloquer les autres demandes du robot. Le journal d’audit `guild_update` peut porter `summaries_adult_rooms`. `GET /channels/{id}` donne aux robots `adult_until` : le dernier message écrit quand le salon était encore 18+.
@@ -20,6 +33,20 @@
 - `ErrorCodes.RECAP_ENCRYPTED` (`40069`) et son explication sont retirés (J51d-2) : le serveur ne renvoie plus ce code depuis le retrait du résumé de l’ancien compagnon.
 - Menus (J51a-ui) : `SelectOption.emoji` (32 caractères au plus) ; au plus `max_values` options `default` ; `EntitySelectBuilder.setChannelTypes(...)` (menu de salons seulement) et `setDefaultValues(...)` (identifiants distincts, `max_values` au plus) ; `EntitySelectComponent.channel_types` et `default_values`.
 - `ReadyPayload.application.sessions` (facultatif) : nombre de sessions gateway ouvertes par l’application au moment du `READY`, elle comprise (serveur J51a-1).
+
+### Passer de la 0.3 à la 0.4
+
+Un robot qui ne propose rien aux personnes fonctionne sans changement. Les points à relire :
+
+| 0.3 | 0.4 | Migration |
+| --- | --- | --- |
+| `InteractionPayload.guild_id` toujours présent | facultatif ; `interaction.guildId` vaut `""` dans une conversation privée | Tester `interaction.guildId === ""` avant une lecture du serveur. Une commande sans `private_channel` n’est pas concernée. |
+| `interaction.targetMember` rempli pour un menu sur une personne | absent pour une commande personnelle | Lire `interaction.targetMember?.role_ids ?? []`. |
+| `ContextMenuCommandBuilder.toJSON()` ne vérifiait que le nom | vérifie toute la commande et lève `BuilderError` | Corriger la commande signalée ; le serveur la refusait déjà. |
+| 10 messages de suivi | 5 pour une commande personnelle, 10 sinon | Regrouper les suivis, ou modifier la réponse. |
+| `ErrorCodes.RECAP_ENCRYPTED` | retiré | Supprimer la comparaison : le serveur ne renvoie plus ce code. |
+| `ffmpegOpus` ouvrait toute adresse | fichiers locaux, ou `http` et `https` | Donner `protocols` pour une autre source. |
+| Agent HTTP `rcord-bot-ts/0.3` | `rcord-bot-ts/0.4` | Rien à changer. |
 
 ## 0.3.0 — 2 décembre 2026 (jalon J50b)
 

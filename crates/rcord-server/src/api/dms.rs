@@ -46,7 +46,7 @@ use rcord_proto::e2ee::{
     E2EE_PLAINTEXT_REFUSED, E2EE_PLAINTEXT_REFUSED_CODE, E2EE_STALE_KEY,
 };
 use rcord_proto::gateway::{TypingStartEvent, TYPING_START};
-use rcord_proto::ids::{ChannelId, MessageId, UserId};
+use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
 use rcord_proto::interaction::{
     components_problem, embeds_problem, AppMessage, MessageInteraction,
 };
@@ -586,6 +586,7 @@ async fn send_sealed(
         state,
         crate::push::Delivery {
             author_id: user_id,
+            launched_by: None,
             message_id: message.id,
             content: String::new(),
             silent: message.silent,
@@ -712,6 +713,7 @@ pub(super) async fn deliver_to_applicant(
         state,
         crate::push::Delivery {
             author_id: author,
+            launched_by: None,
             message_id: message.id,
             content: message.content.clone(),
             silent: message.silent,
@@ -1595,6 +1597,7 @@ pub(super) async fn deliver_with(
         &state,
         crate::push::Delivery {
             author_id: user.id,
+            launched_by: None,
             message_id: message.id,
             content: message.content.clone(),
             silent: message.silent,
@@ -1620,6 +1623,94 @@ pub(super) async fn deliver_with(
         },
     );
     embeds::schedule(&state, target, user.id, missing);
+    Ok(message)
+}
+
+pub(super) struct PersonalAnswer {
+    pub bot_user_id: UserId,
+    pub content: String,
+    pub app: AppMessage,
+    pub attachment_ids: Vec<AttachmentId>,
+}
+
+pub(super) async fn deliver_personal(
+    state: &AppState,
+    channel: DmChannel,
+    launcher: UserId,
+    answer: PersonalAnswer,
+) -> AppResult<DmMessage> {
+    let PersonalAnswer {
+        bot_user_id,
+        content,
+        app,
+        attachment_ids,
+    } = answer;
+    let attachment_ids = validated_attachments(&attachment_ids)?;
+    let sending = delivery(&content, false, None, now_secs())?;
+    let content = validated_content(
+        &canonical_content(state, launcher, &sending.content).await?,
+        attachment_ids.len() + usize::from(super::messages::carries_parts(Some(&app))),
+    )?;
+    let found = mentions::in_dm(&channel, &content);
+    let recipients = recipient_ids(&channel);
+    let mut message = DmMessage {
+        mention_everyone: found.mention_everyone(),
+        mentions: found.users,
+        silent: sending.silent,
+        ..DmMessage::plain(
+            state.next_id().await,
+            channel.id,
+            bot_user_id,
+            found.content,
+        )
+    };
+    let draft = NewDmMessage {
+        message: &message,
+        attachment_ids: &attachment_ids,
+    };
+    store_message(state, &draft, Some(&app)).await?;
+    let deferred = app
+        .interaction
+        .as_ref()
+        .is_some_and(|interaction| interaction.deferred);
+    message.app = Some(Box::new(app));
+    let stored = attachments::for_dm_messages(&state.db.pool, &[message.id]).await?;
+    message.attachments = present_grouped(state, stored, |_| UrlScope::Dm(channel.id))
+        .remove(&message.id)
+        .unwrap_or_default();
+    let missing = embeds::attach(state, std::slice::from_mut(&mut message)).await?;
+    if !deferred {
+        crate::push::notify(
+            state,
+            crate::push::Delivery {
+                author_id: bot_user_id,
+                launched_by: Some(launcher),
+                message_id: message.id,
+                content: message.content.clone(),
+                silent: message.silent,
+                origin: crate::push::Origin::Dm {
+                    dm_id: channel.id,
+                    recipients: recipients.clone(),
+                    group: channel.is_group,
+                    encrypted: false,
+                },
+            },
+        );
+    }
+    let target = EmbedTarget::Dm {
+        dm_id: channel.id,
+        message_id: message.id,
+    };
+    announce(
+        state,
+        &recipients,
+        DM_MESSAGE_CREATE,
+        &DmMessageCreateEvent {
+            channel,
+            message: message.clone(),
+        },
+    );
+    embeds::schedule(state, target, launcher, missing);
     Ok(message)
 }
 
@@ -1695,7 +1786,13 @@ pub async fn remove(
     Path((dm_id, message_id)): Path<(u64, u64)>,
 ) -> AppResult<&'static str> {
     let channel = writable_channel(&state, dm_id, user.id).await?;
-    let message = own_message(&state, &channel, message_id, user.id).await?;
+    let message = actionable_message(&state, &channel, message_id).await?;
+    let launched = rcord_db::repos::dm_apps::get(&state.db.pool, message.id)
+        .await?
+        .and_then(|app| app.launched_by());
+    if message.author_id != user.id && launched != Some(user.id) {
+        return Err(AppError::Forbidden);
+    }
     erase(&state, &channel, &message).await?;
     Ok("ok")
 }
@@ -1731,8 +1828,9 @@ pub(super) async fn rewrite_rich(
     let stored = attachments::for_dm_messages(&state.db.pool, &[current.id]).await?;
     let attached = stored.get(&current.id).map_or(0, Vec::len);
     let filled = super::messages::carries_parts(Some(&app));
+    let speaker = app.launched_by().unwrap_or(current.author_id);
     let content = validated_content(
-        &canonical_content(state, current.author_id, raw).await?,
+        &canonical_content(state, speaker, raw).await?,
         attached + usize::from(filled),
     )?;
     let found = mentions::in_dm(channel, &content);

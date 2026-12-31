@@ -7,7 +7,9 @@ JsonObject = dict[str, Any]
 
 ChannelKind = Literal["text", "voice", "category", "forum", "stage", "media"]
 ButtonStyle = Literal["primary", "secondary", "success", "danger", "link"]
-InteractionContext = Literal["guild", "bot_dm"]
+InteractionContext = Literal["guild", "bot_dm", "private_channel"]
+
+IntegrationType = Literal["guild_install", "user_install"]
 EntitySelectType = Literal["user_select", "role_select", "mentionable_select", "channel_select"]
 TextInputStyle = Literal["short", "paragraph"]
 OverwriteTarget = Literal["role", "member"]
@@ -215,6 +217,7 @@ class MessageInteraction(TypedDict):
     user_id: Snowflake
     deferred: NotRequired[bool]
     context_menu: NotRequired[bool]
+    personal: NotRequired[bool]
 
 
 class AppMessage(TypedDict, total=False):
@@ -314,6 +317,7 @@ class CommandSpec(TypedDict):
     type: NotRequired[CommandTypeValue]
     default_member_permissions: NotRequired[int | None]
     contexts: NotRequired[list[InteractionContext]]
+    integration_types: NotRequired[list[IntegrationType]]
 
 
 class ApplicationCommand(TypedDict):
@@ -325,6 +329,8 @@ class ApplicationCommand(TypedDict):
     guild_id: NotRequired[Snowflake | None]
     type: NotRequired[CommandTypeValue]
     default_member_permissions: NotRequired[int | None]
+    contexts: NotRequired[list[InteractionContext]]
+    integration_types: NotRequired[list[IntegrationType]]
 
 
 class ResolvedMember(TypedDict):
@@ -661,6 +667,8 @@ class InteractionPayload(TypedDict):
     application_id: Snowflake
     guild_id: NotRequired[Snowflake]
     context: NotRequired[InteractionContext]
+    integration_type: NotRequired[IntegrationType]
+    locale: NotRequired[str]
     dm_id: NotRequired[Snowflake]
     channel_id: Snowflake
     user: User

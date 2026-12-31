@@ -127,10 +127,7 @@
     const kept = on ? [...scopes, scope] : scopes.filter((entry) => entry !== scope);
     const stays = on
       ? kept
-      : kept.filter(
-          (entry) =>
-            !(scope === "identify" && signsIn([entry])) && !(scope === "bot" && entry === "applications.commands"),
-        );
+      : kept.filter((entry) => !(scope === "identify" && signsIn([entry])));
     scopes = neededScopes(stays);
     linkCopied = false;
   }

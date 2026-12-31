@@ -516,20 +516,26 @@ pub(super) async fn compose(
     rule: ReplyRule,
 ) -> AppResult<(Message, Option<automod_ai::Later>)> {
     access.require(Permissions::SEND_MESSAGES)?;
-    require_participation(state, access.channel.guild_id, user_id).await?;
+    let launcher = body
+        .interaction
+        .as_ref()
+        .filter(|interaction| interaction.personal)
+        .map(|interaction| interaction.user_id);
+    let speaker = launcher.unwrap_or(user_id);
+    require_participation(state, access.channel.guild_id, speaker).await?;
     let app = app_parts(state, user_id, &body).await?;
     let attachment_ids = validated_attachments(&body.attachment_ids)?;
     if !attachment_ids.is_empty() {
         access.require(Permissions::ATTACH_FILES)?;
     }
     let poll = body.poll.as_ref().map(validated_poll).transpose()?;
-    let stickers = super::stickers::usable(state, user_id, &body.sticker_ids).await?;
+    let stickers = super::stickers::usable(state, speaker, &body.sticker_ids).await?;
     if thread_id.is_some() && body.ttl_secs.is_some() {
         return Err(AppError::BadRequest(THREAD_EPHEMERAL.into()));
     }
     let sending = delivery(&body.content, body.silent, body.ttl_secs, now_secs())?;
     let content = validated_content(
-        &canonical_content(state, user_id, &sending.content).await?,
+        &canonical_content(state, speaker, &sending.content).await?,
         attachment_ids.len()
             + usize::from(poll.is_some())
             + usize::from(carries_parts(app.as_ref()))
@@ -555,15 +561,16 @@ pub(super) async fn compose(
             }
         }
     }
-    let pinged = replied.filter(|author| body.mention_replied_user && *author != user_id);
+    let pinged = replied.filter(|author| body.mention_replied_user && *author != speaker);
     let mut found = found_mentions(state, &access, &content, pinged).await?;
     let titled = title.map(|title| format!("{title}\n{content}"));
     let card = title.is_none() && poll.is_none() && is_activity_card(&content);
+    let launched = launcher.map(|_| screened_text(&found.content, app.as_ref()));
     let screened = automod::screen(
         state,
         automod::Screening {
             channel: &access.channel,
-            author: user_id,
+            author: speaker,
             granted: access.granted,
             content: &polled_text(
                 forwarded_text(
@@ -580,9 +587,9 @@ pub(super) async fn compose(
                 .forwarded
                 .as_ref()
                 .is_some_and(|snapshot| snapshot.spoiler),
-            written: (app.is_none() && !card).then_some(Written {
+            written: ((app.is_none() || launcher.is_some()) && !card).then_some(Written {
                 title,
-                text: &found.content,
+                text: launched.as_deref().unwrap_or(&found.content),
                 poll: poll.as_ref(),
             }),
         },
@@ -590,7 +597,10 @@ pub(super) async fn compose(
     .await?;
     if screened.waited {
         let attaches = !attachment_ids.is_empty();
-        access = allowed_again(state, channel_id, user_id, thread_id, attaches).await?;
+        access = allowed_again(state, channel_id, speaker, thread_id, attaches).await?;
+        if launcher.is_some() {
+            access.require(Permissions::USE_EXTERNAL_APPS)?;
+        }
         found = found_mentions(state, &access, &content, pinged).await?;
     }
     let ChannelAccess {
@@ -598,7 +608,13 @@ pub(super) async fn compose(
     } = access;
     let notified = match thread_id {
         Some(_) => Vec::new(),
-        None => mentions::notified(state, &channel, user_id, &found).await?,
+        None => mentions::notified(state, &channel, speaker, &found).await?,
+    };
+    let notified = match launcher {
+        Some(launcher) => {
+            super::personal_apps::who_hears(state, notified, launcher, user_id).await?
+        }
+        None => notified,
     };
     let author_bot = app.is_some() || applications::is_bot(&state.db.pool, user_id).await?;
     let mut msg = Message {
@@ -620,11 +636,11 @@ pub(super) async fn compose(
         attachment_ids: &attachment_ids,
         notified: &notified,
     };
-    let claimed = claim_slowmode(state, &channel, granted, user_id).await?;
+    let claimed = claim_slowmode(state, &channel, granted, speaker).await?;
     let created = messages::create(&state.db.pool, &draft).await;
     if !matches!(created, Ok(true)) {
         if let Some(previous) = claimed {
-            channels::restore_slowmode(&state.db.pool, channel.id, user_id, previous).await?;
+            channels::restore_slowmode(&state.db.pool, channel.id, speaker, previous).await?;
         }
     }
     if !created? {
@@ -666,13 +682,15 @@ pub(super) async fn compose(
             channel_id: channel.id,
             message_id: msg.id,
         },
-        user_id,
+        speaker,
         missing,
     );
     if thread_id.is_none() {
         super::automation_engine::message_posted(state, &channel, &msg);
     }
-    super::guide::progressed(state, channel.guild_id, user_id);
+    if launcher.is_none() {
+        super::guide::progressed(state, channel.guild_id, user_id);
+    }
     let deferred = msg
         .app
         .as_ref()
@@ -683,6 +701,7 @@ pub(super) async fn compose(
             state,
             crate::push::Delivery {
                 author_id: user_id,
+                launched_by: launcher,
                 message_id: msg.id,
                 content: crate::push::masked(&msg.content, msg.spoiler),
                 silent: msg.silent,
@@ -715,6 +734,12 @@ fn screened_text(content: &str, app: Option<&AppMessage>) -> String {
     let mut text = content.to_string();
     for embed in app.map(|app| app.embeds.as_slice()).unwrap_or_default() {
         for part in embed.texts() {
+            text.push('\n');
+            text.push_str(part);
+        }
+    }
+    if let Some(app) = app.filter(|app| app.launched_by().is_some()) {
+        for part in rcord_proto::interaction::component_texts(&app.components) {
             text.push('\n');
             text.push_str(part);
         }
@@ -858,17 +883,24 @@ pub(super) async fn revise_from_app(
     if !files.add.is_empty() {
         access.require(Permissions::ATTACH_FILES)?;
     }
-    require_participation(state, channel.guild_id, current.author_id).await?;
+    let launcher = app.launched_by();
+    let speaker = launcher.unwrap_or(current.author_id);
+    require_participation(state, channel.guild_id, speaker).await?;
+    let raw = match launcher {
+        Some(launcher) => canonical_content(state, launcher, raw).await?,
+        None => raw.to_string(),
+    };
     let content = validated_content(
-        raw,
+        &raw,
         usize::from(carries_parts(Some(&app))) + files.add.len(),
     )?;
-    let found = mentions::in_channel(state, channel, access.granted, &content).await?;
-    automod::screen(
+    let mut found = mentions::in_channel(state, channel, access.granted, &content).await?;
+    let launched = launcher.map(|_| screened_text(&found.content, Some(&app)));
+    let screened = automod::screen(
         state,
         automod::Screening {
             channel,
-            author: current.author_id,
+            author: speaker,
             granted: access.granted,
             content: &screened_text(&content, Some(&app)),
             mentions: found.users.len()
@@ -876,10 +908,21 @@ pub(super) async fn revise_from_app(
                 + usize::from(found.mention_everyone()),
             posted: false,
             spoiler: current.spoiler,
-            written: None,
+            written: launched.as_deref().map(|text| Written {
+                text,
+                ..Written::default()
+            }),
         },
     )
     .await?;
+    if screened.waited {
+        let attaches = !files.add.is_empty();
+        let again = allowed_again(state, channel.id, speaker, None, attaches).await?;
+        if launcher.is_some() {
+            again.require(Permissions::USE_EXTERNAL_APPS)?;
+        }
+        found = mentions::in_channel(state, channel, again.granted, &content).await?;
+    }
     let files_changed = files.touches();
     if files_changed {
         let removed = attachments::revise_files(
@@ -916,6 +959,9 @@ pub(super) async fn revise_from_app(
     }
     announce(state, channel, MESSAGE_UPDATE, &update);
     crate::summaries::announce_stale(state, channel.id, &[updated.id]).await;
+    if let Some(later) = screened.later {
+        later.start(state, &updated, None);
+    }
     Ok(updated)
 }
 
@@ -988,6 +1034,9 @@ async fn revise(
         let kept = message_apps::get(&state.db.pool, msg.id)
             .await?
             .unwrap_or_default();
+        if kept.launched_by().is_some() {
+            return Err(AppError::Forbidden);
+        }
         let mut files = kept_files(&state, msg.id, keep.as_deref()).await?;
         files.extend(body.files.iter().cloned());
         let request = CreateMessageRequest {
@@ -1015,7 +1064,7 @@ async fn revise(
         };
         return revise_from_app(&state, &access, msg, &content, app, true, files).await;
     }
-    if body.content.is_some() && !own {
+    if body.content.is_some() && (!own || launched_by(&state, msg.id).await?.is_some()) {
         return Err(AppError::Forbidden);
     }
     if !own {
@@ -1117,6 +1166,12 @@ async fn revise(
     Ok(shown.remove(0))
 }
 
+async fn launched_by(state: &AppState, message_id: MessageId) -> AppResult<Option<UserId>> {
+    Ok(message_apps::get(&state.db.pool, message_id)
+        .await?
+        .and_then(|app| app.launched_by()))
+}
+
 pub async fn delete(
     State(state): State<AppState>,
     user: Caller,
@@ -1124,8 +1179,8 @@ pub async fn delete(
 ) -> AppResult<&'static str> {
     let access = channel_access(&state, channel_id, user.id).await?;
     let msg = channel_message(&state, &access.channel, message_id).await?;
-    let moderated =
-        msg.author_id != user.id || automod_alerts::is_alert(&state.db.pool, msg.id).await?;
+    let mine = msg.author_id == user.id || launched_by(&state, msg.id).await? == Some(user.id);
+    let moderated = !mine || automod_alerts::is_alert(&state.db.pool, msg.id).await?;
     if moderated {
         access.require(Permissions::MANAGE_MESSAGES)?;
     }

@@ -6,7 +6,7 @@ use crate::gateway::presence::{self, Viewer};
 use crate::state::AppState;
 use axum::extract::{Path, Query, State};
 use axum::Json;
-use rcord_db::repos::{dms, friends, guilds, notes, roles, users};
+use rcord_db::repos::{dms, friends, guilds, notes, roles, user_apps, users};
 use rcord_proto::full_profile::ProfileQuery;
 use rcord_proto::gateway::USER_UPDATE;
 use rcord_proto::ids::UserId;
@@ -283,6 +283,22 @@ async fn reads_messages_of(state: &AppState, viewer: UserId, author: UserId) -> 
     let pool = &state.db.pool;
     for (guild_id, channel_id) in
         users::authored_channels(pool, viewer, author, AUTHORED_CHANNELS_CHECKED).await?
+    {
+        let granted = roles::channel_permissions(pool, guild_id, channel_id, viewer).await?;
+        if granted.is_some_and(|permissions| permissions.contains(Permissions::VIEW_CHANNEL)) {
+            return Ok(true);
+        }
+    }
+    met_through_an_app(state, viewer, author).await
+}
+
+async fn met_through_an_app(state: &AppState, viewer: UserId, person: UserId) -> AppResult<bool> {
+    let pool = &state.db.pool;
+    if user_apps::met_directly(pool, viewer, person).await? {
+        return Ok(true);
+    }
+    for (guild_id, channel_id) in
+        user_apps::launched_channels(pool, viewer, person, AUTHORED_CHANNELS_CHECKED).await?
     {
         let granted = roles::channel_permissions(pool, guild_id, channel_id, viewer).await?;
         if granted.is_some_and(|permissions| permissions.contains(Permissions::VIEW_CHANNEL)) {

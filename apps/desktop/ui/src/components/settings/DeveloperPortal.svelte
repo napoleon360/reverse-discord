@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { ApiError, getBaseUrl } from "../../lib/api";
-  import type { Application, ApplicationCommand } from "../../lib/appTypes";
+  import type { Application, ApplicationCommand, IntegrationType, InteractionPlace } from "../../lib/appTypes";
   import { INTENT_FLAGS, botInviteLink, optionLabel, toggledBit } from "../../lib/botKit";
   import {
     applicationCommands,
@@ -35,6 +35,11 @@
     { id: "commands", label: "Commandes" },
   ];
   const APPLICATIONS_MAX = 10;
+  const PLACES: Readonly<Record<InteractionPlace, string>> = {
+    guild: "Salons",
+    private_channel: "Messages privés et groupes",
+    bot_dm: "Conversation du robot officiel",
+  };
 
   let applications = $state<Application[]>([]);
   let selectedId = $state<string | null>(null);
@@ -51,6 +56,8 @@
   let intents = $state(0);
   let permissions = $state(VIEW_CHANNEL | SEND_MESSAGES);
   let linkCopied = $state(false);
+  let forGuilds = $state(true);
+  let forPeople = $state(false);
   let commands = $state<ApplicationCommand[]>([]);
   let confirmDelete = $state(false);
   let confirmReset = $state(false);
@@ -60,6 +67,17 @@
   const origin = $derived(getBaseUrl() === "" ? window.location.origin : getBaseUrl());
   const link = $derived(selected === null ? "" : botInviteLink(origin, selected.id, permissions));
   const intentsChanged = $derived(selected !== null && intents !== selected.intents);
+  const hasPersonal = $derived(offers(selected, "user_install"));
+  const installationsChanged = $derived(forPeople !== hasPersonal || forGuilds !== offers(selected, "guild_install"));
+
+  function offers(application: Application | null, kind: IntegrationType): boolean {
+    return (application?.integration_types ?? ["guild_install"]).includes(kind);
+  }
+
+  function readInstallations(application: Application): void {
+    forGuilds = offers(application, "guild_install");
+    forPeople = offers(application, "user_install");
+  }
 
   function reason(error: unknown): string {
     if (error instanceof ApiError) {
@@ -73,6 +91,7 @@
     editName = application.name;
     editDescription = application.description;
     intents = application.intents;
+    readInstallations(application);
     saved = false;
     confirmDelete = false;
     confirmReset = false;
@@ -209,6 +228,30 @@
       const updated = await setIntents(selected.id, intents);
       replace(updated);
       intents = updated.intents;
+      failure = null;
+    } catch (error) {
+      failure = reason(error);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function saveInstallations(): Promise<void> {
+    if (selected === null || (!forGuilds && !forPeople)) {
+      return;
+    }
+    busy = true;
+    try {
+      const kinds: IntegrationType[] = [];
+      if (forGuilds) {
+        kinds.push("guild_install");
+      }
+      if (forPeople) {
+        kinds.push("user_install");
+      }
+      const updated = await updateApplication(selected.id, { integration_types: kinds });
+      replace(updated);
+      readInstallations(updated);
       failure = null;
     } catch (error) {
       failure = reason(error);
@@ -455,6 +498,39 @@
           </div>
         {:else if tab === "install"}
           <div class="pane">
+            <fieldset class="ui-section" disabled={busy}>
+              <legend>Installations possibles</legend>
+              <RcordSwitch
+                bind:checked={forGuilds}
+                label="Dans un serveur"
+                hint="Le robot rejoint le serveur avec un rôle à son nom."
+                testid="portal-install-guild"
+              />
+              <RcordSwitch
+                bind:checked={forPeople}
+                label="Pour une personne"
+                hint="Ses commandes suivent la personne partout. Votre robot ne reçoit que la commande lancée et ne rejoint rien."
+                testid="portal-install-user"
+              />
+              {#if hasPersonal && !forPeople}
+                <p class="ui-alert warning" role="status" data-testid="portal-install-warning">
+                  Toutes les personnes qui l'ont installée pour elles la perdront aussitôt.
+                </p>
+              {:else if !forGuilds && !forPeople}
+                <p class="ui-hint" role="status">Gardez au moins une des deux installations.</p>
+              {/if}
+              <div class="actions">
+                <button
+                  type="button"
+                  class="button-primary"
+                  disabled={busy || !installationsChanged || (!forGuilds && !forPeople)}
+                  onclick={() => void saveInstallations()}
+                  data-testid="portal-install-save"
+                >
+                  Enregistrer les installations
+                </button>
+              </div>
+            </fieldset>
             <p class="ui-hint">
               Choisissez les permissions du rôle que recevra le robot. Celui qui l'installe ne peut accorder que ce qu'il
               possède lui-même.
@@ -500,7 +576,8 @@
           <div class="pane">
             <p class="ui-hint">
               Le robot enregistre ses commandes par <code>PUT /api/v1/applications/{selected.id}/commands</code>
-              (50 au plus, options texte, entier, booléen, membre et salon).
+              (50 au plus). Pour une commande utilisable en message privé et en groupe, ajoutez
+              <code>private_channel</code> à ses <code>contexts</code>.
             </p>
             {#if commands.length === 0}
               <p class="ui-empty" data-testid="portal-commands-empty">Aucune commande enregistrée.</p>
@@ -512,6 +589,9 @@
                       <strong>/{command.name}</strong>
                       <span class="ui-hint">{command.description}{command.guild_id ? " · propre à un serveur" : ""}</span>
                     </span>
+                    {#each command.contexts ?? [] as place (place)}
+                      <span class="ui-badge accent">{PLACES[place]}</span>
+                    {/each}
                     {#each command.options ?? [] as option (option.name)}
                       <span class="ui-badge">{option.name} · {optionLabel(option.type)}{option.required ? "" : " ?"}</span>
                     {/each}

@@ -64,6 +64,7 @@ pub mod oauth2;
 pub mod onboarding;
 pub mod online_alerts;
 pub mod passkeys;
+pub mod personal_apps;
 pub mod polls;
 pub mod preferences;
 pub mod profile_media;

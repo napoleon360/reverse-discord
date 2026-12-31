@@ -179,6 +179,8 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
       { label: "Autorisations du navigateur" },
       { label: "Applications autorisées", anchor: "authorized-apps" },
       { label: "Révoquer l'accès d'un site", anchor: "authorized-apps" },
+      { label: "Applications personnelles", anchor: "personal-apps" },
+      { label: "Désinstaller une application personnelle", anchor: "personal-apps" },
     ],
   },
   {

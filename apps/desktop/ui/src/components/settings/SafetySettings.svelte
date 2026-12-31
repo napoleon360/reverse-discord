@@ -94,7 +94,8 @@
       </p>
       {#if !sheltered}
         <p class="ui-hint" data-testid="protected-sites">
-          Protéger ce compte retire aussitôt leur accès aux sites à qui vous aviez donné votre adresse e-mail ou vos serveurs.
+          Protéger ce compte retire aussitôt vos applications personnelles, et leur accès aux sites à qui vous aviez donné votre
+          adresse e-mail ou vos serveurs.
         </p>
       {/if}
       {#if safety.locked}

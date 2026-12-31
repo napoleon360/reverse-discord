@@ -1,5 +1,6 @@
-use super::applications::{install_for, owned, throttle_changes};
+use super::applications::{install_for, owned, personal_preview, throttle_changes};
 use super::guide::settings_changed;
+use super::personal_apps::{install_for_self, install_refused};
 use crate::auth::code::{code_digest, OneTimeCode};
 use crate::auth::oauth::{
     challenge_of, family_of, fresh_client_secret, never_stored, FreshTokens, OauthCaller,
@@ -21,7 +22,7 @@ use base64::Engine;
 use rcord_db::repos::oauth::{
     self, Agreed, Agreement, Client, CodeExchange, Exchanged, Issued, Renewal, Saved,
 };
-use rcord_db::repos::{guilds, roles, safety, sessions, users};
+use rcord_db::repos::{guilds, roles, safety, sessions, user_apps, users};
 use rcord_proto::ids::{ApplicationId, GuildId, Snowflake, UserId};
 use rcord_proto::oauth::{
     is_local_address, redirect_matches, valid_code_challenge, valid_code_verifier, valid_state,
@@ -33,6 +34,7 @@ use rcord_proto::oauth::{
     OAUTH_GRANTS_FULL, OAUTH_GRANTS_FULL_CODE, OAUTH_REDIRECTS_MAX, OAUTH_REDIRECT_MAX_CHARS,
     OAUTH_REDIRECT_REFUSED, OAUTH_REDIRECT_REFUSED_CODE,
 };
+use rcord_proto::personal_apps::InstallForSelfRequest;
 use rcord_proto::voice::constant_time_eq;
 use rcord_proto::ProtoError;
 use reqwest::Url;
@@ -285,7 +287,13 @@ async fn read_demand(state: &AppState, query: &AuthorizationQuery) -> AppResult<
         .await?
         .ok_or(AppError::NotFound)?;
     let scopes = OauthScopes::parse(&query.scope).filter(|scopes| scopes.acceptable());
+    let for_the_person = scopes.is_some_and(OauthScopes::installs_for_the_person);
+    let offered = !for_the_person
+        || user_apps::offers_personal_install(&state.db.pool, application_id).await?;
     if let Some(scopes) = scopes.filter(|scopes| scopes.within(OauthScopes::PERSONAL).is_empty()) {
+        if !offered {
+            return Err(install_refused());
+        }
         return Ok(Demand {
             client,
             scopes,
@@ -309,6 +317,7 @@ async fn read_demand(state: &AppState, query: &AuthorizationQuery) -> AppResult<
         .and_then(|()| challenge_in(query, client.public_client))
         .and_then(|challenge| {
             scopes
+                .filter(|_| offered)
                 .map(|scopes| (scopes, challenge))
                 .ok_or(AuthorizationFault::InvalidScope)
         });
@@ -350,7 +359,13 @@ pub async fn preview(
     } else {
         None
     };
+    let personal = if demand.scopes.installs_for_the_person() {
+        personal_preview(&state, user.id, demand.client.application_id).await?
+    } else {
+        None
+    };
     Ok(Json(AuthorizationPreview {
+        personal,
         account_id: user.id,
         application_id: demand.client.application_id,
         name: demand.client.name,
@@ -436,7 +451,7 @@ pub async fn decide(
             .as_deref()
             .map(|uri| location(uri, &fields))
             .transpose()?;
-        return Ok(outcome(location, None));
+        return Ok(outcome(location, None, false));
     }
     let pool = &state.db.pool;
     let application_id = demand.client.application_id;
@@ -459,8 +474,18 @@ pub async fn decide(
         .await?;
         installed_in = Some((guild_id, installed.permissions));
     }
+    let for_the_person = demand.scopes.installs_for_the_person();
+    if for_the_person {
+        let request = InstallForSelfRequest {
+            application_id,
+            account_id: decision.account_id,
+            shown: decision.shown.clone().ok_or_else(settings_changed)?,
+        };
+        install_for_self(&state, user.id, &request).await?;
+    }
     let Some(redirect_uri) = personal else {
-        return Ok(outcome(None, installed_in.map(|(guild_id, _)| guild_id)));
+        let place = installed_in.map(|(guild_id, _)| guild_id);
+        return Ok(outcome(None, place, for_the_person));
     };
     let code = OneTimeCode::fresh();
     let agreement = Agreement {
@@ -490,6 +515,7 @@ pub async fn decide(
     Ok(outcome(
         Some(location(redirect_uri, &fields)?),
         installed_in.map(|(guild_id, _)| guild_id),
+        for_the_person,
     ))
 }
 
@@ -497,10 +523,15 @@ fn grants_full() -> AppError {
     AppError::Refused(ProtoError::new(OAUTH_GRANTS_FULL_CODE, OAUTH_GRANTS_FULL))
 }
 
-fn outcome(location: Option<String>, installed_in: Option<GuildId>) -> Response {
+fn outcome(
+    location: Option<String>,
+    installed_in: Option<GuildId>,
+    installed_for_you: bool,
+) -> Response {
     let mut response = Json(AuthorizationOutcome {
         location,
         installed_in,
+        installed_for_you,
     })
     .into_response();
     never_stored(response.headers_mut());

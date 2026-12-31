@@ -10,7 +10,8 @@
   import { motion } from "../lib/avatarMotion";
   import { PERMISSION_FLAGS } from "../lib/permissionFlags";
   import { whenSteady } from "../lib/steady";
-  import { selectGuild } from "../lib/store";
+  import { describe, selectGuild } from "../lib/store";
+  import PersonalInstall from "./PersonalInstall.svelte";
   import RcordSelect from "./RcordSelect.svelte";
 
   type Props = { onclose: () => void };
@@ -24,11 +25,14 @@
   let guildId = $state("");
   let busy = $state(false);
   let steady = $state(false);
+  let missing = $state(target === null);
   let done = $state<{ guildId: string; guildName: string; permissions: number } | null>(null);
 
   const requested = $derived(
     PERMISSION_FLAGS.filter((flag) => target !== null && (target.permissions & flag.bit) !== 0),
   );
+  const forGuilds = $derived(preview?.integration_types?.includes("guild_install") !== false);
+  const choosesGuild = $derived(forGuilds && (preview?.personal === undefined || preview.guilds.length > 0));
   const choices = $derived(
     (preview?.guilds ?? []).map((guild) => ({
       value: guild.id,
@@ -50,9 +54,8 @@
       if (error.status === 403) {
         return "Il faut la permission « Gérer le serveur » pour ajouter un robot, et le robot ne doit pas y être banni.";
       }
-      return error.message;
     }
-    return "La requête n'a pas abouti.";
+    return describe(error);
   }
 
   async function authorize(): Promise<void> {
@@ -84,14 +87,21 @@
     }
   }
 
-  onMount(() => {
+  async function load(): Promise<void> {
     if (target === null) {
       return;
     }
-    installPreview(target.applicationId)
-      .then((loaded) => (preview = loaded))
-      .catch((error) => (failure = reason(error)));
-  });
+    failure = null;
+    missing = false;
+    try {
+      preview = await installPreview(target.applicationId);
+    } catch (error) {
+      missing = error instanceof ApiError && error.status === 404;
+      failure = reason(error);
+    }
+  }
+
+  onMount(() => void load());
 </script>
 
 <div class="landing" data-testid="bot-invite" data-rcord-protected="bot-invite">
@@ -116,7 +126,7 @@
           <button type="button" class="button-primary" onclick={() => finish(true)} data-testid="bot-invite-open">Ouvrir le serveur</button>
           <button type="button" class="button-quiet" onclick={() => finish(false)}>Fermer</button>
         </div>
-      {:else}
+      {:else if choosesGuild}
         <p class="lead">Ajouter ce robot à un serveur que vous gérez :</p>
         {#if choices.length === 0}
           <p class="ui-empty" data-testid="bot-invite-no-guild">Vous ne gérez aucun serveur (permission « Gérer le serveur »).</p>
@@ -164,12 +174,38 @@
           <button type="button" class="button-quiet" onclick={() => finish(false)}>Annuler</button>
         </div>
       {/if}
-    {:else if failure === null}
-      <p class="ui-hint">Chargement de l'application…</p>
+      {#if preview.personal !== undefined}
+        <PersonalInstall
+          {preview}
+          onread={(read) => (preview = read)}
+          ongone={() => {
+            preview = null;
+            failure = "Cette application n'existe pas ou n'existe plus.";
+          }}
+        />
+      {/if}
+      {#if !forGuilds && preview.personal === undefined}
+        <p class="ui-empty" data-testid="bot-invite-closed">Cette application ne s'installe pas en ce moment.</p>
+      {:else if forGuilds && !choosesGuild}
+        <p class="ui-hint" data-testid="bot-invite-no-guild">
+          Pour l'ajouter à un serveur, il vous faut la permission « Gérer le serveur ». Vous ne l'avez dans aucun serveur.
+        </p>
+      {/if}
+      {#if !choosesGuild}
+        <button type="button" class="button-quiet" onclick={() => finish(false)} data-testid="bot-invite-close">Fermer</button>
+      {/if}
+    {:else}
+      <h2 id="bot-invite-title">Installer une application</h2>
+      {#if failure === null}
+        <p class="ui-hint" role="status">Chargement de l'application…</p>
+      {/if}
     {/if}
     {#if failure !== null}
       <p class="ui-alert danger" role="alert" data-testid="bot-invite-error">{failure}</p>
       {#if preview === null}
+        {#if !missing}
+          <button type="button" class="button-primary" onclick={() => void load()} data-testid="bot-invite-retry">Réessayer</button>
+        {/if}
         <button type="button" class="button-quiet" onclick={() => finish(false)}>Fermer</button>
       {/if}
     {/if}

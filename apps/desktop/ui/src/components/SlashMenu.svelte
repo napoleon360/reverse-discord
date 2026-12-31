@@ -17,8 +17,13 @@
   import { NATIVE_ORIGIN, findNative, keptBinding, nativeSuggestions } from "../lib/natives";
   import type { NativeBinding, NativeCommand } from "../lib/natives";
   import { commandLists, commandsFor, pendingInteractions, suggestChoices } from "../lib/slashCommands";
+  import { scopedDm } from "../lib/interactionTrace";
+  import { USE_EXTERNAL_APPS, grants } from "../lib/permissions";
+  import { PERSONAL_BADGE } from "../lib/personalApps";
   import { pluginCommands } from "../lib/plugins/surfaces";
   import type { PluginCommand } from "../lib/plugins/surfaces";
+  import { recentAmong, recentCommands, rememberCommand } from "../lib/recentCommands";
+  import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
 
   type Props = {
@@ -30,7 +35,7 @@
   };
 
   type Entry =
-    | { kind: "app"; key: string; command: AvailableCommand }
+    | { kind: "app"; key: string; command: AvailableCommand; recent?: boolean }
     | { kind: "native"; key: string; command: NativeCommand }
     | { kind: "plugin"; key: string; command: PluginCommand }
     | { kind: "branch"; key: string; command: AvailableCommand; option: CommandOption }
@@ -45,7 +50,14 @@
   let selected = $state(0);
   let dismissed = $state<string | null>(null);
   let remote = $state<{ key: string; choices: CommandChoice[] } | null>(null);
+  let recent = $state<Id[]>([]);
   let asked = 0;
+
+  const userId = $derived($app.user?.id ?? null);
+
+  $effect(() => {
+    recent = userId === null ? [] : recentCommands(userId);
+  });
 
   $effect(() => {
     if (guildId !== null && content.startsWith("/")) {
@@ -58,7 +70,16 @@
     const name = /^\/([a-z]{1,32})(?=\s|$)/.exec(content)?.[1];
     return name === undefined || keptBinding(binding, content)?.kind === "app" ? null : findNative(name);
   });
-  const typed = $derived(nativeTyped === null ? findCommand(listed, content) : null);
+  const kept = $derived(keptBinding(binding, content));
+  const typed = $derived(
+    nativeTyped === null ? findCommand(listed, content, kept?.kind === "app" ? kept.commandId : null) : null,
+  );
+  const quietHere = $derived(
+    guildId !== null &&
+      scopedDm(guildId) === null &&
+      channelId === $app.activeChannelId &&
+      !grants($app.channelPermissions, USE_EXTERNAL_APPS),
+  );
   const focused = $derived.by((): FocusedOption | null => {
     const found = typed === null ? null : focusedOption(typed, content);
     return found === null || /\s$/.test(found.partial) ? null : found;
@@ -105,7 +126,10 @@
         : $pluginCommands
             .filter((command) => command.name.startsWith(typedName))
             .map((command) => ({ kind: "plugin", key: `plugin:${command.name}`, command }));
-    const names = [...own, ...local, ...apps];
+    const latest = content === "/" ? recentAmong(listed, recent) : [];
+    const first: Entry[] = latest.map((command) => ({ kind: "app", key: `recent:${command.id}`, command, recent: true }));
+    const others = apps.filter((entry) => entry.kind !== "app" || !latest.includes(entry.command));
+    const names = [...first, ...own, ...local, ...others];
     if (names.length > 0 || typed === null) {
       return names.slice(0, MENU_LIMIT);
     }
@@ -133,6 +157,7 @@
       choice,
     }));
   });
+  const recents = $derived(shown.filter((entry) => entry.kind === "app" && entry.recent === true).length);
   const active = $derived(Math.min(selected, Math.max(shown.length - 1, 0)));
   const current = $derived(shown.length === 0 ? typed : null);
   const hinted = $derived.by((): CommandOption[] => {
@@ -161,8 +186,11 @@
     } else if (entry.kind === "branch") {
       onpick(branchInsert(content, entry.option), { kind: "app", name: entry.command.name, commandId: entry.command.id });
     } else if (entry.kind === "choice") {
-      onpick(choiceInsert(content, entry.focused, entry.choice), null);
+      onpick(choiceInsert(content, entry.focused, entry.choice), kept);
     } else {
+      if (userId !== null) {
+        recent = rememberCommand(userId, entry.command.id);
+      }
       onpick(`/${entry.command.name} `, { kind: "app", name: entry.command.name, commandId: entry.command.id });
     }
   }
@@ -194,6 +222,11 @@
 {#if shown.length > 0}
   <ul class="slash" role="listbox" aria-label="Commandes" data-testid="slash-menu">
     {#each shown as entry, index (entry.key)}
+      {#if recents > 0 && (index === 0 || index === recents)}
+        <li class="group" role="presentation" aria-hidden="true" data-testid={index === 0 ? "slash-recent" : "slash-others"}>
+          {index === 0 ? "Récentes" : "Toutes les commandes"}
+        </li>
+      {/if}
       <li role="presentation">
         <button
           type="button"
@@ -251,6 +284,7 @@
             <span class="main">
               <span class="line">
                 <strong>/{entry.command.name}</strong>
+                {#if entry.recent === true}<span class="sr-only">, commande récente</span>{/if}
                 {#each entry.command.options ?? [] as option (option.name)}
                   <span class="pill" class:required={option.required === true} title={option.description}>
                     {option.name}<small>{optionLabel(option.type)}</small>
@@ -258,8 +292,16 @@
                 {/each}
               </span>
               <span class="description">{entry.command.description}</span>
+              {#if entry.command.personal === true && quietHere}
+                <span class="quiet" data-testid="slash-personal-quiet"><Icon name="eye-off" size={12} />Ici, vous seul verrez la réponse</span>
+              {/if}
             </span>
-            <span class="origin">{entry.command.application_name}</span>
+            <span class="origin" class:own={entry.command.personal === true}>
+              {entry.command.application_name}
+              {#if entry.command.personal === true}
+                <span class="plugin-text" data-testid="slash-personal">{PERSONAL_BADGE}</span>
+              {/if}
+            </span>
           {:else}
             <span class="icon native" aria-hidden="true"><img src={NATIVE_ICON} alt="" /></span>
             <span class="main">
@@ -277,9 +319,12 @@
       </li>
     {/each}
   </ul>
-{:else if current !== null && hinted.length > 0}
+{:else if current !== null && (hinted.length > 0 || (current.personal === true && quietHere))}
   <p class="hint" data-testid="slash-hint">
     <strong>/{current.name}</strong>
+    {#if current.personal === true && quietHere}
+      <span class="quiet"><Icon name="eye-off" size={12} />Ici, vous seul verrez la réponse</span>
+    {/if}
     {#each hinted as option (option.name)}
       <span class="pill" class:required={option.required === true} title={optionHint(option)}>{option.name}:<small>{optionLabel(option.type)}</small></span>
     {/each}
@@ -312,6 +357,12 @@
     background-color: var(--surface-raised);
     box-shadow: var(--shadow-lg);
     list-style: none;
+  }
+  .group {
+    padding: 6px 10px 2px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
   }
   .command {
     display: flex;
@@ -376,6 +427,22 @@
   .origin {
     flex: none;
     color: var(--text-faint);
+    font-size: 0.75rem;
+  }
+  .origin.own {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    max-width: 40%;
+    overflow-wrap: anywhere;
+    text-align: right;
+  }
+  .quiet {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--text-muted);
     font-size: 0.75rem;
   }
   .plugin-text {

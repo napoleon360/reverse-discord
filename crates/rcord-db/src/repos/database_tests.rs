@@ -48,7 +48,9 @@ const LATER_COLUMNS: &str = "ALTER TABLE roles ADD COLUMN mentionable INTEGER NO
      ALTER TABLE channels ADD COLUMN nsfw INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE roles ADD COLUMN color_secondary INTEGER;
      ALTER TABLE roles ADD COLUMN style TEXT NOT NULL DEFAULT 'solid';
-     CREATE TABLE account_safety (user_id INTEGER, protected INTEGER, age_confirmed_at INTEGER);";
+     CREATE TABLE account_safety (user_id INTEGER, protected INTEGER, age_confirmed_at INTEGER);
+     CREATE TABLE message_app_data (message_id INTEGER, personal_user_id INTEGER);
+     CREATE TABLE dm_message_app_data (message_id INTEGER, personal_user_id INTEGER);";
 const MESSAGING_MIGRATION: &str = include_str!("../../migrations/0009_j2_messaging.sql");
 
 type LegacyAttachmentRow = (
@@ -296,7 +298,9 @@ async fn migration_0008_backfills_the_everyone_role_of_existing_guilds() {
         assert_eq!(count(&pool, "roles").await, 3);
     }
 
-    let legacy_default = Permissions::everyone_default() - Permissions::USE_SOUNDBOARD;
+    let legacy_default = Permissions::everyone_default()
+        - Permissions::USE_SOUNDBOARD
+        - Permissions::USE_EXTERNAL_APPS;
     let legacy_everyone = |guild_id| Role {
         permissions: legacy_default,
         ..Role::everyone(guild_id)

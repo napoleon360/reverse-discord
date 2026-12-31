@@ -411,3 +411,16 @@ Les commandes proposées dans un MP se relisent avec `GET /dms/{id}/commands` ; 
 - `GUILD_AUTOMOD_UPDATE` : `{ guild_id }`, aux seules personnes qui ont `MANAGE_GUILD`, quand une règle `ai_policy` est créée, changée ou supprimée, quand une alerte est notée ou reprise comme faux positif, et quand l’administrateur change l’IA de l’instance. `CHANNEL_SUMMARIES_UPDATE` part alors aussi pour chaque salon qui a des résumés, quand l’IA devient disponible ou non, change de moteur ou reçoit l’accord de l’administrateur. Aucun texte ni aucun verdict n’y paraît : le client relit `GET /guilds/{id}/automod/ai`. Jamais envoyé à un robot.
 - `MESSAGE_UPDATE` porte `automod` quand l’alerte vient d’être notée ; absent, le client garde celui qu’il a. Un message supprimé après coup donne le `MESSAGE_DELETE` habituel.
 - `automod` (alerte) gagne `deleted?`, `confidence?` (0 à 100), `reason?` (texte brut de l’IA, 200 caractères au plus), `message_id?` (le message existe encore) et `false_positive?`. `reason` et `message_id` manquent quand une personne qui lit le salon d’alertes ne peut pas voir le salon d’origine, comme l’extrait. Un robot sans l’intention `MESSAGE_CONTENT` ne reçoit ni `matched` ni `reason`.
+
+## Applications personnelles (J66b)
+
+| Événement | Destinataires | Charge utile |
+| --- | --- | --- |
+| `INTERACTION_CREATE` (commande personnelle) | robot visé, où que la commande soit lancée | `integration_type: "user_install"`, `locale`, `app_permissions: 0`, `channel_id`, puis `guild_id` (serveur) ou `context: "private_channel"` et `dm_id` (message privé, groupe). `user` et `data.resolved.users` : identité publique seulement ; jamais de `members`. Clic droit sur un message : `data.resolved.messages` porte son texte, sans fichier, embed ni réponse. `message` (clic sur un bouton) : ce que l’application avait écrit, sans adresse de fichier |
+| `INTERACTION_REFUSED` | la personne qui a lancé la commande | `interaction_id`, `application_id`, `channel_id`, `reason` (`automod`, `permissions`, `timed_out`, `slowmode`, `participation`, `conversation`, `files`, `other`), `detail?` (message de la règle AutoMod). L’application, elle, reçoit 403 `40196` sans raison |
+| `USER_APPLICATIONS_UPDATE` | tous les appareils de la personne | `{}` : une application installée, retirée, supprimée, ou dont les commandes ont changé ; le client relit `GET /users/@me/applications` et les commandes de la conversation ouverte |
+
+- Aucun de ces deux derniers événements n’est envoyé à un robot.
+- `MESSAGE_CREATE`, `DM_MESSAGE_CREATE` et leurs mises à jour portent `app.interaction.personal: true` : l’auteur du message est le robot, `app.interaction.user_id` la personne qui a lancé la commande. Une réponse visible d’elle seule porte `app.ephemeral: true`, comme avant.
+- Le robot d’une application personnelle ne reçoit aucun autre événement du serveur ni de la conversation.
+- Toute interaction porte désormais `integration_type` et `locale`.

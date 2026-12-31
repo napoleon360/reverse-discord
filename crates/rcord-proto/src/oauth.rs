@@ -149,14 +149,15 @@ impl OauthScopes {
 
     pub fn acceptable(self) -> bool {
         let personal = self.within(Self::PERSONAL);
-        if self.has(OauthScope::ApplicationsCommands) && !self.has(OauthScope::Bot) {
-            return false;
-        }
         if personal.is_empty() {
-            self.has(OauthScope::Bot)
+            self.has(OauthScope::Bot) || self.has(OauthScope::ApplicationsCommands)
         } else {
             personal.has(OauthScope::Identify)
         }
+    }
+
+    pub const fn installs_for_the_person(self) -> bool {
+        self.has(OauthScope::ApplicationsCommands) && !self.has(OauthScope::Bot)
     }
 }
 
@@ -295,6 +296,8 @@ pub struct AuthorizationPreview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
     pub sheltered: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personal: Option<crate::personal_apps::PersonalInstallPreview>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -330,6 +333,8 @@ pub struct AuthorizationOutcome {
     pub location: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installed_in: Option<GuildId>,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub installed_for_you: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -420,8 +425,9 @@ mod tests {
             ("bot", true),
             ("bot applications.commands", true),
             ("bot identify", true),
-            ("applications.commands", false),
-            ("identify applications.commands", false),
+            ("applications.commands", true),
+            ("identify applications.commands", true),
+            ("guilds applications.commands", false),
             ("email", false),
             ("bot guilds", false),
             ("", false),

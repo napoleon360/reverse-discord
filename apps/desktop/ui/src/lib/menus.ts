@@ -20,9 +20,13 @@ import {
   MANAGE_GUILD,
   MANAGE_MESSAGES,
   SEND_MESSAGES,
+  USE_EXTERNAL_APPS,
   VIEW_AUDIT_LOG,
   grants,
 } from "./permissions";
+import { dmScope, scopedDm } from "./interactionTrace";
+import { PERSONAL_BADGE } from "./personalApps";
+import type { AvailableCommand } from "./appTypes";
 import { LEVEL_LABELS, MUTE_CHOICES } from "./notificationChoices";
 import { beginSelection } from "./selection";
 import { whisperMenuLabel } from "./whisperView";
@@ -32,7 +36,7 @@ import { displayName } from "./format";
 import { displayNow } from "./displayPrefs";
 import { developerIdentifier } from "./displayPrefsEdit";
 import type { IdentifierTarget } from "./displayPrefs";
-import { VOLUME_PERCENT_MAX, app, channelMentions, channelUnread, editableContent, findUser, guildBadge, guildPermissions, ignores, inLocalSet, isCloseFriend, leaveGuild, markChannelRead, moderateVoice, notificationSetting, openOverwriteEditor, openProfile, openReport, run, savedKey, scopeMuted, selectChannel, selectGuild, setReplyTarget, timeoutEnd, toggleReaction, updateSettings } from "./store";
+import { VOLUME_PERCENT_MAX, app, channelMentions, channelUnread, editableContent, findUser, guildBadge, guildPermissions, ignores, inLocalSet, isCloseFriend, launcherOf, leaveGuild, markChannelRead, moderateVoice, notificationSetting, openOverwriteEditor, openProfile, openReport, run, savedKey, scopeMuted, selectChannel, selectGuild, setReplyTarget, timeoutEnd, toggleReaction, updateSettings } from "./store";
 import { joinDmCall } from "./voiceSession";
 import { removeMessage, togglePin } from "./messageActions";
 import { attempt, inheritedNotificationLevel, muteNotifications, setMemberRole } from "./lateActions";
@@ -418,7 +422,9 @@ function memberItems(userId: Id): MenuItem[] {
     );
   }
   if (inGuild && guildId !== null) {
-    items.push(...applicationItems({ kind: "user", userId }, guildId, null));
+    items.push(...applicationItems({ kind: "user", userId }, guildId, interactionChannel(guildId, null)));
+  } else if (state.mode === "home") {
+    items.push(...dmApplicationItems({ kind: "user", userId }, state.activeDmId));
   }
   if (inGuild) {
     const presence = state.voiceStates[userId];
@@ -765,7 +771,9 @@ function guildMessageItems(messageId: Id): MenuItem[] {
       moderate,
     ),
   );
-  items.push(...applicationItems({ kind: "message", messageId }, guildId, message.channel_id));
+  items.push(
+    ...applicationItems({ kind: "message", messageId }, guildId, interactionChannel(guildId, message.channel_id)),
+  );
   if (moderate) {
     items.push(
       action("select", "Sélectionner des messages", "check-square", () =>
@@ -792,7 +800,7 @@ function guildMessageItems(messageId: Id): MenuItem[] {
       ),
     );
   }
-  if (own || moderate) {
+  if (own || moderate || launcherOf(message) === state.user.id) {
     items.push(
       action("delete", "Supprimer", "trash", () => void removeMessage(messageId), {
         danger: true,
@@ -841,7 +849,8 @@ function directMessageItems(messageId: Id): MenuItem[] {
         !sealed || item.kind !== "action" || (item.id !== "forward-notes" && item.id !== "forward" && item.id !== "copy-text"),
     ),
   );
-  if (own) {
+  items.push(...dmApplicationItems({ kind: "message", messageId }, message.dm_id));
+  if (own || launcherOf(message) === state.user.id) {
     items.push(
       separator("danger"),
       action("delete", "Supprimer", "trash", () => void removeDirectMessage(messageId), {
@@ -1042,20 +1051,47 @@ function interactionChannel(guildId: Id, preferred: Id | null): Id | null {
   return state.channels.find((channel) => channel.guild_id === guildId && channel.kind === "text")?.id ?? null;
 }
 
-function applicationItems(target: ContextTarget, guildId: Id, preferred: Id | null): MenuItem[] {
-  const listed = get(contextLists)[guildId];
+function dmApplicationItems(target: ContextTarget, dmId: Id | null): MenuItem[] {
+  const state = get(app);
+  const place = state.dms.find((entry) => entry.id === dmId);
+  if (
+    place === undefined ||
+    place.is_system_dm === true ||
+    place.saved_notes === true ||
+    secretDm(state, place.id) ||
+    place.recipients.some((user) => user.bot === true)
+  ) {
+    return [];
+  }
+  return applicationItems(target, dmScope(place.id), place.id);
+}
+
+function answersQuietly(channelId: Id): boolean {
+  const state = get(app);
+  return state.activeChannelId === channelId && !grants(state.channelPermissions, USE_EXTERNAL_APPS);
+}
+
+function originOf(command: AvailableCommand, quiet: boolean): string {
+  if (command.personal !== true) {
+    return command.application_name;
+  }
+  return `${command.application_name} · ${PERSONAL_BADGE}${quiet ? " · vous seul verrez la réponse" : ""}`;
+}
+
+function applicationItems(target: ContextTarget, scope: string, channelId: Id | null): MenuItem[] {
+  const listed = get(contextLists)[scope];
   if (listed === undefined) {
-    if (commandsAsked !== guildId) {
-      commandsAsked = guildId;
-      void commandsFor(guildId).then(() => menuRefresh.update((tick) => tick + 1));
+    if (commandsAsked !== scope) {
+      commandsAsked = scope;
+      void commandsFor(scope).then(() => menuRefresh.update((tick) => tick + 1));
     }
     return [];
   }
   const fitting = contextCommands(listed, target.kind);
-  const channelId = interactionChannel(guildId, preferred);
   if (fitting.length === 0 || channelId === null) {
     return [];
   }
+  const quiet = scopedDm(scope) === null && answersQuietly(channelId);
   return [
     {
       kind: "submenu",
@@ -1073,7 +1109,7 @@ function applicationItems(target: ContextTarget, guildId: Id, preferred: Id | nu
                 fail(problem);
               }
             }),
-          { hint: command.application_name },
+          { hint: originOf(command, quiet) },
         ),
       ),
     },
@@ -1274,7 +1310,7 @@ function voiceMemberItems(userId: Id, channelId: Id): MenuItem[] {
   }
   if (!self) {
     if (inGuild && guildId !== null) {
-      items.push(...applicationItems({ kind: "user", userId }, guildId, null));
+      items.push(...applicationItems({ kind: "user", userId }, guildId, interactionChannel(guildId, null)));
     }
     items.push(...serverInviteItems(userId, guildId));
     if (friendship?.kind === "friend") {

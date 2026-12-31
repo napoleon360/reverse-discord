@@ -2,16 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import contextlib
-import io
-import json
 import os
-import subprocess
-import textwrap
 import time
 import unittest
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from typing import Any, ClassVar, cast
+
+from documented import NODE, documented_examples, run_example
 
 import rcord_bot
 from rcord_bot import (
@@ -36,31 +33,10 @@ from rcord_bot import (
     validate_commands,
 )
 from rcord_bot.models import AuditLogItem
-from test_live import DEV_DOCS, INTENTS, LIVE, MELODY, MELODY_FILE, NODE, REASON, SWEEP_PERMISSIONS, Account, Server, quiet_logger, running, stopped, until
+from test_live import INTENTS, LIVE, MELODY, MELODY_FILE, REASON, SWEEP_PERMISSIONS, Account, Server, quiet_logger, running, stopped, until
 
 Json = dict[str, Any]
 TINY_PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")
-
-
-def documented_examples() -> dict[str, str]:
-    script = "const docs = await import(process.argv[1]); const out = {}; for (const example of docs.SDK_EXAMPLES) { out[example.id] = example.python; } console.log(JSON.stringify(out));"
-    completed = subprocess.run([str(NODE), "--input-type=module", "-e", script, DEV_DOCS.as_uri()], capture_output=True, timeout=60)
-    if completed.returncode != 0:
-        raise AssertionError(completed.stderr.decode("utf-8", errors="replace"))
-    return cast("dict[str, str]", json.loads(completed.stdout))
-
-
-async def run_example(code: str, context: dict[str, object]) -> list[str]:
-    namespace: dict[str, Any] = {name: getattr(rcord_bot, name) for name in rcord_bot.__all__}
-    namespace.update({"asyncio": asyncio, "time": time})
-    namespace.update(context)
-    source = f"async def documented({', '.join(context)}):\n" + textwrap.indent(code, "    ") + "\n"
-    exec(compile(source, "<documented example>", "exec"), namespace)
-    example = cast("Callable[..., Awaitable[object]]", namespace["documented"])
-    buffer = io.StringIO()
-    with contextlib.redirect_stdout(buffer):
-        await example(**context)
-    return [line for line in buffer.getvalue().splitlines() if line]
 
 
 async def collected(source: AsyncIterator[AuditLogItem]) -> list[AuditLogItem]:

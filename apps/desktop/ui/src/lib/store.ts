@@ -939,6 +939,23 @@ export function ignores(state: AppState, userId: Id): boolean {
   return state.ignoredUsers.includes(userId);
 }
 
+export function launcherOf(message: Pick<Message, "app">): Id | null {
+  const run = message.app?.interaction;
+  return run?.personal === true ? run.user_id : null;
+}
+
+export function hushed(state: AppState, message: Pick<Message, "app" | "author_id">): boolean {
+  const launcher = launcherOf(message);
+  return (
+    ignores(state, message.author_id) ||
+    (launcher !== null &&
+      (ignores(state, launcher) ||
+        state.relationships.some(
+          (entry) => entry.kind === "blocked" && (entry.user.id === launcher || entry.user.id === message.author_id),
+        )))
+  );
+}
+
 function recallVolumes(key: string = VOLUMES_KEY, ceiling: number = VOLUME_PERCENT_MAX): Record<Id, number> {
   const stored = recall(key);
   if (stored === null) {
@@ -1594,7 +1611,7 @@ export function messageExcerpt(
   if ("encrypted" in message && message.encrypted) {
     return "🔒 Message chiffré";
   }
-  if (ignores(state, message.author_id)) {
+  if (hushed(state, message)) {
     return "Message masqué";
   }
   if ("spoiler" in message && message.spoiler === true) {
@@ -2848,9 +2865,17 @@ export function isCloseFriend(state: AppState, userId: Id): boolean {
   return state.closeFriends.includes(userId);
 }
 
-function notificationAlert(context: NotifyContext, authorId: Id): NotifyDecision {
+function writerName(state: AppState, message: Message | DmMessage): string {
+  const author = findUser(state, message.author_id);
+  const launcher = launcherOf(message);
+  return author === null && launcher !== null
+    ? `Application de ${displayName(findUser(state, launcher), launcher)}`
+    : displayName(author, message.author_id);
+}
+
+function notificationAlert(context: NotifyContext, message: Message | DmMessage): NotifyDecision {
   const state = get(app);
-  if (ignores(state, authorId)) {
+  if (hushed(state, message)) {
     return "silent";
   }
   return notificationDecision(
@@ -2858,7 +2883,7 @@ function notificationAlert(context: NotifyContext, authorId: Id): NotifyDecision
     state.selfStatus,
     context,
     nowSeconds(),
-    isCloseFriend(state, authorId),
+    isCloseFriend(state, message.author_id),
   );
 }
 
@@ -4479,7 +4504,7 @@ function applyDmMessage(payload: Record<string, unknown>): void {
   }
   const before = get(app);
   const mine = message.author_id === before.user?.id;
-  const quiet = !mine && ignores(before, message.author_id);
+  const quiet = !mine && hushed(before, message);
   const active = before.activeDmId === channel.id;
   const attentive =
     active && before.mode === "home" && !before.dmNewerAvailable && isAttentive("dm", channel.id);
@@ -4528,13 +4553,13 @@ function applyDmMessage(payload: Record<string, unknown>): void {
   }
   const decision = notificationAlert(
     { kind: "dm", dmId: channel.id, silent: message.silent === true },
-    message.author_id,
+    message,
   );
   if (decision === "silent") {
     return;
   }
   const state = get(app);
-  const author = displayName(findUser(state, message.author_id), message.author_id);
+  const author = writerName(state, message);
   announce(false, decision, {
     title: channel.is_group ? `${author} — ${dmTitle(state, channel)}` : author,
     body: messageExcerpt(state, message, NOTIFICATION_EXCERPT),
@@ -4665,7 +4690,7 @@ function applyMessageCreate(payload: Record<string, unknown>): void {
   const previous = before.readStates[channelId] ?? emptyMark(guildId);
   const fresh =
     previous.lastMessageId === null || compareIds(message.id, previous.lastMessageId) > 0;
-  const quiet = !mine && ignores(before, message.author_id);
+  const quiet = !mine && hushed(before, message);
   const mentioned = mine || quiet ? false : mentionsViewer(before, message, guildId);
   app.update((state) => {
     const mark: ReadMark = {
@@ -4726,12 +4751,12 @@ function applyMessageCreate(payload: Record<string, unknown>): void {
     everyone,
     silent: message.silent === true,
   };
-  const decision = notificationAlert(context, message.author_id);
+  const decision = notificationAlert(context, message);
   if (decision === "silent") {
     return;
   }
   const state = get(app);
-  const author = message.app?.author_name ?? displayName(findUser(state, message.author_id), message.author_id);
+  const author = message.app?.author_name ?? writerName(state, message);
   const channel =
     state.channels.find((entry) => entry.id === channelId) ??
     state.channelIndex.find((entry) => entry.id === channelId);
@@ -6117,6 +6142,7 @@ export async function signOut(): Promise<void> {
   dropSession(closed ? null : SIGN_OUT_OWED);
   if (leaving !== undefined) {
     remember(`rcord.sealed.v1:${leaving}`, null);
+    remember(`rcord.recentCommands.v1:${leaving}`, null);
     remember(unsent, null);
     const owed = !closed && api.SERVED_ORIGIN !== null;
     oweSignOut(leaving, owed);

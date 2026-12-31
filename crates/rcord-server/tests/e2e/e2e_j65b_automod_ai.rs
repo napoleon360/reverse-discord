@@ -2912,3 +2912,111 @@ async fn an_engine_that_does_not_say_where_it_runs_receives_nothing() {
     assert_eq!(place.ai.texts().len(), sent);
     place.done();
 }
+
+impl Place {
+    async fn personal_note(&self) -> (Account, Value) {
+        let (robot, created) = self.robot("Carnet perso").await;
+        let id = id_of(&created["application"]["id"]);
+        self.ok(
+            Method::PATCH,
+            &format!("/applications/{id}"),
+            &self.owner,
+            Some(json!({ "integration_types": ["user_install"] })),
+        )
+        .await;
+        let commands = self
+            .ok(
+                Method::PUT,
+                &format!("/applications/{id}/commands"),
+                &robot,
+                Some(json!([{ "name": "note", "description": "Note" }])),
+            )
+            .await;
+        self.post(
+            "/users/@me/applications",
+            &self.member,
+            json!({
+                "application_id": id,
+                "account_id": self.member.id,
+                "shown": { "name": "Carnet perso", "icon_url": null, "verified": false },
+            }),
+        )
+        .await;
+        (robot, commands[0]["id"].clone())
+    }
+
+    async fn launched(&self, socket: &mut GatewaySocket, command: &Value) -> String {
+        let (status, accepted) = self
+            .call(
+                Method::POST,
+                "/interactions",
+                &self.member,
+                Some(json!({ "type": "command", "channel_id": self.room, "command_id": command })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
+        let received = until(socket, "INTERACTION_CREATE").await;
+        let token = received["token"].as_str().expect("token");
+        format!("/interactions/{}/{token}/callback", id_of(&received["id"]))
+    }
+}
+
+fn answer_of(content: &str) -> Value {
+    json!({ "type": "channel_message", "data": { "content": content } })
+}
+
+#[tokio::test]
+async fn the_answer_of_a_personal_application_is_read_and_punished_as_if_the_person_wrote_it() {
+    const NOT_DELIVERED: i64 = 40196;
+    let place = Place::new("perso").await;
+    let (robot, command) = place.personal_note().await;
+    let mut wire = place.connect(&robot).await;
+    let mut own = place.connect(&place.member).await;
+    let rule = place
+        .rule("Arnaques", &[block(), place.alert()], json!({}))
+        .await;
+    let path = place.launched(&mut wire, &command).await;
+    let refused = place
+        .refused(
+            Method::POST,
+            &path,
+            &robot,
+            answer_of("Une ARNAQUE refusée"),
+            NOT_DELIVERED,
+        )
+        .await;
+    assert!(!refused.to_string().contains("Arnaques"), "{refused}");
+    let told = until(&mut own, "INTERACTION_REFUSED").await;
+    assert_eq!(told["reason"], "automod");
+    assert!(place.contents(place.room).await.is_empty());
+    let cards = place.alert_cards(1).await;
+    assert_eq!(id_of(&cards[0]["author_id"]), place.member.id);
+    place.stop(&rule).await;
+
+    let timeout = json!({ "type": "timeout", "duration_secs": 600 });
+    place
+        .rule("Sanction", &[delete(), place.alert(), timeout], json!({}))
+        .await;
+    let path = place.launched(&mut wire, &command).await;
+    let receipt = place
+        .post(&path, &robot, answer_of("Une ARNAQUE publiée"))
+        .await;
+    let deleted = until(&mut own, "MESSAGE_DELETE").await;
+    assert_eq!(deleted["id"], receipt["id"]);
+    assert_eq!(
+        id_of(&place.alert_cards(2).await[1]["author_id"]),
+        place.member.id
+    );
+    place
+        .eventually(
+            "the person is timed out",
+            &format!(
+                "SELECT COUNT(*) FROM guild_member_sanctions
+                 WHERE user_id = {} AND communication_disabled_until > 0",
+                place.member.id
+            ),
+            1,
+        )
+        .await;
+    place.done();
+}

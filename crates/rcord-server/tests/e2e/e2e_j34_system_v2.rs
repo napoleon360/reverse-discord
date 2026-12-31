@@ -750,6 +750,7 @@ async fn deleting_an_account_clears_what_the_server_keeps_in_memory_for_it() {
                 original: None,
                 followups: Vec::new(),
                 reserved: 0,
+                personal: false,
             },
         ),
         Opening::Opened

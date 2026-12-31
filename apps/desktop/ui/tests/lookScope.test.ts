@@ -68,6 +68,7 @@ const DEVICE: ReadonlySet<string> = new Set([
   "rcord.safeBanner.collapsed",
   "rcord.sealed.v1:",
   "rcord.secretDms.v1:",
+  "rcord.recentCommands.v1:",
   "rcord.signOuts",
   "rcord.sketch.gallery.",
   "rcord.soundfx",

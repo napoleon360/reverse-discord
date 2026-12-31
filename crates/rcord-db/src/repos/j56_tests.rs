@@ -115,7 +115,7 @@ async fn migration_0057_keeps_every_existing_cosmetic_and_grants_the_soundboard(
     let directory = scratch("migration");
     let db = migrated_from_0056(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 86);
+    assert_eq!(crate::pool::latest_migration(), 87);
     let alice = users::cosmetics_of(pool, ALICE).await.expect("alice");
     assert_eq!(alice.avatar_decoration.as_deref(), Some("kitsune"));
     assert_eq!(alice.profile_effect.as_deref(), Some("fireflies"));
@@ -148,7 +148,10 @@ async fn migration_0057_keeps_every_existing_cosmetic_and_grants_the_soundboard(
             accent: 2
         })
     );
-    assert_eq!(permissions_of(pool, 30).await, 12315 | (1 << 23));
+    assert_eq!(
+        permissions_of(pool, 30).await,
+        12315 | (1 << 23) | (1 << 24)
+    );
     assert_eq!(permissions_of(pool, 31).await, 1);
     for statement in [
         "UPDATE guilds SET tag_text = 'A' WHERE id = 30",

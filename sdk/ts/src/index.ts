@@ -76,6 +76,18 @@ export {
   sineWave,
 } from "./audio.ts";
 export type { ByteSource, FfmpegInput, FfmpegOptions, OggOpusWriteOptions, OpusHead, SineWaveOptions, SpawnLike, SpawnedProcess } from "./audio.ts";
+export { OAUTH_SCOPES, OAuthClient, OAuthError, pkcePair, randomToken, sameSecret } from "./oauth.ts";
+export type {
+  AuthorizeUrlOptions,
+  OAuthClientOptions,
+  OAuthGuild,
+  OAuthMember,
+  OAuthScope,
+  OAuthTokens,
+  OAuthUser,
+  PkcePair,
+  SignInStart,
+} from "./oauth.ts";
 export { GatewayConnection, backoffDelay, closeDecision } from "./gateway.ts";
 export type { BackoffOptions, CloseDecision, GatewayOptions, SocketFactory } from "./gateway.ts";
 export { RestClient, SlidingWindow, announcedWaitMs, auditReasonHeader, retryDelayMs, sleep } from "./rest.ts";
@@ -128,6 +140,8 @@ export {
   CHANNEL_SCOPED_PERMISSIONS,
   CloseCode,
   CommandType,
+  IntegrationTypes,
+  InteractionContexts,
   DEFAULT_INTENTS,
   ErrorCodes,
   Intents,
@@ -154,5 +168,5 @@ export {
   snowflakeTime,
   voiceUrlOf,
 } from "./constants.ts";
-export type { CommandTypeValue, OverwriteTypeValue } from "./constants.ts";
+export type { CommandTypeValue, IntegrationType, InteractionContext, OverwriteTypeValue } from "./constants.ts";
 export type * from "./types.ts";

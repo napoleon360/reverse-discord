@@ -59,7 +59,7 @@ test("the request is read as the site wrote it, and a doubled, unknown or oversi
   });
   assert.equal(oauth.readRequest("?client_id=5&scope=bot&permissions=8195&guild_id=7")?.permissions, 8195);
   assert.equal(oauth.readRequest("?client_id=5&scope=bot&permissions=2147485696")?.permissions, 2048, "a permission that rcord cannot name is never sent");
-  assert.equal(oauth.readRequest(`?client_id=5&scope=bot&permissions=${2n ** 64n - 1n}`)?.permissions, 2 ** 24 - 1);
+  assert.equal(oauth.readRequest(`?client_id=5&scope=bot&permissions=${2n ** 64n - 1n}`)?.permissions, 2 ** 25 - 1);
   assert.equal(oauth.readRequest("?client_id=5&scope=bot&guild_id=7")?.guildId, "7");
   assert.equal(oauth.readRequest("?client_id=5&scope=bot&guild_id=7&disable_guild_select=true")?.onlyThatGuild, true);
   assert.equal(oauth.readRequest("?client_id=5&scope=bot&disable_guild_select=true")?.onlyThatGuild, false);
@@ -202,7 +202,8 @@ test("an agreement waits until the page has been in front, alone and untouched f
 
 test("the link of the portal carries the rights that go together and never an address the site has not saved", () => {
   assert.deepEqual(oauth.neededScopes(["guilds"]), ["identify", "guilds"]);
-  assert.deepEqual(oauth.neededScopes(["applications.commands"]), ["bot", "applications.commands"]);
+  assert.deepEqual(oauth.neededScopes(["applications.commands"]), ["applications.commands"], "without a robot the application is installed for the person");
+  assert.deepEqual(oauth.neededScopes(["applications.commands", "bot"]), ["bot", "applications.commands"]);
   const link = oauth.authorizeLink("https://rcord.test/", { clientId: "5", redirectUri: RETURN, scopes: ["email", "bot"], permissions: 8, publicClient: true });
   const read = new URL(link);
   assert.equal(read.origin + read.pathname, "https://rcord.test/oauth2/authorize");

@@ -43,6 +43,7 @@ pub mod oauth;
 pub mod onboarding;
 mod patch;
 pub mod permissions;
+pub mod personal_apps;
 pub mod plugins;
 pub mod poll;
 pub mod preferences;

@@ -17,6 +17,7 @@ from .models import (
     CommandSpec,
     EmbedField,
     EntitySelectType,
+    IntegrationType,
     InteractionContext,
     JsonObject,
     ModalSpec,
@@ -871,7 +872,25 @@ def _context_problem(spec: CommandSpec) -> str | None:
     return _permissions_problem(spec)
 
 
-INTERACTION_CONTEXTS: tuple[InteractionContext, ...] = ("guild", "bot_dm")
+INTERACTION_CONTEXTS: tuple[InteractionContext, ...] = ("guild", "bot_dm", "private_channel")
+
+INTEGRATION_TYPES: tuple[IntegrationType, ...] = ("guild_install", "user_install")
+
+
+def _integration_problem(spec: CommandSpec) -> str | None:
+    types = spec.get("integration_types")
+    if types is None:
+        return None
+    if not types:
+        return f"{spec['name']} lists no installation: give guild_install, user_install or both"
+    if len(set(types)) != len(types):
+        return f"{spec['name']} lists an installation twice"
+    unknown = [kind for kind in types if kind not in INTEGRATION_TYPES]
+    if unknown:
+        return f"{spec['name']} lists an unknown installation {unknown[0]!r}: use guild_install or user_install"
+    if "private_channel" in spec.get("contexts", []) and "user_install" not in types:
+        return f"{spec['name']} runs in private conversations only when a person can install it"
+    return None
 
 
 def _contexts_problem(spec: CommandSpec) -> str | None:
@@ -879,14 +898,14 @@ def _contexts_problem(spec: CommandSpec) -> str | None:
     if contexts is None:
         return None
     if not contexts:
-        return f"{spec['name']} lists no context: give guild, bot_dm or both"
+        return f"{spec['name']} lists no context: give guild, private_channel or both"
     if len(set(contexts)) != len(contexts):
         return f"{spec['name']} lists a context twice"
     unknown = [context for context in contexts if context not in INTERACTION_CONTEXTS]
     if unknown:
-        return f"{spec['name']} lists an unknown context {unknown[0]!r}: use guild or bot_dm"
+        return f"{spec['name']} lists an unknown context {unknown[0]!r}: use guild, private_channel or bot_dm"
     if spec.get("type", 1) != 1 and "bot_dm" in contexts:
-        return f"the context menu {spec['name']} runs in servers only"
+        return f"the context menu {spec['name']} cannot run in direct messages"
     return None
 
 
@@ -894,7 +913,7 @@ def command_problem(spec: CommandSpec) -> str | None:
     kind = spec.get("type", 1)
     if kind not in (1, 2, 3):
         return f"command type of {spec['name']} must be 1 (slash), 2 (user menu) or 3 (message menu)"
-    contexts = _contexts_problem(spec)
+    contexts = _contexts_problem(spec) or _integration_problem(spec)
     if contexts is not None:
         return contexts
     if kind != 1:
@@ -958,11 +977,21 @@ def _member_permissions(bits: int | None) -> int | None:
 
 
 class ContextMenuCommandBuilder:
-    def __init__(self, name: str, kind: ContextMenuType | int = "user", *, default_member_permissions: int | None = None) -> None:
+    def __init__(
+        self,
+        name: str,
+        kind: ContextMenuType | int = "user",
+        *,
+        default_member_permissions: int | None = None,
+        contexts: Sequence[InteractionContext] | None = None,
+        integration_types: Sequence[IntegrationType] | None = None,
+    ) -> None:
         self.kind: Literal[2, 3] = _menu_type(kind)
         self.name = ""
         self.set_name(name)
         self.default_member_permissions = _member_permissions(default_member_permissions)
+        self.contexts: list[InteractionContext] | None = None if contexts is None else list(contexts)
+        self.integration_types: list[IntegrationType] | None = None if integration_types is None else list(integration_types)
 
     @classmethod
     def user(cls, name: str, *, default_member_permissions: int | None = None) -> ContextMenuCommandBuilder:
@@ -986,10 +1015,25 @@ class ContextMenuCommandBuilder:
         self.default_member_permissions = _member_permissions(bits)
         return self
 
+    def set_contexts(self, contexts: Sequence[InteractionContext] | None) -> Self:
+        self.contexts = None if contexts is None else list(contexts)
+        return self
+
+    def set_integration_types(self, types: Sequence[IntegrationType] | None) -> Self:
+        self.integration_types = None if types is None else list(types)
+        return self
+
     def to_dict(self) -> CommandSpec:
         spec: CommandSpec = {"name": self.name, "description": "", "type": self.kind}
         if self.default_member_permissions is not None:
             spec["default_member_permissions"] = self.default_member_permissions
+        if self.contexts is not None:
+            spec["contexts"] = list(self.contexts)
+        if self.integration_types is not None:
+            spec["integration_types"] = list(self.integration_types)
+        problem = command_problem(spec)
+        if problem is not None:
+            raise BuilderError(problem)
         return spec
 
 
@@ -1137,8 +1181,10 @@ class SlashCommandBuilder(_OptionHolder):
         *,
         default_member_permissions: int | None = None,
         contexts: Sequence[InteractionContext] | None = None,
+        integration_types: Sequence[IntegrationType] | None = None,
     ) -> None:
         super().__init__(name, description)
+        self.integration_types: list[IntegrationType] | None = None if integration_types is None else list(integration_types)
         self.branches: list[SubcommandBuilder | SubcommandGroupBuilder] = []
         self.default_member_permissions = _member_permissions(default_member_permissions)
         self.contexts: list[InteractionContext] | None = None if contexts is None else list(contexts)
@@ -1149,6 +1195,10 @@ class SlashCommandBuilder(_OptionHolder):
 
     def set_contexts(self, contexts: Sequence[InteractionContext] | None) -> SlashCommandBuilder:
         self.contexts = None if contexts is None else list(contexts)
+        return self
+
+    def set_integration_types(self, types: Sequence[IntegrationType] | None) -> SlashCommandBuilder:
+        self.integration_types = None if types is None else list(types)
         return self
 
     def add_subcommand(self, subcommand: SubcommandBuilder) -> SlashCommandBuilder:
@@ -1170,6 +1220,8 @@ class SlashCommandBuilder(_OptionHolder):
             spec["default_member_permissions"] = self.default_member_permissions
         if self.contexts is not None:
             spec["contexts"] = list(self.contexts)
+        if self.integration_types is not None:
+            spec["integration_types"] = list(self.integration_types)
         problem = command_problem(spec)
         if problem is not None:
             raise BuilderError(problem)

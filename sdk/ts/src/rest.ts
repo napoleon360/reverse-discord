@@ -181,7 +181,7 @@ export class RestClient {
     this.#token = options.token;
     this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));
     this.#maxRetries = options.maxRetries ?? 3;
-    this.#userAgent = options.userAgent ?? "rcord-bot-ts/0.3";
+    this.#userAgent = options.userAgent ?? "rcord-bot-ts/0.4";
     this.#timeoutMs = options.timeoutMs ?? 15_000;
     this.#maxRetryWaitMs = options.maxRetryWaitMs ?? 60_000;
     this.#onRateLimit = options.onRateLimit;

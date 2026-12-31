@@ -349,6 +349,8 @@ pub struct DataExport {
     pub invite_waits: Vec<crate::insights::ExportedInviteWait>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub authorized_applications: Vec<crate::oauth::ExportedAuthorizedApp>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub personal_applications: Vec<crate::personal_apps::ExportedPersonalApplication>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

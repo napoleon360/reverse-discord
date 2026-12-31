@@ -85,7 +85,14 @@ export type ModalValue = { custom_id: string; value: string };
 
 export type ActionRow = { components: AppComponent[] };
 
-export type MessageInteraction = { id: Id; name: string; user_id: Id; deferred?: boolean; context_menu?: boolean };
+export type MessageInteraction = {
+  id: Id;
+  name: string;
+  user_id: Id;
+  deferred?: boolean;
+  context_menu?: boolean;
+  personal?: boolean;
+};
 
 export type AppMessage = {
   application_id?: Id;
@@ -131,6 +138,9 @@ export type CommandOption = {
 
 export const COMMAND_CHAT_INPUT = 1;
 
+export type IntegrationType = "guild_install" | "user_install";
+export type InteractionPlace = "guild" | "bot_dm" | "private_channel";
+
 export type ApplicationCommand = {
   id: Id;
   application_id: Id;
@@ -140,6 +150,8 @@ export type ApplicationCommand = {
   options?: CommandOption[];
   type?: number;
   default_member_permissions?: number | null;
+  contexts?: InteractionPlace[];
+  integration_types?: IntegrationType[];
 };
 
 export function isSlashCommand(command: ApplicationCommand): boolean {
@@ -150,6 +162,7 @@ export type AvailableCommand = ApplicationCommand & {
   application_name: string;
   application_icon_url?: string | null;
   automation_id?: Id;
+  personal?: boolean;
 };
 
 export type Application = {
@@ -164,6 +177,7 @@ export type Application = {
   command_count?: number;
   guild_count?: number;
   activity?: ApplicationActivity | null;
+  integration_types?: IntegrationType[];
 };
 
 export type ActivityApproval = "none" | "pending" | "approved" | "rejected";
@@ -190,6 +204,21 @@ export type InstallPreview = {
   bot: User;
   guilds: InstallableGuild[];
   reads_messages?: boolean;
+  integration_types?: IntegrationType[];
+  personal?: PersonalInstallPreview;
+};
+
+export type PersonalInstallPreview = { account_id: Id; verified: boolean; installed?: boolean };
+
+export type PersonalApplication = {
+  application_id: Id;
+  bot_user_id: Id;
+  name: string;
+  description: string;
+  icon_url?: string | null;
+  verified: boolean;
+  command_count: number;
+  installed_at: number;
 };
 
 export type ApplicationInstall = {
@@ -223,4 +252,5 @@ export type InteractionAccepted = {
   deadline_ms: number;
   automation_id?: Id;
   completed?: boolean;
+  personal?: boolean;
 };

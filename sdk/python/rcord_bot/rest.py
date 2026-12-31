@@ -130,7 +130,7 @@ class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_RefuseRedirects)
 
 
-def _urllib_transport(method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> tuple[int, dict[str, str], str]:
+def urllib_transport(method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> tuple[int, dict[str, str], str]:
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with _OPENER.open(request, timeout=timeout) as response:
@@ -169,7 +169,7 @@ class RestClient:
         max_retries: int = 3,
         timeout: float = 15.0,
         transport: Transport | None = None,
-        user_agent: str = "rcord-bot-python/0.3",
+        user_agent: str = "rcord-bot-python/0.4",
         rate_limit: RateLimit | bool = True,
         max_retry_wait: float = 60.0,
         on_rate_limit: Callable[[RateLimitEvent], None] | None = None,
@@ -181,7 +181,7 @@ class RestClient:
         self._token = token.strip()
         self._max_retries = max_retries
         self._timeout = timeout
-        self._transport: Transport = transport or _urllib_transport
+        self._transport: Transport = transport or urllib_transport
         self._user_agent = user_agent
         self._max_retry_wait = max_retry_wait
         self._on_rate_limit = on_rate_limit

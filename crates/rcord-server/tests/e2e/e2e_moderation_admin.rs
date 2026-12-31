@@ -1908,7 +1908,8 @@ async fn purges_and_backups_keep_only_what_the_database_references() {
          INSERT INTO guild_summary_settings (guild_id, adult_rooms, updated_at) SELECT id, 1, 1 FROM guilds LIMIT 1;
          INSERT INTO applications (id, owner_id, name, description, bot_user_id, bot_token_hash, intents, created_at)
              SELECT 30, id, 'Site', '', id, 'a', 0, 1 FROM users LIMIT 1;
-         INSERT INTO oauth_grants (user_id, application_id, scopes, created_at, updated_at) SELECT id, 30, 1, 1, 1 FROM users LIMIT 1;",
+         INSERT INTO oauth_grants (user_id, application_id, scopes, created_at, updated_at) SELECT id, 30, 1, 1, 1 FROM users LIMIT 1;
+         INSERT INTO user_application_installs (user_id, application_id, installed_at) SELECT id, 30, 1 FROM users LIMIT 1;",
     )
     .execute(&server.state.db.pool)
     .await
@@ -1948,6 +1949,7 @@ async fn purges_and_backups_keep_only_what_the_database_references() {
     assert!(restored.external_ai_to_confirm);
     assert!(restored.adult_summaries_closed);
     assert_eq!(restored.site_accesses_closed, 1);
+    assert_eq!(restored.personal_apps_removed, 1);
     assert!(target
         .join("attachments")
         .join(kept_id.to_string())

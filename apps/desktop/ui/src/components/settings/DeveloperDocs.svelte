@@ -6,6 +6,7 @@
     DOC_SHELLS,
     EMBED_FIELDS,
     GATEWAY_OPCODES,
+    MIGRATION_04_STEPS,
     MIGRATION_STEPS,
     QUICKSTART_STEPS,
     REST_ROUTES,
@@ -20,7 +21,7 @@
     runCommand,
     snippet as topicSnippet,
   } from "../../lib/devDocs";
-  import type { DocLanguage } from "../../lib/devDocs";
+  import type { DocLanguage, MigrationStep, SdkExample } from "../../lib/devDocs";
   import CodeBlock from "../CodeBlock.svelte";
 
   type Props = { origin: string; gateway: string };
@@ -111,20 +112,53 @@
     </table>
   </section>
 
-  <section class="block" data-testid="docs-sdk03">
-    <h3>Nouveautés du SDK 0.3</h3>
-    <p class="ui-hint">
-      Menus contextuels, réponses différées automatiques, fichiers, messages privés, permissions de salon, exclusions, journal
-      d'audit, voix sur plusieurs serveurs et erreurs typées. Chaque extrait est exécuté tel quel par les tests du dépôt ; dans un
-      gestionnaire, interaction est l'interaction reçue, et les identifiants (serveur, salon, membre) sont des chaînes.
-    </p>
-    {#each SDK_EXAMPLES as example (example.id)}
+  {#snippet exampleList(list: readonly SdkExample[])}
+    {#each list as example (example.id)}
       <div class="topic" data-testid={`docs-example-${example.id}`}>
         <h4>{example.title}</h4>
         <p class="ui-hint">{example.hint}</p>
         <CodeBlock language={chosen?.code ?? "ts"} text={language === "ts" ? example.ts : example.python} />
       </div>
     {/each}
+  {/snippet}
+  {#snippet migrationList(steps: readonly MigrationStep[], prefix: string, from: string, to: string)}
+    {#each steps as step, index (step.title)}
+      <div class="topic" data-testid={`${prefix}-${index}`}>
+        <h4>{step.title}</h4>
+        <p class="ui-hint">{step.detail}</p>
+        {#if step.before[language] !== "" && step.after[language] !== ""}
+          <p class="ui-label">Avant ({from})</p>
+          <CodeBlock language={chosen?.code ?? "ts"} text={step.before[language]} />
+          <p class="ui-label">Après ({to})</p>
+          <CodeBlock language={chosen?.code ?? "ts"} text={step.after[language]} />
+        {/if}
+      </div>
+    {/each}
+  {/snippet}
+  <section class="block" data-testid="docs-sdk04">
+    <h3>Nouveautés du SDK 0.4</h3>
+    <p class="ui-hint">
+      Applications personnelles et aide OAuth 2.0. Chaque extrait est exécuté tel quel par les tests du dépôt.
+    </p>
+    <p class="ui-hint">
+      Un site qui ouvre la page d'accord dans une petite fenêtre ne reçoit rien par <code>window.opener</code> : rcord coupe ce lien.
+      Utilisez une redirection ordinaire vers votre adresse de retour.
+    </p>
+    {@render exampleList(SDK_EXAMPLES.filter((example) => example.since === "0.4"))}
+  </section>
+  <section class="block" data-testid="docs-migration-04">
+    <h3>Passer de la 0.3 à la 0.4</h3>
+    <p class="ui-hint">Un robot 0.3 qui ne propose rien aux personnes continue de fonctionner sans changement.</p>
+    {@render migrationList(MIGRATION_04_STEPS, "docs-migration-04", "0.3", "0.4")}
+  </section>
+  <section class="block" data-testid="docs-sdk03">
+    <h3>Le SDK par l'exemple</h3>
+    <p class="ui-hint">
+      Menus contextuels, réponses différées automatiques, fichiers, messages privés, permissions de salon, exclusions, journal
+      d'audit, voix sur plusieurs serveurs et erreurs typées. Chaque extrait est exécuté tel quel par les tests du dépôt ; dans un
+      gestionnaire, interaction est l'interaction reçue, et les identifiants (serveur, salon, membre) sont des chaînes.
+    </p>
+    {@render exampleList(SDK_EXAMPLES.filter((example) => example.since === undefined))}
   </section>
   <section class="block" data-testid="docs-migration">
     <h3>Passer de la 0.2 à la 0.3</h3>
@@ -132,18 +166,7 @@
       Les changements incompatibles, avec la façon de migrer ; le détail complet est dans sdk/ts/CHANGELOG.md et
       sdk/python/CHANGELOG.md.
     </p>
-    {#each MIGRATION_STEPS as step, index (step.title)}
-      <div class="topic" data-testid={`docs-migration-${index}`}>
-        <h4>{step.title}</h4>
-        <p class="ui-hint">{step.detail}</p>
-        {#if step.before[language] !== "" && step.after[language] !== ""}
-          <p class="ui-label">Avant (0.2)</p>
-          <CodeBlock language={chosen?.code ?? "ts"} text={step.before[language]} />
-          <p class="ui-label">Après (0.3)</p>
-          <CodeBlock language={chosen?.code ?? "ts"} text={step.after[language]} />
-        {/if}
-      </div>
-    {/each}
+    {@render migrationList(MIGRATION_STEPS, "docs-migration", "0.2", "0.3")}
   </section>
   <section class="block">
     <h3>Intents</h3>

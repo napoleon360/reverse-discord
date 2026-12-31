@@ -192,7 +192,7 @@ test("an account removed from this browser leaves nothing of its own behind", as
   await scene(async (page) => {
     const tab = await new Tab(page).open();
     tab.signIn("7");
-    const mine = ["rcord.place:7", "rcord.userVolumes.synced:7", "rcord.inbox.seen:7", "rcord.transfers.v1:7", "rcord.sealed.v1:7", "rcord.secretDms.v1:7", "rcord.drafts.7", `rcord.outbox:${SERVER}:7`];
+    const mine = ["rcord.place:7", "rcord.userVolumes.synced:7", "rcord.inbox.seen:7", "rcord.transfers.v1:7", "rcord.sealed.v1:7", "rcord.secretDms.v1:7", "rcord.recentCommands.v1:7", "rcord.drafts.7", `rcord.outbox:${SERVER}:7`];
     const theirs = mine.map((key) => key.replace(/7$/, "17"));
     for (const key of [...mine, ...theirs]) {
       page.local.setItem(key, "trace");

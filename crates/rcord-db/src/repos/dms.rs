@@ -1,4 +1,4 @@
-use super::ignores::heard;
+use super::ignores::heard_dm_message;
 use super::message_requests::{self, Charge};
 use super::reactions::Board;
 use super::reactions::MAX_PINS;
@@ -449,7 +449,7 @@ async fn listed_for_user(
     let newest = format!(
         "(SELECT MAX(m.id) FROM dm_messages m
           WHERE m.dm_id = d.id AND m.group_event IS NULL AND {})",
-        heard("?1", "m.author_id")
+        heard_dm_message("?1")
     );
     let channels = sqlx::query_as::<_, DmRow>(&format!(
         "SELECT {DM_COLUMNS}
@@ -814,7 +814,13 @@ pub async fn post_message(
         super::dm_apps::save(&mut *tx, message.id, app).await?;
     }
     read_states::advance_dm_author(&mut tx, message.dm_id, message.author_id, message.id).await?;
-    read_states::bump_dm_unread(&mut tx, message.dm_id, message.author_id).await?;
+    read_states::bump_dm_unread(
+        &mut tx,
+        message.dm_id,
+        message.author_id,
+        app.and_then(rcord_proto::interaction::AppMessage::launched_by),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Posting::Stored { settled })
 }

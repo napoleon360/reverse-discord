@@ -1,3 +1,5 @@
+import type { IntegrationType, InteractionContext } from "./constants.ts";
+
 export type Snowflake = string;
 
 export interface ProfileTheme {
@@ -226,6 +228,7 @@ export interface MessageInteraction {
   user_id: Snowflake;
   deferred?: boolean;
   context_menu?: boolean;
+  personal?: boolean;
 }
 
 export interface AppMessage {
@@ -337,6 +340,8 @@ export interface CommandSpec {
   options?: CommandOption[];
   type?: 1 | 2 | 3;
   default_member_permissions?: number | null;
+  contexts?: InteractionContext[];
+  integration_types?: IntegrationType[];
 }
 
 export interface ApplicationCommand extends CommandSpec {
@@ -392,7 +397,11 @@ export interface InteractionPayload {
   id: Snowflake;
   token: string;
   application_id: Snowflake;
-  guild_id: Snowflake;
+  guild_id?: Snowflake;
+  dm_id?: Snowflake;
+  context?: InteractionContext;
+  integration_type?: IntegrationType;
+  locale?: string;
   channel_id: Snowflake;
   user: User;
   data: InteractionData;

@@ -142,6 +142,7 @@ async fn write_all(
         public_names,
         invite_waits,
         authorized_applications,
+        personal_applications,
     } = head;
     out.raw("{\"format\":");
     out.value(&format)?;
@@ -218,6 +219,9 @@ async fn write_all(
     }
     if !invite_waits.is_empty() {
         out.field("invite_waits", &invite_waits)?;
+    }
+    if !personal_applications.is_empty() {
+        out.field("personal_applications", &personal_applications)?;
     }
     if !authorized_applications.is_empty() {
         out.field("authorized_applications", &authorized_applications)?;

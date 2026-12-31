@@ -15,6 +15,7 @@ from .models import (
     Attachment,
     AttachmentRef,
     CommandChoice,
+    IntegrationType,
     InteractionContext,
     InteractionKind,
     InteractionPayload,
@@ -74,6 +75,8 @@ class Interaction:
         self.guild_id: str = payload.get("guild_id", "")
         self.context: InteractionContext = payload.get("context", "guild")
         self.dm_id: str | None = payload.get("dm_id")
+        self.integration_type: IntegrationType = payload.get("integration_type", "guild_install")
+        self.locale: str | None = payload.get("locale")
         self.channel_id: str = payload["channel_id"]
         self.user: User = payload["user"]
         self.data: JsonObject = payload["data"]
@@ -94,6 +97,14 @@ class Interaction:
     @property
     def in_dm(self) -> bool:
         return self.context == "bot_dm"
+
+    @property
+    def in_private_channel(self) -> bool:
+        return self.context == "private_channel"
+
+    @property
+    def is_personal(self) -> bool:
+        return self.integration_type == "user_install"
 
     @property
     def kind(self) -> InteractionKind:

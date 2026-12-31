@@ -23,3 +23,15 @@ test("the other entries keep every value they hold", () => {
     assert.deepEqual(describeChanges(nothing), []);
   }
 });
+
+test("the audit log names the permissions that were given or taken, in roles and in channels", () => {
+  const EXTERNAL_APPS = 1 << 24;
+  const role = { id: "5", name: "@everyone", permissions: EXTERNAL_APPS | 1 };
+  assert.deepEqual(describeChanges({ old: role, new: { ...role, permissions: 1 } }), ["Permissions, retraits : Utiliser des applications externes"]);
+  assert.deepEqual(describeChanges({ allow: { old: null, new: 0 }, deny: { old: null, new: EXTERNAL_APPS } }), [
+    "Autorisé : sans changement",
+    "Refusé, ajouts : Utiliser des applications externes",
+  ]);
+  assert.deepEqual(describeChanges({ permissions: EXTERNAL_APPS | 1 }), ["Permissions : Voir les salons, Utiliser des applications externes"]);
+  assert.deepEqual(describeChanges({ permissions: 0 }), ["Permissions : aucune"]);
+});

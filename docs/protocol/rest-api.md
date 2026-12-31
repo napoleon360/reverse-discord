@@ -2237,7 +2237,7 @@ Un site ou un logiciel envoie la personne sur la page `/oauth2/authorize` de l�
 
 - `client_id` : identifiant de l’application. `redirect_uri` : une adresse enregistrée, comparée lettre par lettre ; pour `http://127.0.0.1`, `http://[::1]` et `http://localhost`, seul le port est libre. `state` : 1 024 caractères au plus, sans caractère de contrôle, rendu tel quel. Un paramètre répété est refusé.
 - PKCE : `S256` seulement ; obligatoire pour une application publique (sans secret). `code_challenge` sans `code_verifier` à l’échange, ou l’inverse, est refusé.
-- `scope`, séparées par une espace : `identify` ; `email`, `guilds` et `guilds.members.read`, toujours avec `identify` ; `bot` ; `applications.commands`, seulement avec `bot` (dont les commandes arrivent déjà). Toute autre portée, ou `applications.commands` seule : `invalid_scope`.
+- `scope`, séparées par une espace : `identify` ; `email`, `guilds` et `guilds.members.read`, toujours avec `identify` ; `bot` ; `applications.commands` : avec `bot`, rien de plus (ses commandes arrivent déjà) ; sans `bot`, installe l’application pour la personne (J66b), seule ou avec `identify`. Toute autre portée, `guilds applications.commands` compris : `invalid_scope`. `applications.commands` demandée à une application qui ne s’installe pas pour une personne : 403 `40197` quand elle est seule, `invalid_scope` avec `identify`.
 - `bot` accepte `permissions` (masque), `guild_id` et `disable_guild_select=true`. `scope=bot` seul installe le robot et ne renvoie vers aucun site ; `bot` avec `identify` installe, puis renvoie un code, `guild_id` et `permissions`.
 - L’écran est toujours montré, même si l’accord existe déjà ; `prompt` est ignoré. Rien ne part vers le site avant un clic : une application inconnue ou une adresse non enregistrée s’affiche chez rcord, une demande mal formée aussi, avec un bouton pour retourner sur le site.
 - Retour : `code`, `state`, `iss` (RFC 9207), ou `error` (`access_denied`, `invalid_request`, `invalid_scope`, `unsupported_response_type`), `state`, `iss`.
@@ -2270,10 +2270,62 @@ Un accès tombe aussitôt, avec ses codes et ses jetons, quand la personne le r�
 
 ### Écrans de rcord (session d’une personne)
 
-- `POST /oauth2/authorize/preview` : la demande (sans `state`) → `{ account_id, application_id, name, description, icon_url, verified, scopes, returns_to?, fault?, email?, sheltered }`. 404 application inconnue, 400 `40193` adresse non enregistrée.
-- `POST /oauth2/authorize` : la demande, `state?`, `account_id` (le compte affiché ; 403 `40194` si un autre répond), `accepted`, `shown?` (`{ name, icon_url, verified }`, l’application telle qu’elle était affichée ; 403 `40183` si elle a changé depuis, rien n’est accordé), `share_email`, `share_guilds`, `guild_id?`, `permissions?` (celles que l’écran montrait ; absentes quand il disait que le robot est déjà dans le serveur : 403 `40183` s’il n’y est plus, rien n’est accordé) → `{ location?, installed_in? }`. 403 `40195` au-delà de 100 applications autorisées.
+- `POST /oauth2/authorize/preview` : la demande (sans `state`) → `{ account_id, application_id, name, description, icon_url, verified, scopes, returns_to?, fault?, email?, sheltered, personal? }`. 404 application inconnue, 400 `40193` adresse non enregistrée. `personal` (J66b) : `{ account_id, verified, installed? }` quand la demande installe l’application pour la personne.
+- `POST /oauth2/authorize` : la demande, `state?`, `account_id` (le compte affiché ; 403 `40194` si un autre répond), `accepted`, `shown?` (`{ name, icon_url, verified }`, l’application telle qu’elle était affichée ; 403 `40183` si elle a changé depuis, rien n’est accordé), `share_email`, `share_guilds`, `guild_id?`, `permissions?` (celles que l’écran montrait ; absentes quand il disait que le robot est déjà dans le serveur : 403 `40183` s’il n’y est plus, rien n’est accordé) → `{ location?, installed_in?, installed_for_you? }`. 403 `40195` au-delà de 100 applications autorisées. **La page d’accord coupe le lien avec la page qui l’ouvre** (`Cross-Origin-Opener-Policy: same-origin`) : un site qui l’ouvre dans une petite fenêtre ne reçoit rien par `window.opener`. Utilisez une redirection ordinaire vers `redirect_uri`.
 - `GET /oauth2/authorizations` → `[{ application_id, name, icon_url, verified, scopes, created_at, last_used_at? }]` ; `DELETE /oauth2/authorizations/{application_id}` révoque et rend la liste. Événement `OAUTH_AUTHORIZATIONS_UPDATE` (`{}`) aux appareils de la personne.
 - `GET` et `PUT /applications/{id}/oauth2` (propriétaire) : `{ redirect_uris, public_client, version }`, dix adresses de 512 caractères au plus, en `https://` (ou `http://` vers la machine de la personne), sans `#`, sans nom ni mot de passe. 403 `40183` : modifié ailleurs depuis la lecture. Une adresse retirée rend ses codes en attente inutilisables. Passer en application publique efface le secret.
 - `POST /applications/{id}/oauth2/reset-secret` `{ version }` → `{ client_secret, settings }`, montré une fois.
 
 Migration `0086_j66a_oauth_provider.sql` : quatre colonnes d’`applications`, tables `oauth_grants`, `oauth_codes` et `oauth_logins`. Export du compte : `authorized_applications`.
+
+## Applications personnelles (J66b)
+
+Une personne installe une application pour elle-même et s’en sert partout où elle peut écrire. Le robot de l’application n’entre nulle part. Référence Discord : `docs/parite/applications-personnelles-j66b.md`.
+
+### Ce qu’une application déclare
+
+- `integration_types` d’une application (`Application`, `PATCH /applications/{id}`, propriétaire) : `guild_install`, `user_install` ou les deux ; `["guild_install"]` au départ. Retirer `user_install` la retire aussitôt à toutes les personnes. Le portail l’appelle « Installations possibles ».
+- `integration_types` d’une commande (`PUT /applications/{id}/commands`) : facultatif, par défaut ceux de l’application. Une commande propre à un serveur n’accepte pas `user_install`.
+- `contexts` d’une commande : `guild` (par défaut), `private_channel` (messages privés et groupes, demande `user_install`), `bot_dm` (bot officiel seulement). Refus 400 : liste vide, doublon, valeur inconnue, combinaison impossible.
+
+### Installer pour soi
+
+- `GET /applications/{id}/install` porte `integration_types` et `personal?` (`{ account_id, verified, installed? }`), absent quand l’application ne s’installe pas pour une personne.
+- `GET /users/@me/applications` → `[{ application_id, bot_user_id, name, description, icon_url, verified, command_count, installed_at }]`.
+- `POST /users/@me/applications` `{ application_id, account_id, shown: { name, icon_url, verified } }` → la liste. `account_id` est le compte affiché (403 `40194` si un autre répond), `shown` l’application telle qu’elle était affichée (403 `40183` si elle a changé, rien n’est installé). Déjà installée : 200 sans effet. 403 `40197` : elle ne s’installe pas pour une personne en ce moment. 403 `40198` au-delà de 50. 20 demandes par minute.
+- `DELETE /users/@me/applications/{application_id}` → la liste. Les jetons d’interaction en cours meurent aussitôt.
+- Ces routes sont fermées aux robots et aux jetons OAuth. L’auteur d’une application ne sait ni qui l’a installée, ni combien de personnes.
+- Une installation tombe dans l’écriture même de l’événement : application supprimée ou qui ne le propose plus, propriétaire suspendu ou supprimé, compte supprimé, compte devenu protégé. `rcord-cli admin restore` les efface toutes.
+
+### Commandes
+
+- `GET /guilds/{id}/commands` et `GET /dms/{id}/commands` ajoutent les commandes personnelles de la personne, avec `personal: true`. Personne d’autre ne les voit. Si le robot est membre du serveur et que la commande y est offerte, seule celle du serveur paraît, avec ses contrôles : un refus ne bascule jamais vers l’installation personnelle.
+- `POST /interactions` : mêmes corps qu’avant ; la réponse 202 porte `personal: true`. `default_member_permissions` s’applique aussi à une commande personnelle dans un serveur.
+- Refus : conversation secrète `40037` ; demande de messages en attente `40160` ; personnes qui se bloquent, comme pour un message ; robot banni du serveur, ou membre qui ne voit pas le salon : `40045` ; application hors ligne `40041` ; conversation avec un robot ou notes personnelles `40048` ; application désinstallée 404.
+- Une application garde 512 interactions personnelles en attente au plus, à part de celles des serveurs.
+
+### Ce que l’application reçoit
+
+`INTERACTION_CREATE` : `id`, `token`, `application_id`, `channel_id`, `guild_id` ou `dm_id`, `context` (absent dans un serveur), `integration_type: "user_install"`, `locale` (`"fr"`), `app_permissions: 0`, `user` (identité publique : ni biographie, ni bannière, ni statut) et `data`.
+
+- Options : ce que la personne a tapé ; une personne, un rôle ou un salon arrive par son identifiant, sans nom.
+- Clic droit sur une personne : son identité publique, sans rôle, pseudo, permission ni date d’arrivée. Clic droit sur un message : son texte et l’identité publique de son auteur, sans fichier, embed, réponse ni message voisin.
+- Aucune autre route ne s’ouvre : historique, membres, salons, gateway et vocal répondent comme à un robot étranger au serveur.
+
+### Répondre
+
+Routes et délais habituels (`/interactions/{id}/{token}/…`), avec cinq messages de suivi au plus (`40089`).
+
+- **Une réponse publique est jugée comme un message de la personne**, au moment où elle part : écrire dans le salon, fichiers, mentions générales, mode lent, exclusion temporaire, règlement, retenue anti-raid, AutoMod et ses sanctions.
+- Sans `USE_EXTERNAL_APPS` dans le salon, la réponse n’est visible que par la personne. L’application reçoit le même reçu : rien ne le lui dit. Avec un fichier, elle est refusée.
+- Le reçu ne rend que ce que l’application a écrit : le texte corrigé, les adresses des fichiers et l’état du message n’y sont pas.
+- Un refus vaut toujours 403 `40196`, sans raison. La personne la reçoit par `INTERACTION_REFUSED` (`docs/protocol/gateway.md`).
+- Le jeton meurt (404) dès que la personne quitte le serveur, perd le salon, retire l’application, est exclue du serveur ou supprime son compte.
+- `app.interaction.personal: true` marque le message ; les clients l’affichent sous « Utilisé par <nom> ». La personne peut le supprimer.
+- **Seule la personne qui a lancé la commande peut utiliser les boutons et les menus** de la réponse ; les autres reçoivent 403 `40199`.
+
+### Droit « Utiliser des applications externes »
+
+`USE_EXTERNAL_APPS` (`1 << 24`), propre aux salons, dans les permissions de départ de `@everyone`. `ALL` vaut désormais `(1 << 25) - 1`. Un modèle de serveur plus ancien ne la donne à personne.
+
+Codes : `40196` réponse non remise, `40197` installation impossible, `40198` 50 applications, `40199` boutons réservés. Migration `0087_j66b_user_apps.sql`. Export du compte : `personal_applications` (application, nom, date).

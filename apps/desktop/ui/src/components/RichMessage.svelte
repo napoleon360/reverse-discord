@@ -103,6 +103,7 @@
     badge?: string | null;
     official?: boolean;
     officialBot?: boolean;
+    lead?: Snippet;
     extra?: Snippet;
     stickers?: readonly StickerItem[];
     forwarded?: ForwardedMessage | null;
@@ -196,6 +197,7 @@
     badge = null,
     official = false,
     officialBot = false,
+    lead,
     extra,
     stickers = NO_STICKERS,
     forwarded = null,
@@ -792,6 +794,9 @@
               <span class="forwarded-files">{forwarded.attachment_count - attachments.length} fichier(s) non copié(s)</span>
             {/if}
           </div>
+        {/if}
+        {#if lead && !hidden}
+          {@render lead()}
         {/if}
         {#if !hidden && parsed.blocks.length > 0 && !(activityIds.length + gameResultIds.length + reviewIds.length > 0 && activityLinkOnly(content))}
           <div class="content" class:jumbo={parsed.emojiOnly}>{@render blockList(parsed.blocks)}</div>

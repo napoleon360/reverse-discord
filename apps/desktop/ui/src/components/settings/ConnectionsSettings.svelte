@@ -42,6 +42,7 @@
   import Icon from "../Icon.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
   import AuthorizedApps from "./AuthorizedApps.svelte";
+  import PersonalApps from "./PersonalApps.svelte";
 
   type Permission = { name: string; label: string; state: string };
 
@@ -647,6 +648,7 @@
     </ul>
   </fieldset>
   <AuthorizedApps />
+  <PersonalApps />
 </div>
 
 {#if confirming}

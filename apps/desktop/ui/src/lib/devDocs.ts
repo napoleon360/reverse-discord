@@ -404,7 +404,7 @@ export function snippet(topic: SnippetTopic, language: DocLanguage, origin: stri
   }
 }
 
-export type SdkExample = { id: string; title: string; hint: string; functions: readonly string[]; ts: string; python: string };
+export type SdkExample = { id: string; since?: "0.4"; title: string; hint: string; functions: readonly string[]; ts: string; python: string };
 
 export const SDK_EXAMPLES: readonly SdkExample[] = [
   {
@@ -637,6 +637,55 @@ await bot.send_message(channel_id, f"Pause de {format_duration(pause)}, reprise 
 granted = await bot.cache.member_channel_permissions(channel_id, member_id)
 print("peut écrire" if has_permission(granted, Permissions.SEND_MESSAGES) else "lecture seule")`,
   },
+  {
+    id: "personal-app",
+    since: "0.4",
+    title: "Applications personnelles : une commande utilisable partout",
+    hint: "setIntegrationTypes et setContexts (integration_types et contexts en Python) disent qui installe la commande et où elle sert : guild_install, user_install ; guild, private_channel. L'application doit aussi proposer l'installation par une personne (portail des développeurs, « Installations possibles »). Le robot n'entre nulle part : il reçoit la commande, et seulement elle.",
+    functions: ["setIntegrationTypes", "setContexts", "isPersonal", "inPrivateChannel"],
+    ts: `bot.commands.command({
+  data: new SlashCommandBuilder()
+    .setName("memo")
+    .setDescription("Met une note en forme")
+    .addStringOption((option) => option.setName("note").setDescription("La note").setRequired())
+    .setIntegrationTypes("guild_install", "user_install")
+    .setContexts("guild", "private_channel"),
+  run: async (interaction) => {
+    const place = interaction.inPrivateChannel ? "de cette conversation" : "de ce salon";
+    await interaction.reply(\`Mémo \${place} : \${interaction.requireString("note")}\`);
+  },
+});`,
+    python: `@bot.slash(
+    SlashCommandBuilder("memo", "Met une note en forme", integration_types=["guild_install", "user_install"], contexts=["guild", "private_channel"])
+    .add_string_option("note", "La note", required=True)
+)
+async def memo(interaction: Interaction) -> None:
+    place = "de cette conversation" if interaction.in_private_channel else "de ce salon"
+    await interaction.reply(f"Mémo {place} : {interaction.require_string('note')}")`,
+  },
+  {
+    id: "sign-in",
+    since: "0.4",
+    title: "OAuth 2.0 : « Se connecter avec rcord » sur votre site",
+    hint: "waitForReturn (wait_for_return) est votre propre code : envoyez la personne vers url par une redirection ordinaire, puis recevez son retour à redirectUri. Rangez state et codeVerifier dans sa session. PKCE en S256 est toujours utilisé, jamais plain ; le secret reste côté serveur, et le SDK ne l'écrit ni dans un journal ni dans une erreur.",
+    functions: ["OAuthClient", "start", "readCallback", "exchangeCode", "refresh", "revoke"],
+    ts: `const client = new OAuthClient({ baseUrl, clientId, clientSecret, redirectUri });
+const { url, state, codeVerifier } = await client.start({ scopes: ["identify"] });
+const returned = await waitForReturn(url);
+const tokens = await client.exchangeCode(client.readCallback(returned, state), codeVerifier);
+const person = await client.user(tokens.accessToken);
+console.log(\`Bienvenue \${person.username}\`);
+const renewed = await client.refresh(tokens.refreshToken);
+await client.revoke(renewed.refreshToken);`,
+    python: `client = OAuthClient(base_url, client_id, client_secret=client_secret, redirect_uri=redirect_uri)
+started = client.start(["identify"])
+returned = await wait_for_return(started.url)
+tokens = await client.exchange_code(client.read_callback(returned, started.state), started.code_verifier)
+person = await client.user(tokens.access_token)
+print(f"Bienvenue {person['username']}")
+renewed = await client.refresh(tokens.refresh_token)
+await client.revoke(renewed.refresh_token)`,
+  },
 ];
 
 export function sdkExample(id: string, language: DocLanguage): string {
@@ -688,6 +737,27 @@ await bot.untimeout(guild_id, member_id)` },
   },
 ];
 
+export const MIGRATION_04_STEPS: readonly MigrationStep[] = [
+  {
+    title: "Une interaction peut n'avoir aucun serveur",
+    detail: "guild_id manque dans une conversation privée : interaction.guildId (guild_id) vaut alors une chaîne vide, et dmId (dm_id) donne la conversation. Une commande qui n'accepte pas private_channel n'est pas concernée.",
+    before: { ts: `const guild = await bot.cache.guild(interaction.guildId);`, python: `guild = await bot.cache.guild(interaction.guild_id)` },
+    after: { ts: `const guild = interaction.guildId === "" ? null : await bot.cache.guild(interaction.guildId);`, python: `guild = await bot.cache.guild(interaction.guild_id) if interaction.guild_id else None` },
+  },
+  {
+    title: "Une commande personnelle ne décrit personne",
+    detail: "Pas de rôles, de pseudo, de permissions ni de date d'arrivée : targetMember (target_member) est vide et app_permissions vaut 0. Seul le message choisi par un clic droit arrive, avec son texte.",
+    before: { ts: `const roles = interaction.targetMember.role_ids;`, python: `roles = interaction.target_member["role_ids"]` },
+    after: { ts: `const roles = interaction.targetMember?.role_ids ?? [];`, python: `roles = interaction.target_member["role_ids"] if interaction.target_member else []` },
+  },
+  {
+    title: "Un menu contextuel mal décrit est refusé tout de suite",
+    detail: "ContextMenuCommandBuilder vérifie maintenant sa commande dans toJSON (to_dict), comme SlashCommandBuilder : l'erreur BuilderError arrive avant l'envoi, sans attendre le refus du serveur.",
+    before: { ts: ``, python: `` },
+    after: { ts: ``, python: `` },
+  },
+];
+
 export const SDK_FEATURES: readonly DocRow[] = [
   { name: "Débit REST", detail: "20 requêtes par 10 secondes et par robot, tenues d'avance par une fenêtre glissante ; un 429 met toutes les requêtes en pause le temps annoncé (retry_after ou Retry-After), puis réessaie. Une réponse d'interaction passe en priorité." },
   { name: "Erreurs", detail: "Une exception typée par refus (ForbiddenError, NotFoundError, DmBlockedError, OverwriteRoleAboveError, EphemeralFilesError…, toutes filles de RcordApiError) avec statut, code rcord, nom du code et explication ; InteractionExpiredError avant tout envoi hors délai ; RcordNetworkError (coupure ou délai dépassé, 15 s par défaut) ; lectures, PUT, PATCH et DELETE réessayés sur 502, 503, 504 et coupure, jamais un POST." },
@@ -695,6 +765,8 @@ export const SDK_FEATURES: readonly DocRow[] = [
   { name: "Transport", detail: "Le jeton ne part qu'en https:// et wss://, ou vers la boucle locale (localhost, 127.0.0.0/8, [::1]) ; une adresse http:// vers une autre machine est refusée à la construction du client, sauf allowInsecure / allow_insecure explicite. Aucune redirection suivie, jeton de webhook masqué dans les erreurs, identifiants et segments . ou .. refusés avant l'envoi." },
   { name: "Cache", detail: "Guildes, salons, rôles et membres en LRU bornés, tenus par les événements du gateway, vidés à chaque READY, relus en REST s'ils manquent ; désactivable (cache: false)." },
   { name: "Cogs et routeur", detail: "Commandes slash et sous-commandes, menus contextuels USER et MESSAGE (5 de chaque par portée), autocomplétion, boutons et menus par préfixe de custom_id (le plus long gagne), modales, événements, délais par membre, réponse différée automatique (autoDefer) et message d'erreur éphémère automatique." },
+  { name: "Applications personnelles", detail: "Une commande user_install arrive avec integration_type, context, locale, l'identité publique de la personne, les identifiants du salon et du serveur, ses options, et le texte du message visé par un clic droit. Ni historique, ni membres, ni nom de salon ou de serveur, ni rôles, ni permissions. Le jeton sert à répondre, modifier et suivre (5 fois) ; il meurt si la personne part, perd le salon ou retire l'application." },
+  { name: "OAuth 2.0", detail: "OAuthClient construit l'adresse d'accord (state et PKCE S256), échange le code, renouvelle et révoque ; plain est refusé, l'adresse de l'instance doit être en https:// (ou locale), et le secret n'apparaît ni dans les erreurs ni dans l'affichage de l'objet." },
   { name: "Voix", detail: "Une connexion par serveur, fermée seule quand le robot quitte le serveur ; paquets Opus de 20 ms cadencés à 50 par seconde, mis en pause pendant une reconnexion ; démultiplexeur Ogg Opus intégré, pont ffmpeg facultatif (fichier ou PCM) ; suivi d'un déplacement, arrêt sur refus définitif (40087, 40088, 40032, 40035) ; stop interrompt aussi une source bloquée." },
 ];
 
@@ -729,13 +801,14 @@ export const REST_ROUTES: readonly DocRoute[] = [
   { method: "GET", path: "/channels/{id}/permissions · /channels/{id}/overwrites · /guilds/{id}/overwrites", who: "Robot", summary: "Permissions effectives du robot et réglages des salons ; POST /channels/{id}/sync-permissions réaligne sur la catégorie." },
   { method: "GET · PATCH", path: "/channels/{id}/threads · /threads/{id}", who: "Robot", summary: "Lister, lire, renommer ou archiver un fil." },
   { method: "GET · DELETE", path: "/channels/{id}/messages/{message_id}/reactions", who: "Robot", summary: "Qui a réagi, par emoji et par sorte (burst : true pour les Super Réactions, aussi lisible en ?burst=true sur …/reactions/{emoji}) ; tout effacer (MANAGE_MESSAGES). GET /channels/{id}/pins liste les épingles." },
-  { method: "GET · PUT", path: "/applications/{id}/commands[?guild_id=]", who: "Robot", summary: "Commandes slash (type 1, 50 au plus) et menus contextuels USER (2) et MESSAGE (3), 5 de chaque par portée ; default_member_permissions." },
-  { method: "POST", path: "/interactions/{id}/{token}/callback", who: "Aucune", summary: "Réponse à une interaction dans les 5 secondes (3 pour un menu contextuel), une seule fois ; multipart/form-data (payload_json, files[n]) pour joindre des fichiers, jamais à une réponse éphémère (40111)." },
+  { method: "GET · PUT", path: "/applications/{id}/commands[?guild_id=]", who: "Robot", summary: "Commandes slash (type 1, 50 au plus) et menus contextuels USER (2) et MESSAGE (3), 5 de chaque par portée ; default_member_permissions, integration_types (guild_install, user_install) et contexts (guild, private_channel)." },
+  { method: "GET · POST · DELETE", path: "/users/@me/applications[/{id}]", who: "Personne", summary: "Applications installées pour soi : 50 au plus. Un robot n'y a pas accès ; il ne sait ni qui l'a installé, ni combien de personnes." },
+  { method: "POST", path: "/interactions/{id}/{token}/callback", who: "Aucune", summary: "Réponse à une interaction dans les 5 secondes (3 pour un menu contextuel), une seule fois ; multipart/form-data (payload_json, files[n]) pour joindre des fichiers, jamais à une réponse éphémère (40111). Commande personnelle : la réponse publique suit les droits de la personne ; 40196 si elle est refusée, sans la raison." },
   { method: "PATCH · DELETE", path: "/interactions/{id}/{token}/messages/@original", who: "Aucune", summary: "Compléter ou supprimer la réponse (« réfléchit… » compris), pendant 15 minutes." },
-  { method: "POST", path: "/interactions/{id}/{token}/followups", who: "Aucune", summary: "Messages de suivi publics ou éphémères, 10 au plus." },
+  { method: "POST", path: "/interactions/{id}/{token}/followups", who: "Aucune", summary: "Messages de suivi publics ou éphémères, 10 au plus ; 5 pour une commande personnelle." },
   { method: "PATCH", path: "/applications/{id}/activity", who: "Personne", summary: "Déclarer l'activité embarquée de l'application { entry_url, description, max_players, enabled } : HTTPS strict sur un nom public, sans port, identifiants ni fragment (40119) ; l'administrateur de l'instance approuve l'adresse exacte." },
   { method: "POST", path: "/activities/codes/exchange", who: "Robot", summary: "Échanger le code remis par authorize() du SDK rcord-embedded-app { code } contre l'identité vérifiée du participant (60 secondes, usage unique, lié à l'application ; 40121 sinon)." },
-  { method: "POST", path: "/oauth2/token", who: "Application", summary: "« Se connecter avec rcord » : échanger un code (60 secondes, une fois) ou un jeton de rafraîchissement (une fois, 30 jours) contre { access_token, refresh_token, scope } ; formulaire seulement, secret en Basic ou dans le corps, code_verifier obligatoire sans secret. Relire scope : la personne a pu refuser un droit." },
+  { method: "POST", path: "/oauth2/token", who: "Application", summary: "« Se connecter avec rcord » : échanger un code (60 secondes, une fois) ou un jeton de rafraîchissement (une fois, 30 jours) contre { access_token, refresh_token, scope } ; formulaire seulement, secret en Basic ou dans le corps, code_verifier obligatoire sans secret. Relire scope : la personne a pu refuser un droit. Le code arrive par une redirection vers votre adresse : une page qui ouvre l'accord dans une petite fenêtre ne reçoit rien par window.opener." },
   { method: "POST", path: "/oauth2/token/revoke", who: "Application", summary: "Fermer la connexion d'un jeton OAuth { token } ; 200 même s'il est inconnu." },
   { method: "GET", path: "/oauth2/users/@me", who: "Jeton OAuth", summary: "identify : identifiant, noms, avatar, bannière ; email et verified si la personne l'a accepté et que son adresse est vérifiée." },
   { method: "GET", path: "/oauth2/users/@me/guilds · …/guilds/{id}/member", who: "Jeton OAuth", summary: "guilds et guilds.members.read : les serveurs de la personne, puis son pseudo et ses rôles dans l'un d'eux. Aucun autre chemin n'accepte un jeton OAuth (403)." },

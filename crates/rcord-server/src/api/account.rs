@@ -142,6 +142,7 @@ pub async fn delete_account(
     )?;
     confirm_fresh(&state, &user, &body.password).await?;
     let owned = applications::list_for_owner(&state.db.pool, user.id).await?;
+    let clients = super::personal_apps::clients_of(&state, user.id).await?;
     let waited = admission::waited_on(&state.db.pool, user.id).await?;
     let tombstone = format!("deleted:{}", user.id);
     let outcome = Change::of(&state, Mark::Person(user.id))
@@ -170,6 +171,7 @@ pub async fn delete_account(
     state.activity_apps.forget_user(user.id);
     announce_revocation(&state, user.id, Cut::Everything);
     state.events.close_links();
+    super::personal_apps::clients_left(&state, &clients);
     super::applications::remove_owned(&state, &owned).await;
     if let Some(anonymous) = users::find_by_id(&state.db.pool, user.id).await? {
         let payload = GatewayEvent::payload(&anonymous);

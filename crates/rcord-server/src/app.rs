@@ -379,6 +379,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::full_profile::routes())
         .merge(api::connections::routes())
         .merge(api::dms::routes())
+        .merge(api::personal_apps::routes())
         .merge(api::reactions::routes())
         .merge(api::read_states::routes())
         .merge(api::roles::routes())

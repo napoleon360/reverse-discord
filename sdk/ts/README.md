@@ -1,6 +1,6 @@
 # rcord-bot (TypeScript)
 
-SDK officiel pour écrire un robot rcord en TypeScript ou JavaScript, typé strictement et **sans aucune dépendance d'exécution** : `fetch` et `WebSocket` natifs. Il couvre toute l'API des robots (J31, J32, J45, J50a) : REST complet avec erreurs typées, gateway robuste, commandes slash et sous-commandes, menus contextuels `USER` et `MESSAGE`, boutons, menus, modales, réponses différées (automatiques si besoin) et suivis, fichiers et `attachment://`, messages privés, surcharges de salon, exclusions et journal d'audit paginé, cache local borné, routeur d'interactions et cogs, voix sur plusieurs serveurs (paquets Opus de 20 ms, fichiers Ogg Opus, pont ffmpeg facultatif). Version 0.3.0 : nouveautés et migration depuis la 0.2 dans [CHANGELOG.md](CHANGELOG.md).
+SDK officiel pour écrire un robot rcord en TypeScript ou JavaScript, typé strictement et **sans aucune dépendance d'exécution** : `fetch` et `WebSocket` natifs. Il couvre toute l'API des robots (J31, J32, J45, J50a) : REST complet avec erreurs typées, gateway robuste, commandes slash et sous-commandes, menus contextuels `USER` et `MESSAGE`, boutons, menus, modales, réponses différées (automatiques si besoin) et suivis, fichiers et `attachment://`, messages privés, surcharges de salon, exclusions et journal d'audit paginé, cache local borné, routeur d'interactions et cogs, voix sur plusieurs serveurs (paquets Opus de 20 ms, fichiers Ogg Opus, pont ffmpeg facultatif). Version 0.4.0 : nouveautés et migration depuis la 0.3 dans [CHANGELOG.md](CHANGELOG.md).
 
 ## Environnement
 
@@ -91,6 +91,21 @@ await bot.start();
 - Échéances : `deadlineMs` vaut 3 000 pour un menu, 5 000 pour une commande slash ; `autoDefer` (option d'une commande, ou `interaction.autoDefer({ ephemeral, marginMs })`) diffère la réponse une seconde avant l'échéance, et `reply`, `replyEphemeral` ou `respond` complètent ensuite le message « réfléchit… ». Passé le délai, `InteractionExpiredError` (`phase: "response"`) est levée avant tout envoi ; les suivis et modifications passent par le jeton, valable 15 minutes (`phase: "token"`, `tokenExpiresAt`). Une horloge se règle par `clock` dans les options du robot.
 - Fichiers : `files` sur `reply`, `update`, `followUp`, `editReply`, `editFollowUp`, `bot.sendMessage` et `bot.editMessage` (chemin, `Uint8Array`, `Blob`, flux, `{ source, name, description, spoiler }` ou `AttachmentBuilder`) ; `attachments` (identifiants à garder) lors d'une modification. Une réponse éphémère refuse les fichiers : `EphemeralFilesError` avant l'envoi.
 
+## Applications personnelles
+
+`setIntegrationTypes("guild_install", "user_install")` dit qui installe la commande, `setContexts("guild", "private_channel")` où elle sert. L'application propose aussi l'installation par une personne dans le portail des développeurs, « Installations possibles ». La personne l'installe pour elle et s'en sert partout où elle écrit, sauf dans une conversation secrète.
+
+Le robot n'entre nulle part : il reçoit la commande, et seulement elle. `interaction.isPersonal` vaut alors vrai, `inPrivateChannel` dit si elle vient d'une conversation privée, `guildId` vaut `""` dans ce cas. Pas d'historique, de membres, de noms de salon ou de serveur, de rôles ni de permissions. La réponse publique suit les droits de la personne et porte « Utilisé par » et son nom ; sans « Utiliser des applications externes » dans le salon, elle n'est visible que par elle, et le reçu ne le dit pas. Cinq messages de suivi au plus. `ErrorCodes.PERSONAL_ANSWER_REFUSED` : la réponse n'est pas partie ; la personne sait pourquoi, l'application non.
+
+## OAuth 2.0
+
+`OAuthClient` sert à un site, côté serveur : `start({ scopes })` rend `url`, `state` et `codeVerifier` à garder dans la session de la personne ; `readCallback(adresse, state)` vérifie le retour et rend le code ; `exchangeCode(code, codeVerifier)`, `refresh(jeton)` et `revoke(jeton)` font le reste, `user`, `guilds` et `member` lisent ce que la personne a accepté. `authorizeUrl({ scopes: ["applications.commands"] })` propose d'installer l'application pour soi.
+
+- PKCE en S256 seulement ; une application publique (sans secret) ne peut pas s'en passer.
+- Le secret ne sort ni dans une erreur, ni par `JSON.stringify`, ni par `util.inspect`. Ne le mettez jamais dans une page.
+- Un jeton de rafraîchissement sert une fois : gardez celui que `refresh` vient de rendre.
+- Une page qui ouvre l'accord dans une petite fenêtre ne reçoit rien par `window.opener` : utilisez une redirection ordinaire.
+
 ## API REST typée
 
 `bot.api` (`RcordApi`) expose chaque route ouverte aux robots, typée de bout en bout ; `BOT_ROUTES` en donne la liste (68 routes) : messages, réactions, épingles, fils, salons et réglages (`setPermissions`, `deletePermissions`, `setOverwrite`, `syncPermissions`), messages privés (`openDm`, `sendDmMessage`), rôles, membres, modération (`kick`, `ban`, `timeout`, `editMember`, `setNickname`, `moderateVoice`), journal d'audit, webhooks (y compris `executeWebhook`), invitations, commandes. Chaque action accepte `{ reason }`, envoyée dans `X-Audit-Log-Reason` (512 caractères au plus).
@@ -131,8 +146,8 @@ connection.disconnect();
 ```bash
 npm run check   # tsc --strict sur src, examples et tests
 npm run build   # paquet dist sans types Node
-npm test        # tests unitaires (dont tests/j50b.test.ts)
-npm run test:live   # vrais rcord-server et rcord-voice (cargo build -p rcord-server -p rcord-voice) : live.test.ts et j50b.live.test.ts
+npm test        # tests unitaires (dont tests/j50b.test.ts et tests/j66b.test.ts)
+npm run test:live   # vrais rcord-server et rcord-voice (cargo build -p rcord-server -p rcord-voice) : live.test.ts, j50b.live.test.ts et j66b.live.test.ts
 ```
 
 `RCORD_LIVE_ONLY="community"` ne lance que les sous-tests dont le nom correspond ; `RCORD_SERVER_BIN`, `RCORD_VOICE_BIN` et `RCORD_PYTHON` choisissent les exécutables.
