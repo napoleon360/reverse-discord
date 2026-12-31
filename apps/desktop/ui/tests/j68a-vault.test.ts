@@ -153,9 +153,11 @@ for (let steps = 0; steps <= refreshed.power.spent; steps += 1) {
   });
 }
 
-test("the only cut that asks to sign in again falls between the answer of the server and the vault, as it did with the page", () => {
-  assert.equal(refreshed.power.trace.filter((step) => step === "present").length, 1);
-  assert.equal(refreshed.power.trace.at(refreshed.power.trace.indexOf("present") + 1), "store");
+test("the only cut that asks to sign in again falls between the answer of the server and the first note, as it did with the page", () => {
+  const { trace } = refreshed.power;
+  const answered = trace.indexOf("present");
+  assert.equal(trace.filter((step) => step === "present").length, 1);
+  assert.deepEqual(trace.slice(answered + 1, answered + 3), [`note ${RECORD_KEY}`, "store"]);
 });
 
 test("a vault that already moved on is never set back by an older page", async () => {
@@ -652,4 +654,94 @@ test("an old copy of an account noted as moved never replaces a silent vault, ho
   await pause(1);
   assert.notEqual(typeof (await renew(vault, place, ACTIVE)), "string");
   await everyoneIsStillSignedIn(place, "old copy never presented");
+});
+
+function closedNow({ disk, coffer, server }: World): World {
+  const later: World = { disk: new Disk(), coffer: new Coffer(), server };
+  later.disk.entries = new Map(disk.entries);
+  coffer.entries.forEach((copy, name) => later.coffer.entries.set(name, copy));
+  return later;
+}
+
+test("a window closed while the vault holds back a renewal finds its session again", async () => {
+  for (const open of [true, false]) {
+    const place = await moved();
+    const vault = quick(place, undefined, { ...QUICK, answer: 200 });
+    const first = (await renew(vault, place, ACTIVE)) as Granted;
+    place.coffer.hung = true;
+    if (!open) {
+      await vault.renew<Granted>(ACTIVE.server, ACTIVE.id, null, async () => "unavailable").catch(() => undefined);
+    }
+    let answered: Granted | null = null;
+    const flight = vault.renew<Granted>(ACTIVE.server, ACTIVE.id, first.refresh_token, async (token) => {
+      answered = place.server.present(ACTIVE, token) as Granted;
+      return answered;
+    });
+    await pause(5);
+    assert.ok(tokensOnThePage(place).includes((answered as Granted | null)?.refresh_token ?? "nothing"), `open ${open}`);
+    const later = closedNow(place);
+    await flight;
+    place.coffer.wake();
+    await everyoneIsStillSignedIn(later, `closed, open ${open}`);
+    assert.deepEqual(tokensOnThePage(later), []);
+  }
+});
+
+test("a session that never reached the vault finds its renewal in the page, whatever the page does next", async () => {
+  const cases = [ACTIVE, SEATS[1]].flatMap((seat) => [true, false].map((waiting) => ({ seat, waiting })));
+  for (const { seat, waiting } of cases) {
+    const place = world();
+    place.coffer.hung = true;
+    const vault = quick(place, undefined, { ...QUICK, answer: 200 });
+    const saved = JSON.parse(place.disk.entries.get("rcord.accounts") ?? "[]") as { refresh: string }[];
+    const old = seat === ACTIVE ? place.disk.entries.get("rcord.refresh") : saved[1].refresh;
+    const flight = vault.renew<Granted>(seat.server, seat.id, old ?? null, async (token) => place.server.present(seat, token));
+    await (waiting ? pause(5) : flight);
+    const later = closedNow(place);
+    assert.equal(later.disk.entries.has(RECORD_KEY), false);
+    await everyoneIsStillSignedIn(later, `never moved ${nameOf(seat)}, still waiting ${waiting}`);
+    place.coffer.wake();
+    await flight;
+  }
+});
+
+async function oneAnswer(coffer: Coffer): Promise<void> {
+  const { calls } = coffer;
+  coffer.wake();
+  coffer.hung = true;
+  for (let wait = 0; wait < 4 && coffer.calls === calls; wait += 1) {
+    await pause(1);
+  }
+}
+
+test("a renewal that falls while the vault takes an older copy never loses the newer one, wherever the window closes", async () => {
+  const cases = [true, false].flatMap((known) => [1, 2, 3].flatMap((before) => [0, 1, 2, 3, null].map((after) => ({ known, before, after }))));
+  for (const { known, before, after } of cases) {
+    const place = known ? await moved() : world();
+    const times = { ...QUICK, answer: 1_000 };
+    let latest = place.disk.entries.get("rcord.refresh") ?? "";
+    if (known) {
+      place.coffer.full = true;
+      latest = ((await renew(quick(place, undefined, times), place, ACTIVE)) as Granted).refresh_token;
+      place.coffer.full = false;
+    }
+    place.coffer.hung = true;
+    const vault = quick(place, undefined, times);
+    const opening = vault.ready();
+    await pause(1);
+    for (let answer = 1; answer < before; answer += 1) {
+      await oneAnswer(place.coffer);
+    }
+    const flight = vault.renew<Granted>(ACTIVE.server, ACTIVE.id, latest, async (token) => place.server.present(ACTIVE, token));
+    await pause(1);
+    for (let answer = 0; answer < (after ?? 0); answer += 1) {
+      await oneAnswer(place.coffer);
+    }
+    const early = closedNow(place);
+    place.coffer.wake();
+    await Promise.all([opening, flight]);
+    const later = after === null ? place : early;
+    await everyoneIsStillSignedIn(later, `known ${known}, renewed after ${before}, closed after ${after}`);
+    assert.deepEqual(tokensOnThePage(later), []);
+  }
 });

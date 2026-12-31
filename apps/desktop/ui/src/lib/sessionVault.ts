@@ -80,6 +80,10 @@ export function readHeld(raw: string | null): Held {
   return held;
 }
 
+function nextTurn({ turns, copies }: Held, key: string): number {
+  return Math.max((turns[key] ?? 0) + 1, (copies[key]?.turn ?? 0) + 1, Date.now());
+}
+
 function wholeList(raw: string | null): boolean {
   try {
     const parsed: unknown = JSON.parse(raw ?? "[]");
@@ -154,6 +158,7 @@ export class SessionVault {
         this.spent.add(token);
       }
       if (typeof answer !== "string") {
+        this.secure(server, id, answer.user?.id ?? id, answer.refresh_token ?? null, pass);
         await this.ready();
         await this.keep(server, answer.user?.id ?? id, answer.refresh_token ?? null, pass);
       }
@@ -377,6 +382,31 @@ export class SessionVault {
     }
   }
 
+  private secure(server: string, asked: string | null, id: string | null, token: string | null, pass: number | null): void {
+    if (id === null || token === null || (pass !== null && pass !== this.pass(server, id))) {
+      return;
+    }
+    if (this.knows(server, id)) {
+      const key = keyOf(server, id);
+      this.edit((held) => {
+        held.copies[key] = { turn: nextTurn(held, key), token };
+      });
+      return;
+    }
+    const saved = readVault(this.recall(VAULT_KEY));
+    try {
+      if (saved.some((entry) => entry.server === server && entry.id === id)) {
+        const renewed = saved.map((entry) => (entry.server === server && entry.id === id ? { ...entry, refresh: token } : entry));
+        this.shelf.setItem(VAULT_KEY, JSON.stringify(renewed));
+      }
+      if (asked === null || this.isActive(server, id)) {
+        this.shelf.setItem(REFRESH_KEY, token);
+      }
+    } catch {
+      return;
+    }
+  }
+
   private accounts(): Account[] {
     const active = this.active();
     const others = readVault(this.recall(VAULT_KEY)).filter(({ server, id }) => !this.isActive(server, id));
@@ -440,7 +470,7 @@ export class SessionVault {
     const noted = this.edit((held) => {
       held.turns[key] = kept.turn;
     });
-    if (noted && kept.token === old) {
+    if (noted && kept.token === old && this.leftBehind(server, id) === old) {
       this.sweep(server, id);
     }
   }
@@ -451,7 +481,9 @@ export class SessionVault {
     this.edit((held) => {
       held.turns[key] = kept.turn;
       held.owed = held.owed.filter((other) => other !== key);
-      delete held.copies[key];
+      if (key in held.copies && held.copies[key].turn <= copy.turn) {
+        delete held.copies[key];
+      }
     });
     this.unkept.delete(key);
   }
@@ -507,8 +539,7 @@ export class SessionVault {
       const key = keyOf(server, id);
       const before = this.held();
       const known = key in before.turns || key in before.copies;
-      const after = Math.max(before.turns[key] ?? 0, before.copies[key]?.turn ?? 0);
-      let copy = { turn: Math.max(after + 1, Date.now()), token };
+      let copy = { turn: nextTurn(before, key), token };
       this.refusals.delete(key);
       if (this.open) {
         try {

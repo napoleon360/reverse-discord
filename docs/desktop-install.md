@@ -31,7 +31,7 @@ Chaque compte a sa propre entrée dans le Gestionnaire d’identification, nomm�
 
 **Ce que cela protège.** Une copie des fichiers de rcord ne suffit plus à prolonger vos sessions.
 
-**Ce que cela ne protège pas.** Un programme lancé sous votre compte Windows peut lire le coffre. Le jeton d’accès reste dans les données de rcord : une copie de ces fichiers ouvre donc la session jusqu’à ce qu’il expire. Après le passage au coffre, l’ancien fichier peut garder des traces du jeton sur le disque.
+**Ce que cela ne protège pas.** Un programme lancé sous votre compte Windows peut lire le coffre. Le jeton d’accès reste dans les données de rcord : une copie de ces fichiers ouvre donc la session jusqu’à ce qu’il expire. Après le passage au coffre, l’ancien fichier peut garder des traces du jeton sur le disque. À chaque renouvellement, rcord note d’abord le nouveau jeton dans ses données, au cas où il se fermerait avant la réponse du coffre, puis l’en efface dès que le coffre l’a confirmé. Cette copie peut laisser les mêmes traces.
 
 **Au premier démarrage après la mise à jour**, rcord écrit chaque session dans le coffre, la relit, la compare, puis efface l’ancienne copie. Vous restez connecté. Si le coffre refuse, est plein ou manque, l’ancienne copie reste en place et rcord marche comme avant : Paramètres, « Bureau », « Sessions de cet ordinateur » dit où sont vos sessions.
 
