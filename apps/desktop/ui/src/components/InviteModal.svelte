@@ -17,6 +17,7 @@
   } from "../lib/inviteOptions";
   import type { InviteSettings, InviteTarget } from "../lib/inviteOptions";
   import { inviteLink } from "../lib/invites";
+  import { shownKeys } from "../lib/modKeys";
   import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
@@ -286,7 +287,7 @@
         </div>
         <p class="ui-hint" role="status">
           {#if copyRefused}
-            Copie refusée par le navigateur : le lien est sélectionné, utilisez Ctrl+C.
+            Copie refusée par le navigateur : le lien est sélectionné, utilisez {shownKeys("Ctrl+C")}.
           {:else if issued !== null}
             {inviteNotice(issued.settings)}
           {/if}

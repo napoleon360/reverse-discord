@@ -1,4 +1,4 @@
-use serde::Serialize;
+use crate::desktop::capture::{CaptureReport, Stage};
 use std::time::{Duration, Instant};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
@@ -8,13 +8,6 @@ use windows::Win32::System::Threading::{
 };
 
 pub const LONGEST_WAIT: Duration = Duration::from_millis(50);
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
-pub struct Stage {
-    pub count: u64,
-    pub mean_ms: f64,
-    pub max_ms: f64,
-}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Meter {
@@ -57,24 +50,6 @@ pub struct Meters {
     pub convert: Meter,
     pub send: Meter,
     pub interval: Meter,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct CaptureReport {
-    pub backend: &'static str,
-    pub width: u32,
-    pub height: u32,
-    pub fps: u32,
-    pub elapsed_ms: u64,
-    pub fresh: u64,
-    pub repeated: u64,
-    pub sent: u64,
-    pub superseded: u64,
-    pub sent_fps: f64,
-    pub acquire: Stage,
-    pub convert: Stage,
-    pub send: Stage,
-    pub interval: Stage,
 }
 
 impl Meters {

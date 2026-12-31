@@ -4,7 +4,6 @@ use super::detect::{
     MediaSeen, RawMedia, RegisteredGame, WatcherConfig, REGISTERED_GAMES_MAX,
 };
 use super::session::{GameSession, SessionPhase, SessionSignal};
-use super::system::{process_names, running_apps, Apartment, MediaReader};
 use rcord_proto::presence::{validated_activities, ActivityKind};
 
 const NOW: i64 = 1_800_000_000_000;
@@ -374,40 +373,4 @@ fn progress_drift_is_not_a_change_but_a_seek_or_a_new_track_is() {
         &ActivityReport::default(),
         &ActivityReport::default()
     ));
-}
-
-#[test]
-fn the_process_snapshot_and_window_list_run_without_opening_games() {
-    let own = std::env::current_exe()
-        .ok()
-        .and_then(|path| {
-            path.file_name()
-                .map(|name| name.to_string_lossy().to_lowercase())
-        })
-        .unwrap_or_default();
-    assert!(process_names()
-        .iter()
-        .any(|name| name.to_lowercase() == own));
-    for app in running_apps() {
-        assert!(app.executable.ends_with(".exe"), "{app:?}");
-        assert!(!app.name.trim().is_empty());
-        assert!(app.executable != "explorer.exe");
-    }
-}
-
-#[test]
-fn the_system_media_session_manager_answers_on_a_worker_thread() {
-    let outcome = std::thread::spawn(|| {
-        let _apartment = Apartment::enter();
-        let mut reader = MediaReader::new();
-        let first = reader.read(MediaFilter::All).map(|media| media.is_some());
-        let again = reader
-            .read(MediaFilter::Spotify)
-            .map(|media| media.is_some());
-        (first, again)
-    })
-    .join()
-    .expect("media thread");
-    assert!(outcome.0.is_ok(), "{:?}", outcome.0);
-    assert!(outcome.1.is_ok(), "{:?}", outcome.1);
 }

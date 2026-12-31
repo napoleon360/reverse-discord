@@ -39,6 +39,34 @@ jobs:
       - if: always()
         run: df -h /
 
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        name: System libraries of Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Empty interface, enough to compile
+        shell: bash
+        run: |
+          mkdir -p apps/desktop/ui/dist
+          touch apps/desktop/ui/dist/index.html apps/desktop/ui/dist/overlay.html
+      - run: cargo check -p rcord-desktop --features desktop-gui
+      - run: cargo clippy -p rcord-desktop --features desktop-gui --all-targets -- -D warnings
+
   sdk:
     runs-on: ubuntu-latest
     steps:

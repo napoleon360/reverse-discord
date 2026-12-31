@@ -204,6 +204,7 @@ pub fn media_app(source: &str) -> (String, &'static str) {
     (name, "music")
 }
 
+#[cfg(any(test, windows))]
 pub fn admits(filter: MediaFilter, source: &str) -> bool {
     match filter {
         MediaFilter::All => true,

@@ -1,5 +1,4 @@
-use super::detect::{clean_executable, MediaFilter, RawMedia};
-use serde::Serialize;
+use crate::desktop::activity::{admits, clean_executable, MediaFilter, RawMedia, RunningApp};
 use std::collections::{BTreeMap, HashMap};
 use windows::core::{BOOL, PWSTR};
 use windows::Media::Control::{
@@ -33,14 +32,6 @@ const SHELL_PROCESSES: [&str; 10] = [
     "msedgewebview2.exe",
     "rcord.exe",
 ];
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RunningApp {
-    pub name: String,
-    pub executable: String,
-    pub path: Option<String>,
-}
 
 fn entry_name(entry: &PROCESSENTRY32W) -> String {
     let length = entry
@@ -244,7 +235,7 @@ impl MediaReader {
             let Ok(raw) = raw_media(&session) else {
                 continue;
             };
-            if !super::detect::admits(filter, &raw.source) {
+            if !admits(filter, &raw.source) {
                 continue;
             }
             if raw.playing {
@@ -253,5 +244,46 @@ impl MediaReader {
             paused.get_or_insert(raw);
         }
         Ok(paused)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_process_snapshot_and_window_list_run_without_opening_games() {
+        let own = std::env::current_exe()
+            .ok()
+            .and_then(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().to_lowercase())
+            })
+            .unwrap_or_default();
+        assert!(process_names()
+            .iter()
+            .any(|name| name.to_lowercase() == own));
+        for app in running_apps() {
+            assert!(app.executable.ends_with(".exe"), "{app:?}");
+            assert!(!app.name.trim().is_empty());
+            assert!(app.executable != "explorer.exe");
+        }
+    }
+
+    #[test]
+    fn the_system_media_session_manager_answers_on_a_worker_thread() {
+        let outcome = std::thread::spawn(|| {
+            let _apartment = Apartment::enter();
+            let mut reader = MediaReader::new();
+            let first = reader.read(MediaFilter::All).map(|media| media.is_some());
+            let again = reader
+                .read(MediaFilter::Spotify)
+                .map(|media| media.is_some());
+            (first, again)
+        })
+        .join()
+        .expect("media thread");
+        assert!(outcome.0.is_ok(), "{:?}", outcome.0);
+        assert!(outcome.1.is_ok(), "{:?}", outcome.1);
     }
 }

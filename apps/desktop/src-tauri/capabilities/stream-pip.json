@@ -1,0 +1,6 @@
+{
+  "identifier": "stream-pip",
+  "description": "The picture-in-picture window is a blank page drawn by the rcord window and calls nothing itself.",
+  "windows": ["stream-pip"],
+  "permissions": []
+}

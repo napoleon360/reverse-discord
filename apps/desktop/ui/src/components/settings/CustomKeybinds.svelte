@@ -23,6 +23,7 @@
     setRecording,
     startKeybinds,
   } from "../../lib/keybindRuntime";
+  import { shownKeys } from "../../lib/modKeys";
   import { DESKTOP } from "../../lib/platform";
   import { keyLabel } from "../../lib/pushToTalk";
   import { BUILTIN_SOUNDS } from "../../lib/soundboard";
@@ -117,7 +118,7 @@
       : { id: target.id, action: "toggle-mute", combo, enabled: true, global: false };
     const problem = bindIssue(draft);
     if (problem !== null) {
-      issue = ISSUE_TEXTS[problem];
+      issue = shownKeys(ISSUE_TEXTS[problem]);
       return;
     }
     issue = null;
@@ -233,7 +234,7 @@
           {/if}
         </div>
         <span class="ui-kbd" data-testid="custom-keybind-value">
-          {active ? "Appuyez sur une combinaison ou un bouton…" : describeCombo(bind.combo, keyLabel)}
+          {active ? "Appuyez sur une combinaison ou un bouton…" : shownKeys(describeCombo(bind.combo, keyLabel))}
         </span>
         <button
           type="button"

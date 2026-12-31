@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { shownKeys } from "../lib/modKeys";
   import { inboxPanel, toggleInbox } from "../lib/panels";
   import { badgeLabel } from "../lib/signature";
   import { scheduledMessages } from "../lib/scheduledState";
@@ -11,7 +12,7 @@
 <button
   type="button"
   class="icon-button header-button inbox-button"
-  title="Boîte de réception (Ctrl + I)"
+  title={`Boîte de réception (${shownKeys("Ctrl + I")})`}
   aria-label={count > 0 ? `Boîte de réception, ${count} éléments` : "Boîte de réception"}
   aria-pressed={$inboxPanel !== null}
   aria-keyshortcuts="Control+I"

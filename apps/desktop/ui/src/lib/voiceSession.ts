@@ -4,7 +4,9 @@ import type { Id } from "./api";
 import { STANDARD_VAD_THRESHOLD, gainOf } from "./audioPrefs";
 import { callSealed, sealRunning } from "./callSeal";
 import { EFFECT_LOST, EFFECT_REFUSED, cameraRefusal } from "./cameraStatus";
+import { engineCaps } from "./engineCaps";
 import type { MediaCipher } from "./mediaCipher";
+import { tellNoCalls } from "./noCalls";
 import { STREAM, grants } from "./permissions";
 import type { RelaySession } from "./relay/session";
 import { forgetRoom, knownSealed, noteEntered } from "./sealMemory";
@@ -122,6 +124,10 @@ export function sealExpected(channelId: Id, restoring: boolean): boolean {
 
 export async function mayEnter(channelId: Id): Promise<boolean> {
   accepted = null;
+  if (!engineCaps().peerConnection) {
+    tellNoCalls(get(app).baseUrl);
+    return false;
+  }
   if (callSealed(get(app), channelId) || !remembered(channelId)) {
     return true;
   }

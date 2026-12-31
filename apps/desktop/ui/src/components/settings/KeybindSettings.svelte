@@ -13,6 +13,7 @@
   import { comboFromEvent, comboLabel } from "../../lib/keyCombos";
   import { GLOBAL_LABELS, LOCAL_LABELS, conflicts, withBinding } from "../../lib/keybindEdit";
   import type { GlobalAction, LocalAction } from "../../lib/keybinds";
+  import { shownKeys } from "../../lib/modKeys";
   import { DESKTOP } from "../../lib/platform";
   import { keyLabel } from "../../lib/pushToTalk";
   import { app } from "../../lib/store";
@@ -22,9 +23,9 @@
   type Target = { scope: Scope; action: LocalAction | GlobalAction };
 
   const ISSUES: Readonly<Record<string, string>> = {
-    "modifier-only": "Ajoutez une touche à Ctrl, Alt ou Maj.",
-    reserved: "Cette combinaison est réservée (Échap, Tab, Entrée, Espace ou le mode sans échec Ctrl+Maj+F12).",
-    "needs-modifier": "Utilisez Ctrl, Alt ou Win avec cette touche, ou une touche F1 à F24.",
+    "modifier-only": shownKeys("Ajoutez une touche à Ctrl, Alt ou Maj."),
+    reserved: shownKeys("Cette combinaison est réservée (Échap, Tab, Entrée, Espace ou le mode sans échec Ctrl+Maj+F12)."),
+    "needs-modifier": shownKeys("Utilisez Ctrl, Alt ou Win avec cette touche, ou une touche F1 à F24."),
   };
 
   let recording = $state<Target | null>(null);

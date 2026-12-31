@@ -2,6 +2,7 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import { trapDepth } from "../../lib/a11y";
   import { SKETCH_BACKGROUNDS, SKETCH_FLUSH_MS, SketchInk, chunkStroke, packOps } from "../../lib/games/partyView";
+  import { shownKeys } from "../../lib/modKeys";
   import { BOARD_COLORS, BOARD_HEIGHT, BOARD_WIDTH, POINTS_PER_STROKE, clampPoint, nextItemId, paintOp } from "../../lib/whiteboardModel";
   import type { Point, StrokeOp } from "../../lib/whiteboardModel";
   import Icon from "../Icon.svelte";
@@ -379,8 +380,8 @@
         <button
           type="button"
           class="icon-button"
-          title="Annuler (Ctrl+Z)"
-          aria-label="Annuler (Ctrl+Z)"
+          title={`Annuler (${shownKeys("Ctrl+Z")})`}
+          aria-label={`Annuler (${shownKeys("Ctrl+Z")})`}
           disabled={done.length === 0}
           data-testid="sketch-undo"
           onclick={undo}
@@ -390,8 +391,8 @@
         <button
           type="button"
           class="icon-button"
-          title="Rétablir (Ctrl+Maj+Z)"
-          aria-label="Rétablir (Ctrl+Maj+Z)"
+          title={`Rétablir (${shownKeys("Ctrl+Maj+Z")})`}
+          aria-label={`Rétablir (${shownKeys("Ctrl+Maj+Z")})`}
           disabled={undone.length === 0}
           data-testid="sketch-redo"
           onclick={redo}

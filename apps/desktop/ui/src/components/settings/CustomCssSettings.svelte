@@ -18,6 +18,7 @@
     totalBytes,
   } from "../../lib/customTheme";
   import type { CssIssue, Density, GuidedTheme, UserTheme } from "../../lib/customTheme";
+  import { shownKeys } from "../../lib/modKeys";
   import { NOTICE_AFTER } from "../../lib/mods/guardLoop";
   import { effectText, nextText, troubleText } from "../../lib/mods/guardNotice";
   import { checkBeforeImport, checkMods, guardView, holdNotice, watchMods } from "../../lib/mods/guardWatch";
@@ -470,7 +471,7 @@
           messages. Votre personnalisation est en pause tant qu'un écran sensible est affiché : saisie d'un mot de passe
           ou d'un code (connexion, « Mon compte », Panneau Admin), secret montré à l'écran (conversation secrète, clés,
           codes, jeton d'un robot), décision à prendre (accord donné à un mod, lien masqué à ouvrir, robot à ajouter, identité
-          demandée par une activité). En cas d'écran illisible : Ctrl+Maj+F12, le bouton « Mode sans
+          demandée par une activité). En cas d'écran illisible : {shownKeys("Ctrl+Maj+F12")}, le bouton « Mode sans
           échec » en bas à gauche ou l'adresse ?safemode=1.
         {/if}
       </span>

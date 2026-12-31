@@ -24,7 +24,7 @@ import {
 import type { DiagnosticsInput, NativeBinding, NativeRoute } from "./natives";
 import { SAFE_MODE_KEY } from "./cssBoot";
 import { commandOf } from "./plugins/bridge";
-import { DESKTOP } from "./platform";
+import { DESKTOP, SYSTEM, SYSTEM_LABELS } from "./platform";
 import { app, setPresenceStatus } from "./store";
 import { gatewayLatency, richOf } from "./sharedActions";
 import { instanceStatus } from "./systemApi";
@@ -193,6 +193,7 @@ export async function openDiagnostics(privateConversation: boolean): Promise<voi
     serverUptimeSecs: status?.uptime_secs ?? null,
     userAgent: navigator.userAgent,
     desktop: DESKTOP,
+    system: SYSTEM_LABELS[SYSTEM],
     voiceTransport: transport,
     voiceMode: voice.connected ? (voice.muted ? "micro coupé" : "micro actif") : null,
     microphone: await microphoneState(),

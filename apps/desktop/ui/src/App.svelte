@@ -55,6 +55,7 @@
   } from "./lib/store";
   import { stageFocus, stageOffers, stageView, voiceAsking, voiceJoining } from "./lib/voiceDock";
   import { clipEditor } from "./lib/clipState";
+  import { shownKeys } from "./lib/modKeys";
   import { nativeDialog } from "./lib/nativeDialog";
   import { followOfficialBot, forgetOfficialBot } from "./lib/officialBot";
   import ChannelHeader from "./components/ChannelHeader.svelte";
@@ -647,7 +648,7 @@
       onfocus={() => (searchAssist = true)}
     />
     {#if query === ""}
-      <kbd class="shortcut" aria-hidden="true">Ctrl F</kbd>
+      <kbd class="shortcut" aria-hidden="true">{shownKeys("Ctrl F")}</kbd>
     {/if}
     <button
       type="submit"

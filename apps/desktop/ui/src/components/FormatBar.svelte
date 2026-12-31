@@ -3,7 +3,8 @@
   import { applyEdit, overLimitText } from "../lib/formatHost";
   import { draftContext } from "../lib/draftContext";
   import { caretPoint, placeBar } from "../lib/formatGeometry";
-  import { selectionOf, shortcutText } from "../lib/formatKeys";
+  import { selectionOf } from "../lib/formatKeys";
+  import { shownKeys } from "../lib/modKeys";
   import type { FieldKind, FormatTarget } from "../lib/formatKeys";
   import { BIO_MARKS, INLINE_MARKS, MARK_INFO, TITLE_MARKS, cleanLinkLabel, cleanLinkUrl, linkEdit, markActive, toggleMark } from "../lib/formatMarks";
   import type { MarkId } from "../lib/formatMarks";
@@ -34,7 +35,6 @@
     }
     return small ? { primary: NARROW_MARKS, extra: NARROW_MORE } : { primary: WIDE_MARKS, extra: WIDE_MORE };
   }
-  const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
   const NARROW = typeof matchMedia === "function" ? matchMedia("(max-width: 767px)") : null;
   const COARSE = typeof matchMedia === "function" ? matchMedia("(pointer: coarse)") : null;
   const ids = $props.id();
@@ -64,7 +64,7 @@
   const urlOk = $derived(cleanLinkUrl(linkUrl) !== null);
 
   function shortcut(keys: string | null): string {
-    return keys === null ? "" : ` (${shortcutText(keys, MAC)})`;
+    return keys === null ? "" : ` (${shownKeys(keys)})`;
   }
 
   function active(mark: MarkId): boolean {

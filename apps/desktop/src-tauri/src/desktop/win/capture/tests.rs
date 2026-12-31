@@ -478,6 +478,62 @@ fn the_newest_frame_supersedes_an_unsent_one_and_audio_stays_bounded() {
 }
 
 #[test]
+fn a_window_chosen_by_its_number_passes_the_filter_of_the_list() {
+    let own = 1;
+    assert_eq!(sources::refusal("7", &application(), false, own), None);
+    assert_eq!(
+        sources::refusal("7", &application(), true, own).as_deref(),
+        Some("rcord cannot share its own window")
+    );
+    let changes: [fn(&mut WindowFacts); 5] = [
+        |facts| facts.visible = false,
+        |facts| facts.cloaked = true,
+        |facts| facts.tool_window = true,
+        |facts| facts.owned = true,
+        |facts| facts.class_name = "Shell_TrayWnd".into(),
+    ];
+    for change in changes {
+        let mut facts = application();
+        change(&mut facts);
+        assert_eq!(
+            sources::refusal("7", &facts, false, own).as_deref(),
+            Some("window 7 cannot be shared"),
+            "{facts:?}"
+        );
+        assert_eq!(sources::refusal("7", &application(), false, own), None);
+    }
+    let mut minimized = application();
+    minimized.minimized = true;
+    assert_eq!(sources::refusal("7", &minimized, false, own), None);
+}
+
+#[test]
+fn the_real_windows_the_list_hides_are_refused_by_their_number() {
+    let offered: Vec<String> = sources::shareable_windows()
+        .into_iter()
+        .map(|(hwnd, _)| sources::window_id(hwnd))
+        .collect();
+    let mut refused = 0;
+    for hwnd in sources::top_level_windows() {
+        let id = sources::window_id(hwnd);
+        if offered.contains(&id) || shareable(&sources::facts_of(hwnd), sources::own_process()) {
+            continue;
+        }
+        if let Ok(source) = sources::resolve("window", &id) {
+            assert!(
+                shareable(&sources::facts_of(hwnd), sources::own_process()),
+                "{source:?}"
+            );
+            continue;
+        }
+        refused += 1;
+    }
+    assert!(refused > 0);
+    assert!(sources::resolve("window", "0").is_err());
+    assert!(sources::resolve("window", "abc").is_err());
+}
+
+#[test]
 fn the_window_filter_keeps_only_shareable_application_windows() {
     let own = 99;
     assert!(shareable(&application(), own));

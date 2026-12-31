@@ -6,6 +6,7 @@ import { MODERATION_PERMISSIONS, grantsAny } from "./permissions";
 import { BASE_URL_KEY, app, applyMemberProfile, arrangeChannels, count, describe, dropOverwrite, dropSession, forgetGuild, forgetRole, guildPermissions, isEveryoneRole, loadChannelPermissions, loadInstance, openChannel, openGuild, refreshChannelPermissions, remember, replaceGuild, run, setSoundboard, sortChannels, sortRoles, upsertChannel, upsertOverwrite } from "./store";
 import { AVATAR_MAX_BYTES, attempt } from "./lateActions";
 import { attemptImage } from "./deferredActions";
+import { releaseSession } from "./vaultGate";
 import type { AppState, Attempt, InviteOptions, RolePreviewState } from "./store";
 
 export function adoptRolePreview(preview: RolePreviewState | null): void {
@@ -36,13 +37,15 @@ export async function switchServer(serverUrl: string): Promise<string | null> {
   }
   const signedIn = get(app).user !== null;
   if (signedIn) {
+    const leaving = get(app).user?.id ?? null;
     await api.logout();
+    releaseSession(api.getBaseUrl(), leaving);
   }
   api.configure({ baseUrl: target });
   remember(BASE_URL_KEY, api.getBaseUrl());
   app.update((state) => ({ ...state, baseUrl: api.getBaseUrl(), instance: null }));
   if (signedIn) {
-    dropSession(null);
+    dropSession(null, true);
   }
   await loadInstance(api.getBaseUrl());
   return null;

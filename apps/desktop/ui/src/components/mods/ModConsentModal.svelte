@@ -4,6 +4,7 @@
   import type { SoundId } from "../../lib/audio/soundManifest";
   import { focusTrap } from "../../lib/a11y";
   import { formatBytes } from "../../lib/format";
+  import { shownKeys } from "../../lib/modKeys";
   import type { VerifiedMod } from "../../lib/mods/modFormat";
   import type { SoundAnalysis } from "../../lib/mods/soundPacks";
   import { unusualName } from "../../lib/plugins/permissions";
@@ -141,7 +142,7 @@
       <p class="ui-hint">
         Un mod change l'apparence ou les sons de rcord pour ce compte, sur cet appareil seulement. Il ne peut ni masquer ni recouvrir
         les zones protégées (connexion, sudo, passkeys, code QR, conversations secrètes). En cas de problème :
-        Ctrl+Maj+F12 ou l'adresse ?safemode=1.
+        {shownKeys("Ctrl+Maj+F12")} ou l'adresse ?safemode=1.
       </p>
       {#if error}
         <p class="ui-alert danger" role="alert" data-testid="mod-consent-error">{error}</p>

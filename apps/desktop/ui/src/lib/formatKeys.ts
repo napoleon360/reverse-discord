@@ -31,7 +31,3 @@ export function formatShortcut(press: FormatPress, kind: FieldKind): FormatShort
 export function literalPastePress(press: FormatPress): boolean {
   return press.ctrl && press.shift && !press.alt && (press.key.toLowerCase() === "v" || press.code === "KeyV");
 }
-
-export function shortcutText(keys: string, mac: boolean): string {
-  return mac ? keys.replace("Ctrl+", "⌘").replace("Maj+", "⇧") : keys;
-}

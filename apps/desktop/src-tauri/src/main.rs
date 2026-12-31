@@ -3,38 +3,48 @@
     windows_subsystem = "windows"
 )]
 
-#[cfg(any(test, all(windows, feature = "desktop-gui")))]
+#[cfg(test)]
+mod acl;
+#[cfg(test)]
+mod acl_tests;
+#[cfg(any(test, feature = "desktop-gui"))]
 mod agent;
-#[cfg(any(test, all(windows, feature = "desktop-gui")))]
+#[cfg(any(test, feature = "desktop-gui"))]
 mod attenuation;
 #[cfg(any(test, all(windows, feature = "desktop-gui")))]
+mod audio_codes;
+#[cfg(any(test, feature = "desktop-gui"))]
 mod audio_issue;
-#[cfg(not(all(windows, feature = "desktop-gui")))]
+#[cfg(not(feature = "desktop-gui"))]
 mod commands;
 #[cfg(test)]
 mod csp_tests;
-#[cfg(any(test, all(windows, feature = "desktop-gui")))]
+#[cfg(any(test, feature = "desktop-gui"))]
 mod deeplink;
-#[cfg(all(windows, feature = "desktop-gui"))]
+#[cfg(feature = "desktop-gui")]
 mod desktop;
-#[cfg(any(test, all(windows, feature = "desktop-gui")))]
+#[cfg(feature = "desktop-gui")]
+mod identity;
+#[cfg(any(test, feature = "desktop-gui"))]
 mod passkey_bridge;
+#[cfg(any(test, feature = "desktop-gui"))]
+mod vault;
 
-#[cfg(all(windows, feature = "desktop-gui"))]
+#[cfg(feature = "desktop-gui")]
 fn main() {
     desktop::run();
 }
 
-#[cfg(not(all(windows, feature = "desktop-gui")))]
+#[cfg(not(feature = "desktop-gui"))]
 const DEFAULT_URL: &str = "http://127.0.0.1:8080";
 
-#[cfg(not(all(windows, feature = "desktop-gui")))]
+#[cfg(not(feature = "desktop-gui"))]
 #[tokio::main]
 async fn main() {
     let mut args = std::env::args().skip(1);
     let Some(name) = args.next() else {
         println!("rcord-desktop: command-line bridge to the rcord REST API");
-        println!("the Windows desktop application is built with --features desktop-gui");
+        println!("the desktop application is built with --features desktop-gui");
         println!("usage: rcord-desktop <command> [json-args]");
         println!("commands: {}", commands::COMMAND_NAMES.join(", "));
         return;

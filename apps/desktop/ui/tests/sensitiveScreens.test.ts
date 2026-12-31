@@ -50,6 +50,7 @@ const COPIED: Record<string, string> = {
   "components/guild/GuildAccess.svelte": "the chosen address of a server, meant to be sent",
   "components/settings/AdvancedSettings.svelte": "a description of the device, without its account",
   "components/settings/DeveloperSettings.svelte": "public addresses and the user id",
+  "components/settings/EngineCapabilities.svelte": "yes or no for each function of the web engine, and its version",
   "lib/games/chessReviewView.ts": "the moves or the position of a game",
   "lib/menus.ts": "ids, links and the text of a message",
 };

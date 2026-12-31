@@ -1,7 +1,5 @@
+use super::platform;
 use tauri::Url;
-use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const APP_HOST: &str = "tauri.localhost";
 const EXTERNAL_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
@@ -18,17 +16,7 @@ pub fn open_external(url: &Url) {
     if !EXTERNAL_SCHEMES.contains(&url.scheme()) {
         return;
     }
-    let target = HSTRING::from(url.as_str());
-    unsafe {
-        let _ = ShellExecuteW(
-            None,
-            w!("open"),
-            &target,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        );
-    }
+    platform::shell().open(url);
 }
 
 pub fn navigation(url: &Url) -> bool {

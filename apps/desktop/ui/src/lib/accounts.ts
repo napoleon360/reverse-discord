@@ -16,6 +16,7 @@ import type { SavedAccount } from "./accountVault";
 import { forgetRooms } from "./sealMemory";
 import { forgetSecrets } from "./secretMemory";
 import { SESSION_CLOSED } from "./signOuts";
+import { releaseSession, sessionVault, vaultHolds } from "./vaultGate";
 import { ownerOf } from "./look";
 import { oweErasure } from "./lookDebt";
 import { activityLauncher, activityStage } from "./activityState";
@@ -56,7 +57,7 @@ function entryOf(user: User, refresh: string | null): SavedAccount {
     username: user.username,
     display_name: user.display_name,
     avatar_url: user.avatar_url,
-    refresh: api.SERVED_ORIGIN === null ? refresh : null,
+    refresh: api.SERVED_ORIGIN === null && !vaultHolds() ? refresh : null,
     saved_at: Date.now(),
   };
 }
@@ -111,16 +112,45 @@ async function rememberCurrent(): Promise<boolean> {
   return keep(entryOf(get(app).user ?? user, refresh));
 }
 
-async function renew(target: SavedAccount): Promise<Session> {
+function present(target: SavedAccount, refresh: string | null): Promise<Session> {
   const body: Record<string, string> = { user_id: target.id };
-  if (target.refresh !== null) {
-    body.refresh_token = target.refresh;
+  if (refresh !== null) {
+    body.refresh_token = refresh;
   }
   return api.request<Session>("POST", "/auth/refresh", body, false);
 }
 
+function refused(failure: unknown): boolean {
+  return failure instanceof api.ApiError && (failure.status === 401 || failure.status === 403);
+}
+
+async function renew(target: SavedAccount): Promise<Session> {
+  const opening = sessionVault();
+  if (opening === null) {
+    return present(target, target.refresh);
+  }
+  const vault = await opening;
+  await vault.ready();
+  let refusal: unknown = new api.ApiError(401, null, "Session expirée");
+  const latest = vault.knows(target.server, target.id) ? null : target.refresh;
+  const answer = await vault.renew<Session>(target.server, target.id, latest, (copy) =>
+    present(target, copy).catch((failure: unknown) => {
+      if (!refused(failure)) {
+        throw failure;
+      }
+      refusal = failure;
+      return "refused" as const;
+    }),
+  );
+  if (typeof answer === "string") {
+    throw refusal;
+  }
+  return answer;
+}
+
 function expired(target: SavedAccount): string {
   keep({ ...target, refresh: null });
+  releaseSession(target.server, target.id);
   return `La session de ${target.display_name ?? target.username} a expiré sur cet appareil : reconnectez-vous à ce compte`;
 }
 
@@ -142,10 +172,12 @@ export async function switchTo(target: SavedAccount): Promise<string | null> {
   try {
     session = await renew(target);
   } catch (failure) {
-    if (failure instanceof api.ApiError && (failure.status === 401 || failure.status === 403)) {
+    if (refused(failure)) {
       return expired(target);
     }
-    return "Serveur injoignable : le compte n'a pas été changé";
+    return failure instanceof Error && failure.name === "VaultUnreadable"
+      ? "Le coffre de Windows ne répond pas : le compte n'a pas été changé"
+      : "Serveur injoignable : le compte n'a pas été changé";
   }
   if (session.user.id !== target.id) {
     return expired(target);
@@ -186,6 +218,7 @@ export async function forget(target: SavedAccount): Promise<void> {
   oweErasure(look);
   void import("./lookMove").then((mover) => mover.forgetLook(look)).catch(() => undefined);
   if (target.server !== server()) {
+    releaseSession(target.server, target.id);
     return;
   }
   try {
@@ -199,6 +232,8 @@ export async function forget(target: SavedAccount): Promise<void> {
       oweSignOut(target.id, api.SERVED_ORIGIN !== null);
       finishSignOuts();
     }
+  } finally {
+    releaseSession(target.server, target.id);
   }
 }
 

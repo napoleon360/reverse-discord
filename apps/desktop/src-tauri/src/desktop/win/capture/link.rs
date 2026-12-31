@@ -1,5 +1,6 @@
 use super::frame::{shared_header, HEADER_LEN};
-use super::timing::{CaptureReport, Meters};
+use super::timing::Meters;
+use crate::desktop::capture::CaptureReport;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};

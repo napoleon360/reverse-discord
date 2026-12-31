@@ -1,22 +1,13 @@
-use super::{lock, shortcuts, MAIN_WINDOW};
+use super::{lock, platform, shortcuts, MAIN_WINDOW};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tauri::webview::NewWindowResponse;
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, Url, WebviewWindow,
     WebviewWindowBuilder,
 };
-use windows::Win32::Foundation::{HWND, POINT, RECT};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_SHOWWINDOW, SW_HIDE, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TRANSPARENT,
-};
-
 pub const OVERLAY_WINDOW: &str = "voice-overlay";
 pub const OVERLAY_EVENT: &str = "rcord:overlay";
 pub const OVERLAY_NOTICE_EVENT: &str = "rcord:overlay-notice";
@@ -39,7 +30,6 @@ pub const OVERLAY_FIT_MAX_WIDTH: f64 = 360.0;
 pub const OVERLAY_FIT_MIN_HEIGHT: f64 = 24.0;
 pub const OVERLAY_FIT_MAX_HEIGHT: f64 = 720.0;
 pub const DEFAULT_LOCK_SHORTCUT: &str = "Alt+Backquote";
-const HOVER_TICK: Duration = Duration::from_millis(40);
 const PREFS_FILE: &str = "voice-overlay.json";
 const LOCAL_HOSTS: [&str; 2] = ["localhost", "127.0.0.1"];
 const MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Meta"];
@@ -462,6 +452,7 @@ pub fn sanitize_zones(zones: Vec<Zone>) -> Vec<Zone> {
         .collect()
 }
 
+#[cfg(any(test, windows))]
 pub fn zone_hit(point: (i32, i32), origin: (i32, i32), scale: f64, zones: &[Zone]) -> bool {
     let x = f64::from(point.0 - origin.0) / scale;
     let y = f64::from(point.1 - origin.1) / scale;
@@ -517,24 +508,6 @@ pub fn placement(
             screen.y.saturating_add(OVERLAY_MARGIN),
         )
     })
-}
-
-pub fn overlay_ex_style(current: u32, locked: bool) -> u32 {
-    let passive = WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0 | WS_EX_NOACTIVATE.0;
-    let base = (current & !WS_EX_APPWINDOW.0) | WS_EX_TOOLWINDOW.0;
-    if locked {
-        base | passive
-    } else {
-        base & !passive
-    }
-}
-
-pub fn passthrough_style(current: u32, passthrough: bool) -> u32 {
-    if passthrough {
-        current | WS_EX_TRANSPARENT.0
-    } else {
-        current & !WS_EX_TRANSPARENT.0
-    }
 }
 
 struct Inner {
@@ -628,6 +601,7 @@ fn open_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     if let Some(window) = app.get_webview_window(OVERLAY_WINDOW) {
         return Ok(window);
     }
+    platform::overlay().available()?;
     let config = app
         .config()
         .app
@@ -646,77 +620,19 @@ fn open_window(app: &AppHandle) -> Result<WebviewWindow, String> {
         .map_err(|error| error.to_string())
 }
 
-fn restyle(hwnd: HWND, locked: bool, visible: bool) {
-    unsafe {
-        let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-        let wanted = overlay_ex_style(current, locked);
-        if wanted != current {
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, wanted as isize);
-        }
-        if visible {
-            let _ = SetWindowPos(
-                hwnd,
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
-            );
-        } else {
-            let _ = ShowWindow(hwnd, SW_HIDE);
-        }
-    }
-}
-
-fn pass_through(hwnd: HWND, passthrough: bool) {
-    unsafe {
-        let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-        let wanted = passthrough_style(current, passthrough);
-        if wanted != current {
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, wanted as isize);
-        }
-    }
-}
-
-fn cursor_over(hwnd: HWND, scale: f64, zones: &[Zone]) -> bool {
-    let mut point = POINT::default();
-    let mut rect = RECT::default();
-    let read =
-        unsafe { GetCursorPos(&mut point).is_ok() && GetWindowRect(hwnd, &mut rect).is_ok() };
-    read && zone_hit((point.x, point.y), (rect.left, rect.top), scale, zones)
-}
-
-fn spawn_hover(hwnd: HWND, scale: f64, zones: Arc<Mutex<Vec<Zone>>>) -> Arc<AtomicBool> {
-    let stop = Arc::new(AtomicBool::new(false));
-    let flag = Arc::clone(&stop);
-    let raw = hwnd.0 as isize;
-    std::thread::spawn(move || {
-        let hwnd = HWND(raw as *mut core::ffi::c_void);
-        while !flag.load(Ordering::Acquire) {
-            let over = cursor_over(hwnd, scale, &lock(&zones));
-            if !flag.load(Ordering::Acquire) {
-                pass_through(hwnd, !over);
-            }
-            std::thread::sleep(HOVER_TICK);
-        }
-    });
-    stop
-}
-
 fn stop_hover(inner: &mut Inner) {
     if let Some(flag) = inner.hover.take() {
         flag.store(true, Ordering::Release);
     }
 }
 
-fn sync_hover(overlay: &Overlay, window: &WebviewWindow, hwnd: HWND) {
+fn sync_hover(overlay: &Overlay, window: &WebviewWindow, handle: isize) {
     let mut inner = lock(&overlay.0);
     let wanted =
         inner.prefs.locked && inner.prefs.clickable_when_locked && !lock(&inner.zones).is_empty();
     if wanted && inner.hover.is_none() {
         let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
-        inner.hover = Some(spawn_hover(hwnd, scale, Arc::clone(&inner.zones)));
+        inner.hover = Some(platform::overlay().hover(handle, scale, Arc::clone(&inner.zones)));
     } else if !wanted {
         stop_hover(&mut inner);
     }
@@ -752,8 +668,8 @@ fn apply(app: &AppHandle, overlay: &Overlay) -> Result<(), String> {
     if !visible {
         stop_hover(&mut lock(&overlay.0));
         if let Some(window) = app.get_webview_window(OVERLAY_WINDOW) {
-            if let Ok(hwnd) = window.hwnd() {
-                restyle(hwnd, prefs.locked, false);
+            if let Some(handle) = platform::overlay().handle(&window) {
+                platform::overlay().restyle(handle, prefs.locked, false);
             }
         }
         return Ok(());
@@ -767,9 +683,9 @@ fn apply(app: &AppHandle, overlay: &Overlay) -> Result<(), String> {
         let _ = window.set_position(PhysicalPosition::new(x, y));
         lock(&overlay.0).placed = true;
     }
-    if let Ok(hwnd) = window.hwnd() {
-        restyle(hwnd, prefs.locked, true);
-        sync_hover(overlay, &window, hwnd);
+    if let Some(handle) = platform::overlay().handle(&window) {
+        platform::overlay().restyle(handle, prefs.locked, true);
+        sync_hover(overlay, &window, handle);
     }
     let _ = app.emit_to(OVERLAY_WINDOW, OVERLAY_EVENT, overlay.snapshot());
     Ok(())
@@ -942,8 +858,8 @@ pub fn overlay_hit_zones(app: AppHandle, overlay: State<'_, Overlay>, zones: Vec
         *lock(&inner.zones) = cleaned;
     }
     if let Some(window) = app.get_webview_window(OVERLAY_WINDOW) {
-        if let Ok(hwnd) = window.hwnd() {
-            sync_hover(&overlay, &window, hwnd);
+        if let Some(handle) = platform::overlay().handle(&window) {
+            sync_hover(&overlay, &window, handle);
         }
     }
 }
@@ -1292,16 +1208,6 @@ mod tests {
             40
         ]);
         assert_eq!(many.len(), OVERLAY_ZONES_MAX);
-        let locked = overlay_ex_style(0x0000_0008, true);
-        assert_eq!(passthrough_style(locked, false) & WS_EX_TRANSPARENT.0, 0);
-        assert_eq!(
-            passthrough_style(locked, false) & WS_EX_NOACTIVATE.0,
-            WS_EX_NOACTIVATE.0
-        );
-        assert_eq!(
-            passthrough_style(passthrough_style(locked, false), true),
-            locked
-        );
     }
 
     #[test]
@@ -1386,25 +1292,6 @@ mod tests {
         );
         assert_eq!(placement(Some((10, 10)), &[left], None), (-1264, 16));
         assert_eq!(placement(Some((10, 10)), &[], None), (16, 16));
-    }
-
-    #[test]
-    fn locking_makes_the_window_click_through_and_never_activated() {
-        let created = WS_EX_APPWINDOW.0 | 0x0000_0100 | 0x0000_0008;
-        let locked = overlay_ex_style(created, true);
-        assert_eq!(locked & WS_EX_TRANSPARENT.0, WS_EX_TRANSPARENT.0);
-        assert_eq!(locked & WS_EX_NOACTIVATE.0, WS_EX_NOACTIVATE.0);
-        assert_eq!(locked & WS_EX_LAYERED.0, WS_EX_LAYERED.0);
-        assert_eq!(locked & WS_EX_TOOLWINDOW.0, WS_EX_TOOLWINDOW.0);
-        assert_eq!(locked & WS_EX_APPWINDOW.0, 0);
-        assert_eq!(locked & 0x0000_0108, 0x0000_0108);
-        let unlocked = overlay_ex_style(locked, false);
-        assert_eq!(
-            unlocked & (WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0 | WS_EX_LAYERED.0),
-            0
-        );
-        assert_eq!(unlocked & WS_EX_TOOLWINDOW.0, WS_EX_TOOLWINDOW.0);
-        assert_eq!(overlay_ex_style(locked, true), locked);
     }
 
     #[test]

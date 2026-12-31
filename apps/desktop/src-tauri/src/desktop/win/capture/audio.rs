@@ -1,7 +1,8 @@
 use super::frame::encode_audio;
 use super::link::Link;
-use crate::audio_issue::{classify, AudioIssue};
-use serde::Serialize;
+use crate::audio_codes::classify;
+use crate::audio_issue::AudioIssue;
+use crate::desktop::capture::{AudioFormat, AudioMode};
 use std::mem::ManuallyDrop;
 use std::sync::mpsc::{sync_channel, RecvTimeoutError};
 use std::sync::Arc;
@@ -38,20 +39,6 @@ const FORMAT_FLOAT: u16 = 3;
 pub enum AudioScope {
     Process(u32),
     AllButProcess(u32),
-}
-
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum AudioMode {
-    Application,
-    SystemWithoutRcord,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
-pub struct AudioFormat {
-    pub sample_rate: u32,
-    pub channels: u16,
-    pub mode: AudioMode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

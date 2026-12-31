@@ -5,6 +5,7 @@ import type { AppMessage } from "./appTypes";
 import type { CustomStatus } from "./richPresence";
 import type { CosmeticTheme, Cosmetics } from "./cosmeticIds";
 import type { StreamerSync } from "./streamerSync";
+import { sessionVault } from "./vaultGate";
 
 export { serverAddressIssue };
 
@@ -1093,22 +1094,34 @@ async function rotate(before: string | null): Promise<RenewalOutcome> {
     return renewed({ token: kept.token, refresh_token: kept.refresh, expires_at: kept.expires });
   }
   try {
-    const response = await fetch(`${baseUrl}/api/v1/auth/refresh`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        ...(refreshToken === null ? {} : { refresh_token: refreshToken }),
-        ...(accountId === null ? {} : { user_id: accountId }),
-      }),
-    });
-    if (!response.ok) {
-      return response.status === 401 || response.status === 403 ? "refused" : "unavailable";
+    const vault = sessionVault();
+    const [server, account, latest] = [baseUrl, accountId, refreshToken];
+    const session =
+      vault === null
+        ? await present(latest, account)
+        : await (await vault).renew(server, account, latest, (copy) => present(copy, account));
+    if (typeof session === "string") {
+      return session;
     }
-    const session = (await response.json()) as Session;
     return asked === era && (place === seat || signedOut) ? renewed(session) : "unavailable";
   } catch {
     return "unavailable";
   }
+}
+
+async function present(copy: string | null, account: string | null): Promise<Session | "refused" | "unavailable"> {
+  const response = await fetch(`${baseUrl}/api/v1/auth/refresh`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      ...(copy === null ? {} : { refresh_token: copy }),
+      ...(account === null ? {} : { user_id: account }),
+    }),
+  });
+  if (!response.ok) {
+    return response.status === 401 || response.status === 403 ? "refused" : "unavailable";
+  }
+  return (await response.json()) as Session;
 }
 
 export async function inTurn<T>(task: () => Promise<T>): Promise<T> {

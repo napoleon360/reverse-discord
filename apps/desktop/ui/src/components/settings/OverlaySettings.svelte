@@ -4,6 +4,7 @@
   import { comboFromKey } from "../../lib/customKeybinds";
   import { avatarPicture, displayName, initials } from "../../lib/format";
   import { motion } from "../../lib/avatarMotion";
+  import { shownKeys } from "../../lib/modKeys";
   import { overlayRoster } from "../../lib/overlayModel";
   import { DESKTOP } from "../../lib/platform";
   import { app, findUser } from "../../lib/store";
@@ -74,8 +75,8 @@
   ];
   const ISSUES: Readonly<Record<ShortcutIssue, string>> = {
     invalid: "Cette combinaison n'est pas valide.",
-    "modifier-only": "Une touche de modification seule (Maj, Ctrl, Alt, Win) ne peut pas servir de raccourci : ajoutez une autre touche.",
-    "needs-modifier": "Ajoutez Ctrl, Alt ou Win : une touche seule gênerait la saisie dans vos jeux (sauf F1 à F24 et le pavé numérique).",
+    "modifier-only": shownKeys("Une touche de modification seule (Maj, Ctrl, Alt, Win) ne peut pas servir de raccourci : ajoutez une autre touche."),
+    "needs-modifier": shownKeys("Ajoutez Ctrl, Alt ou Win : une touche seule gênerait la saisie dans vos jeux (sauf F1 à F24 et le pavé numérique)."),
     reserved: "Cette touche est réservée (Échap, Tab, Entrée, Espace, Retour arrière).",
   };
   const MODIFIER_KEYS: Readonly<Record<string, string>> = { Shift: "Shift", Control: "Ctrl", Alt: "Alt", Meta: "Meta" };

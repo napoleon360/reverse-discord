@@ -20,6 +20,8 @@
   import type { CaptureSources, PickerFps, PickerResolution, PickerTab, SourceRef } from "../lib/screenPicker";
   import { MINIMAL_RETRY_TEXT, WINDOWS_AUDIO_TIPS, isAudioFailure } from "../lib/shareAudio";
   import type { ShareSurface } from "../lib/shareAudio";
+  import { engineCaps, shareRoute } from "../lib/engineCaps";
+  import { SYSTEM } from "../lib/platform";
   import { app, rtc } from "../lib/store";
   import { holdShareFailures, startNativeScreenShare, startScreenShare, takeShareFailure } from "../lib/lateActions";
   import Icon from "./Icon.svelte";
@@ -45,7 +47,8 @@
   let primaryButton = $state<HTMLButtonElement | null>(null);
   let smooth = $state<Partial<Record<ShareProfile, boolean>>>({});
 
-  const native = $derived(mode === "native");
+  const way = $derived(shareRoute(mode, engineCaps(), SYSTEM === "windows"));
+  const native = $derived(way === "native");
   const cards = $derived(pickerCards(sources, tab));
   const choice = $derived(assembleShareProfile(resolution, fps, audio));
   const counts = $derived({ applications: sources.windows.length, screens: sources.screens.length });
@@ -74,7 +77,7 @@
       (option) => !option.verdict.allowed,
     ) ?? null,
   );
-  const canStart = $derived(!starting && (!native || selection !== null) && verdictOf(resolution, fps).allowed);
+  const canStart = $derived(!starting && way !== null && (!native || selection !== null) && verdictOf(resolution, fps).allowed);
 
   function resolutionAllowed(entry: PickerResolution): boolean {
     return PICKER_FPS.some((rate) => verdictOf(entry, rate).allowed);
@@ -255,7 +258,7 @@
     aria-modal="true"
     aria-labelledby="screen-picker-title"
     data-testid="screen-picker"
-    data-mode={mode}
+    data-mode={way ?? "none"}
     use:focusTrap={{ initial: () => primaryButton }}
   >
     <header class="ui-dialog-head">
@@ -271,6 +274,11 @@
       </button>
     </header>
 
+    {#if way === null}
+      <p class="ui-alert warning" role="status" data-testid="screen-picker-unavailable">
+        Le moteur web de cette application ne sait pas partager un écran : ouvrez votre instance dans un navigateur.
+      </p>
+    {/if}
     {#if native}
       <div class="bar">
         <div class="ui-tabs tabs" role="tablist" aria-label="Sources de partage">

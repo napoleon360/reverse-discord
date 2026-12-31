@@ -44,6 +44,7 @@ export type DiagnosticsInput = {
   serverUptimeSecs: number | null;
   userAgent: string;
   desktop: boolean;
+  system?: string;
   voiceTransport: string | null;
   voiceMode: string | null;
   microphone: string;
@@ -588,7 +589,7 @@ export function diagnosticsFields(input: DiagnosticsInput): InfoField[] {
       label: "Serveur",
       value: input.serverVersion === null ? "injoignable" : `${input.serverVersion}${input.serverUptimeSecs === null ? "" : `, en ligne depuis ${durationLabel(input.serverUptimeSecs)}`}`,
     },
-    { label: "Environnement", value: input.desktop ? "Application de bureau Windows (WebView2)" : "Navigateur" },
+    { label: "Environnement", value: input.desktop ? `Application de bureau ${input.system ?? "Windows (WebView2)"}` : "Navigateur" },
     { label: "Navigateur", value: input.userAgent.slice(0, 160) },
     { label: "Connexion", value: `${input.online ? "réseau disponible" : "réseau coupé"}, ${GATEWAY_STATES[input.gatewayStatus] ?? "temps réel dans un état inconnu"}` },
     { label: "Latence de l'API", value: latencyLabel(input.restMs) },

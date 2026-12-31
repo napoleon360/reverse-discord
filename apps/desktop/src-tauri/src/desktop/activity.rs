@@ -1,20 +1,30 @@
 mod detect;
 mod session;
-mod system;
 #[cfg(test)]
 mod tests;
 
+#[cfg(windows)]
+pub use self::detect::{admits, clean_executable};
 use self::detect::{
     media_from, publishable, running_game, same_report, sanitize_games, GameTracker,
 };
-pub use self::detect::{ActivityReport, MediaFilter, RegisteredGame, WatcherConfig};
+pub use self::detect::{ActivityReport, MediaFilter, RawMedia, RegisteredGame, WatcherConfig};
 use self::session::{GameSession, SessionSignal};
-use self::system::{process_names, Apartment, MediaReader, RunningApp};
 use super::lock;
+use super::platform::{self, MediaSource};
+use serde::Serialize;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningApp {
+    pub name: String,
+    pub executable: String,
+    pub path: Option<String>,
+}
 
 pub const ACTIVITY_EVENT: &str = "rcord:activity";
 pub const SESSION_EVENT: &str = "rcord:game-session";
@@ -39,7 +49,7 @@ pub struct ActivityWatcher(Mutex<Inner>);
 struct Scanner {
     tracker: GameTracker,
     session: GameSession,
-    media: MediaReader,
+    media: Box<dyn MediaSource>,
 }
 
 impl Scanner {
@@ -47,14 +57,14 @@ impl Scanner {
         Self {
             tracker: GameTracker::default(),
             session: GameSession::default(),
-            media: MediaReader::new(),
+            media: platform::shell().media(),
         }
     }
 
     fn scan(&mut self, config: &WatcherConfig) -> (ActivityReport, Option<SessionSignal>) {
         let now = now_ms();
         let found = if config.scans_processes() {
-            running_game(&process_names(), &config.registered).cloned()
+            running_game(&platform::shell().process_names(), &config.registered).cloned()
         } else {
             None
         };
@@ -66,8 +76,6 @@ impl Scanner {
         let media = if config.reads_media() {
             self.media
                 .read(config.filter)
-                .ok()
-                .flatten()
                 .and_then(|raw| media_from(&raw, now))
         } else {
             None
@@ -111,7 +119,6 @@ fn announce(app: &AppHandle, signal: Option<SessionSignal>) {
 }
 
 fn watch(app: AppHandle, commands: Receiver<WatcherConfig>, mut config: WatcherConfig) {
-    let _apartment = Apartment::enter();
     let mut scanner = Scanner::new();
     loop {
         if config.idle() {
@@ -190,7 +197,7 @@ pub fn activity_report(watcher: State<'_, ActivityWatcher>) -> ActivityReport {
 
 #[tauri::command]
 pub async fn list_running_apps() -> Vec<RunningApp> {
-    tauri::async_runtime::spawn_blocking(system::running_apps)
+    tauri::async_runtime::spawn_blocking(|| platform::shell().running_apps())
         .await
         .unwrap_or_default()
 }

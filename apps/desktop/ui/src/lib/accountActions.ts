@@ -16,6 +16,7 @@ import { AUDIO_INPUT_KEY, AUDIO_OUTPUT_KEY, BASE_URL_KEY, VAULT_KEY, activationO
 import { ADDING_KEY, DEVICES_KEY, SECURITY_RATE_LIMITED, attempt, queueMicrophone, recallDevices, rememberDevice } from "./lateActions";
 import { applyOwnUser, authFailure, mfaRequired, recallDevice, refreshAudioDevices } from "./deferredActions";
 import type { Attempt } from "./store";
+import { sessionVault } from "./vaultGate";
 
 export function rememberedDevices(): string[] {
   return Object.keys(recallDevices());
@@ -115,6 +116,7 @@ export async function signIn(
       throw new Error(authFailure(mode, failure, code !== ""));
     }
     rememberDevice(server, name, session.device_token);
+    await arrive(server, session);
     keepSession(session);
     await startSession(session.token, session.user);
     if (recall(VAULT_KEY) !== null || recall(ADDING_KEY) !== null) {
@@ -134,14 +136,22 @@ export function useServer(baseUrl: string): string {
 
 export async function enterPasswordless(server: string, session: api.Session): Promise<void> {
   rememberDevice(server, session.user.username, session.device_token);
+  await arrive(server, session);
   await enterSession(session);
   if (recall(VAULT_KEY) !== null || recall(ADDING_KEY) !== null) {
     void import("./accounts").then((accounts) => accounts.enroll(session));
   }
 }
 
+async function arrive(server: string, session: api.Session): Promise<void> {
+  const vault = sessionVault();
+  if (vault !== null) {
+    await (await vault).arrive(server, session.user.id, session.refresh_token ?? null);
+  }
+}
+
 export function leaveSession(): void {
-  dropSession(null);
+  dropSession(null, true);
 }
 
 export async function enterSession(session: api.Session): Promise<void> {

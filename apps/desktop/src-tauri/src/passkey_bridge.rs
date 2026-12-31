@@ -1,10 +1,13 @@
 use rcord_proto::account::{CreationOptions, RequestOptions};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
+#[cfg(any(test, windows))]
+use serde_json::Value;
 
 pub const UNSUPPORTED: &str = "unsupported_platform";
 pub const RP_MISMATCH: &str = "rp_mismatch";
 pub const MALFORMED: &str = "malformed_options";
+#[cfg(any(test, windows))]
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const TIMEOUT_MAX_MS: u64 = 300_000;
 
@@ -36,6 +39,7 @@ pub struct Request {
     pub client_data: String,
 }
 
+#[cfg(any(test, windows))]
 pub fn encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -174,6 +178,7 @@ pub fn assertion_request(request: &CeremonyRequest) -> Result<Request, &'static 
     })
 }
 
+#[cfg(any(test, windows))]
 pub fn transports(mask: u32) -> Vec<&'static str> {
     [
         (1, "usb"),
@@ -188,6 +193,7 @@ pub fn transports(mask: u32) -> Vec<&'static str> {
     .collect()
 }
 
+#[cfg(any(test, windows))]
 pub fn registration_json(
     credential_id: &[u8],
     client_data: &str,
@@ -207,6 +213,7 @@ pub fn registration_json(
     })
 }
 
+#[cfg(any(test, windows))]
 pub fn assertion_json(
     credential_id: &[u8],
     client_data: &str,

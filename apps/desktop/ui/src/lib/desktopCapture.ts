@@ -3,6 +3,10 @@ import { LEGACY_CAPTURE_KEY, nativeRequest, readLegacyCapture, readSources } fro
 import type { CaptureSources, ShareChoice, SourceRef } from "./screenPicker";
 import { parseAudioIssue } from "./shareAudio";
 import type { ShareAudioIssue } from "./shareAudio";
+import { engineCaps, sinkRoutes } from "./engineCaps";
+import type { EngineCaps } from "./engineCaps";
+import { WRITE_BACKLOG, workerSink } from "./trackSink";
+import type { VideoSink } from "./trackSink";
 
 export { audioIssueText } from "./shareAudio";
 
@@ -64,13 +68,6 @@ export type NativeShare = {
   stop: () => Promise<void>;
 };
 
-type VideoSink = {
-  track: MediaStreamTrack;
-  ready: () => boolean;
-  push: (frame: VideoFrame, settled: () => void) => void;
-  close: () => void;
-};
-
 type AudioSink = {
   track: MediaStreamTrack;
   push: (data: ArrayBuffer) => void;
@@ -107,8 +104,8 @@ const AUDIO_KIND = 2;
 const SHARED_VIDEO_KIND = 3;
 const I420_FORMAT = 1;
 const FIRST_FRAME_MS = 8000;
-const WRITE_BACKLOG = 2;
 const CREDIT = "1";
+const SHARE_IMPOSSIBLE = "Le partage natif n'est pas disponible dans cette fenêtre";
 const sharedSlots = new Map<number, Map<number, ArrayBuffer>>();
 let listening = false;
 const WORKLET_NAME = "rcord-native-capture";
@@ -262,7 +259,7 @@ function canvasSink(fps: number): VideoSink {
   const context = canvas.getContext("2d");
   const track = canvas.captureStream(fps).getVideoTracks()[0];
   if (context === null || track === undefined) {
-    throw new Error("Le partage natif n'est pas disponible dans cette fenêtre");
+    throw new Error(SHARE_IMPOSSIBLE);
   }
   return {
     track,
@@ -278,6 +275,16 @@ function canvasSink(fps: number): VideoSink {
     },
     close: () => track.stop(),
   };
+}
+
+export async function openVideoSink(fps: number, caps: EngineCaps = engineCaps()): Promise<VideoSink> {
+  for (const route of sinkRoutes(caps)) {
+    const sink = route === "generator" ? generatorSink() : route === "worker" ? await workerSink() : canvasSink(fps);
+    if (sink !== null) {
+      return sink;
+    }
+  }
+  throw new Error(SHARE_IMPOSSIBLE);
 }
 
 async function audioSink(format: NativeAudio): Promise<AudioSink | null> {
@@ -464,7 +471,7 @@ export async function startNativeShare(
   const unload = () => void finish(false);
   window.addEventListener("pagehide", unload);
   try {
-    video = generatorSink() ?? canvasSink(ticket.fps);
+    video = await openVideoSink(ticket.fps);
     audio = choice.audio && ticket.audio !== null ? await audioSink(ticket.audio) : null;
     const opened = new WebSocket(`ws://127.0.0.1:${ticket.port}${ticket.path}?token=${encodeURIComponent(ticket.token)}`);
     opened.binaryType = "arraybuffer";

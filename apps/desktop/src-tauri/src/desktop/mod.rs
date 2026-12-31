@@ -3,26 +3,28 @@ mod app_icon;
 mod attenuation;
 mod capture;
 mod closing;
-mod keymap;
 mod links;
 mod overlay;
 mod passkeys;
 mod pip;
-#[cfg(test)]
-mod release_tests;
+mod platform;
 mod sandbox;
 mod shortcuts;
 mod startup;
 mod streaming;
 mod tray;
+#[cfg(any(test, not(windows)))]
+mod unavailable;
+mod vault;
+#[cfg(windows)]
+mod win;
 mod window;
 
-use crate::deeplink;
+use crate::{deeplink, identity};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
-use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
 pub const MAIN_WINDOW: &str = "main";
 pub const AUTOSTART_FLAG: &str = "--autostart";
@@ -48,6 +50,7 @@ fn deliver_invite(app: &AppHandle, code: String) {
 
 #[tauri::command]
 fn notify(app: AppHandle, title: String, body: String, tag: String) -> Result<(), String> {
+    platform::overlay().available()?;
     app.notification()
         .builder()
         .title(title)
@@ -79,10 +82,9 @@ fn listen_to_notifications(app: &AppHandle) -> Result<(), tauri_plugin_notificat
 }
 
 pub fn run() {
-    unsafe {
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
-    }
-    let context = tauri::generate_context!();
+    platform::shell().launched();
+    let mut context = tauri::generate_context!();
+    identity::apply(&mut context);
     let started_hidden = std::env::args().any(|argument| argument == AUTOSTART_FLAG);
     let launch_invite = deeplink::invite_from_arguments(std::env::args().skip(1));
     let built = tauri::Builder::default()
@@ -109,6 +111,7 @@ pub fn run() {
         .manage(shortcuts::Shortcuts::default())
         .manage(capture::NativeCapture::default())
         .manage(activity::ActivityWatcher::default())
+        .manage(vault::SessionVault::open())
         .manage(PendingInvite(Mutex::new(launch_invite)))
         .invoke_handler(tauri::generate_handler![
             notify,
@@ -148,7 +151,12 @@ pub fn run() {
             passkeys::webauthn_authenticate,
             attenuation::set_attenuation,
             attenuation::release_attenuation,
-            attenuation::audio_form_factors
+            attenuation::audio_form_factors,
+            vault::vault_state,
+            vault::vault_read,
+            vault::vault_adopt,
+            vault::vault_store,
+            vault::vault_erase
         ])
         .setup(move |app| {
             startup::repair(app.handle());
@@ -165,7 +173,7 @@ pub fn run() {
                 .ok_or("the main window is missing from tauri.conf.json")?;
             let opener = app.handle().clone();
             let mut builder = WebviewWindowBuilder::from_config(app.handle(), &config)?;
-            if let Some(agent) = window::engine_version().and_then(|engine| {
+            if let Some(agent) = platform::shell().engine_version().and_then(|engine| {
                 crate::agent::desktop_user_agent(&engine, env!("CARGO_PKG_VERSION"))
             }) {
                 builder = builder.user_agent(&agent);
@@ -181,12 +189,17 @@ pub fn run() {
                 })
                 .build()?;
             overlay::start(app.handle());
-            tray::install(app.handle())?;
+            let integrated = platform::overlay().available().is_ok();
+            if integrated {
+                tray::install(app.handle())?;
+            }
             let chosen = app.state::<closing::Closing>().app_icon();
             if chosen != app_icon::AppIconChoice::Classic {
                 app_icon::show(app.handle(), chosen);
             }
-            listen_to_notifications(app.handle())?;
+            if integrated {
+                listen_to_notifications(app.handle())?;
+            }
             if started_hidden {
                 window::conceal(app.handle());
             } else {

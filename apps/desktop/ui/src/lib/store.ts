@@ -229,6 +229,8 @@ import {
 } from "./audio/soundPrefs";
 import type { SoundPrefs, SoundPrefsPatch, SoundSituation } from "./audio/soundPrefs";
 import type { SoundId } from "./audio/soundManifest";
+import { DESKTOP } from "./platform";
+import { releaseSession, sessionVault, vaultHolds } from "./vaultGate";
 
 export type PresenceStatus = "online" | "idle" | "dnd" | "offline";
 
@@ -720,7 +722,7 @@ function scheduleRefresh(expiresAt: number | null | undefined): void {
 
 export function keepSession(session: api.Renewal): void {
   remember(TOKEN_KEY, session.token);
-  remember(REFRESH_KEY, api.SERVED_ORIGIN === null ? (session.refresh_token ?? null) : null);
+  remember(REFRESH_KEY, api.SERVED_ORIGIN === null && !vaultHolds() ? (session.refresh_token ?? null) : null);
   remember(EXPIRY_KEY, typeof session.expires_at === "number" ? String(session.expires_at) : null);
   scheduleRefresh(session.expires_at);
 }
@@ -4141,7 +4143,7 @@ export function explainWithNotice(kind: "channel" | "dm" | "call", id: Id, failu
     .catch(() => app.update((current) => ({ ...current, error: describe(failure) })));
 }
 
-export function dropSession(error: string | null): void {
+export function dropSession(error: string | null, kept = false): void {
   gateway?.close();
   gateway = null;
   stopTimers();
@@ -4169,6 +4171,9 @@ export function dropSession(error: string | null): void {
   const active = recall(ACTIVE_KEY);
   if (active === null || active === (get(app).user?.id ?? entering.id ?? active)) {
     [TOKEN_KEY, REFRESH_KEY, EXPIRY_KEY].forEach((key) => remember(key, null));
+    if (!kept) {
+      releaseSession(api.getBaseUrl(), active);
+    }
   }
   entering = {};
   scheduleRefresh(null);
@@ -6101,6 +6106,7 @@ export async function loadInstance(serverUrl: string): Promise<void> {
 
 export function restoreSession(): Promise<void> {
   finishSignOuts();
+  void sessionVault();
   const storedUrl = api.SERVED_ORIGIN === null ? recall(BASE_URL_KEY) : null;
   const storedToken = recall(TOKEN_KEY);
   if (storedUrl !== null) {
@@ -6121,7 +6127,7 @@ export function restoreSession(): Promise<void> {
   if (storedToken === null || get(app).user !== null) {
     return Promise.resolve();
   }
-  api.configure({ token: storedToken, refresh: recall(REFRESH_KEY), account: recall(ACTIVE_KEY) });
+  api.configure({ token: storedToken, refresh: DESKTOP ? null : recall(REFRESH_KEY), account: recall(ACTIVE_KEY) });
   app.update((state) => ({ ...state, token: storedToken }));
   scheduleRefresh(storedExpiry() ?? 0);
   restoreAttempts = 0;

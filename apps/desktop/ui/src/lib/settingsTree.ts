@@ -336,9 +336,10 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
     group: "app",
     icon: "server",
     requires: "desktop",
-    label: { fr: "Bureau Windows", en: "Windows desktop" },
+    label: { fr: "Bureau", en: "Desktop" },
     options: [
       { label: "Démarrage avec Windows" },
+      { label: "Sessions et coffre de Windows" },
       { label: "Zone de notification" },
       { label: "Raccourcis globaux" },
       { label: "Mini-overlay vocal" },

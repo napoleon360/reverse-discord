@@ -3,12 +3,14 @@
   import { display } from "../../lib/displayPrefs";
   import { setDisplay } from "../../lib/displayPrefsEdit";
   import { ownName } from "../../lib/look";
-  import { DESKTOP } from "../../lib/platform";
+  import { shownKeys } from "../../lib/modKeys";
+  import { DESKTOP, SYSTEM, SYSTEM_LABELS } from "../../lib/platform";
   import { LEGACY_CAPTURE_KEY, readLegacyCapture } from "../../lib/screenPicker";
   import { restartInSafeMode } from "../../lib/safeMode";
   import { app } from "../../lib/store";
   import { describeDevice } from "../../lib/useragent";
   import RcordSwitch from "../RcordSwitch.svelte";
+  import EngineCapabilities from "./EngineCapabilities.svelte";
 
   type Row = { label: string; value: string };
 
@@ -38,7 +40,7 @@
   let legacyCapture = $state(readLegacyCapture(readStored(LEGACY_CAPTURE_KEY)));
 
   const rows = $derived.by((): Row[] => [
-    { label: "Application", value: DESKTOP ? "rcord pour Windows (WebView2)" : "rcord dans le navigateur" },
+    { label: "Application", value: DESKTOP ? `rcord pour ${SYSTEM_LABELS[SYSTEM]}` : "rcord dans le navigateur" },
     { label: "Navigateur", value: describeDevice(navigator.userAgent) },
     { label: "Serveur", value: $app.baseUrl === "" ? "même origine" : $app.baseUrl },
     { label: "Gateway", value: $app.gatewayStatus },
@@ -150,7 +152,7 @@
       onchange={(on) => setDisplay({ developer: on })}
     />
   </fieldset>
-  {#if DESKTOP}
+  {#if DESKTOP && SYSTEM === "windows"}
     <fieldset class="ui-section">
       <legend>Partage d'écran</legend>
       <RcordSwitch
@@ -179,6 +181,7 @@
       <button type="button" class="button-ghost" onclick={() => void measure()}>Actualiser</button>
     </div>
   </fieldset>
+  <EngineCapabilities />
   <fieldset class="ui-section">
     <legend>Données locales</legend>
     <p class="ui-hint">
@@ -208,7 +211,7 @@
     <legend>Mode sans échec</legend>
     <p class="ui-hint">
       Recharge rcord sans thème, CSS personnalisé, image de fond ni pack de sons, pour retrouver une interface lisible
-      et corriger ou supprimer le mod en cause. Rien n'est effacé. Même effet que l'adresse ?safemode=1 ou Ctrl+Maj+F12.
+      et corriger ou supprimer le mod en cause. Rien n'est effacé. Même effet que l'adresse ?safemode=1 ou {shownKeys("Ctrl+Maj+F12")}.
     </p>
     <div class="ui-actions">
       <button type="button" class="button-secondary" data-testid="advanced-safe-restart" onclick={restartInSafeMode}>

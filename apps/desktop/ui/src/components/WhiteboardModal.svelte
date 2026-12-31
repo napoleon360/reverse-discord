@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { focusTrap } from "../lib/a11y";
+  import { shownKeys } from "../lib/modKeys";
   import { BoardModel, History } from "../lib/whiteboardModel";
   import type { DrawPhase, DrawnOp } from "../lib/whiteboardModel";
   import { portal } from "../lib/portal";
@@ -128,10 +129,10 @@
     <header>
       <Icon name="pencil" size={18} />
       <h2>{image === null ? "Dessiner" : "Annoter l'image"}</h2>
-      <button type="button" class="icon-button" title="Annuler (Ctrl+Z)" aria-label="Annuler" disabled={!canUndo} data-testid="annotate-undo" onclick={undo}>
+      <button type="button" class="icon-button" title={`Annuler (${shownKeys("Ctrl+Z")})`} aria-label="Annuler" disabled={!canUndo} data-testid="annotate-undo" onclick={undo}>
         <Icon name="arrow-left" size={16} />
       </button>
-      <button type="button" class="icon-button" title="Rétablir (Ctrl+Y)" aria-label="Rétablir" disabled={!canRedo} data-testid="annotate-redo" onclick={redo}>
+      <button type="button" class="icon-button" title={`Rétablir (${shownKeys("Ctrl+Y")})`} aria-label="Rétablir" disabled={!canRedo} data-testid="annotate-redo" onclick={redo}>
         <Icon name="arrow-right" size={16} />
       </button>
       <button type="button" class="icon-button" title="Fermer" aria-label="Fermer sans envoyer" onclick={onclose}>

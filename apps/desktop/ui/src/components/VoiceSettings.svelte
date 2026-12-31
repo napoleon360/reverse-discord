@@ -38,7 +38,8 @@
   import MicCompare from "./MicCompare.svelte";
   import NoiseStatusLine from "./NoiseStatusLine.svelte";
   import OsDuckingSettings from "./OsDuckingSettings.svelte";
-  import { DESKTOP } from "../lib/platform";
+  import { effectRoute, engineCaps } from "../lib/engineCaps";
+  import { DESKTOP, SYSTEM } from "../lib/platform";
   import Icon from "./Icon.svelte";
   import LevelMeter from "./LevelMeter.svelte";
   import RcordSelect from "./RcordSelect.svelte";
@@ -93,6 +94,7 @@
   let meterEpoch = 0;
   const camera = captureSlot(stopStream);
   const localNoise = workletSupported();
+  const decorates = effectRoute(engineCaps()) !== null;
 
   const ui = $derived($app.settings.ui);
   const audio = $derived($app.audio);
@@ -596,7 +598,7 @@
   {/if}
 </section>
 
-{#if DESKTOP}
+{#if DESKTOP && SYSTEM === "windows"}
   <OsDuckingSettings />
 {/if}
 
@@ -636,11 +638,14 @@
           testid="camera-effect"
           value={audio.cameraEffect}
           options={EFFECT_GROUPS.flatMap((group) =>
-            group.effects.map((entry) => ({ value: entry, label: EFFECT_LABELS[entry] })),
+            group.effects.map((entry) => ({ value: entry, label: EFFECT_LABELS[entry], disabled: !decorates && entry !== "none" })),
           )}
           onchange={pickEffect}
         />
       </label>
+      {#if !decorates}
+        <p class="ui-hint" data-testid="camera-effect-missing">Ce moteur web ne sait pas composer un arrière-plan.</p>
+      {/if}
       {#if audio.cameraEffect === "color"}
         <label class="ui-form-label color">
           Couleur de fond

@@ -40,6 +40,7 @@ pub struct Processes {
 }
 
 impl Processes {
+    #[cfg(any(test, windows))]
     pub fn insert(&mut self, pid: u32, parent: u32, executable: &str) {
         self.entries
             .insert(pid, (parent, executable.to_ascii_lowercase()));
@@ -49,7 +50,7 @@ impl Processes {
         self.entries.contains_key(&pid)
     }
 
-    fn executable(&self, pid: u32) -> Option<&str> {
+    pub fn executable(&self, pid: u32) -> Option<&str> {
         self.entries.get(&pid).map(|(_, name)| name.as_str())
     }
 
@@ -86,6 +87,16 @@ impl Processes {
 pub trait SessionManager {
     fn sessions(&mut self) -> Result<(Vec<Session>, Option<Processes>), String>;
     fn set_volume(&mut self, key: &str, volume: f32) -> Result<(), String>;
+}
+
+impl SessionManager for Box<dyn SessionManager> {
+    fn sessions(&mut self) -> Result<(Vec<Session>, Option<Processes>), String> {
+        self.as_mut().sessions()
+    }
+
+    fn set_volume(&mut self, key: &str, volume: f32) -> Result<(), String> {
+        self.as_mut().set_volume(key, volume)
+    }
 }
 
 fn unit(value: f32) -> f32 {

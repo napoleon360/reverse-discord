@@ -79,6 +79,7 @@ const DEVICE: ReadonlySet<string> = new Set([
   "rcord.superColors",
   "rcord.token",
   "rcord.tokenExpiry",
+  "rcord.vault",
   "rcord.transfers.live",
   "rcord.transfers.v1:",
   "rcord.trustedHosts",

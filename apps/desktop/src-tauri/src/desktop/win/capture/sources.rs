@@ -1,6 +1,6 @@
 use super::gdi::{height_of, screen_thumbnail, visible_bounds, width_of, window_thumbnail};
 use super::programs::{plain_class, Programs};
-use serde::Serialize;
+use crate::desktop::capture::{CaptureSources, ScreenSource, WindowSource};
 use std::ffi::c_void;
 use windows::core::BOOL;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
@@ -36,33 +36,6 @@ const SHELL_CLASSES: [&str; 10] = [
     "TopLevelWindowForOverflowXamlIsland",
     "ForegroundStaging",
 ];
-
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-pub struct ScreenSource {
-    pub id: String,
-    pub name: String,
-    pub width: u32,
-    pub height: u32,
-    pub primary: bool,
-    pub thumbnail_data_url: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-pub struct WindowSource {
-    pub id: String,
-    pub title: String,
-    pub app_name: String,
-    pub width: u32,
-    pub height: u32,
-    pub minimized: bool,
-    pub thumbnail_data_url: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-pub struct CaptureSources {
-    pub screens: Vec<ScreenSource>,
-    pub windows: Vec<WindowSource>,
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WindowFacts {
@@ -381,6 +354,13 @@ pub fn isolated(source: &Source, programs: &Programs) -> bool {
     }
 }
 
+pub fn refusal(id: &str, facts: &WindowFacts, related: bool, own_process: u32) -> Option<String> {
+    if related {
+        return Some("rcord cannot share its own window".into());
+    }
+    (!shareable(facts, own_process)).then(|| format!("window {id} cannot be shared"))
+}
+
 pub fn resolve(kind: &str, id: &str) -> Result<Source, String> {
     per_monitor_dpi();
     match kind {
@@ -395,11 +375,16 @@ pub fn resolve(kind: &str, id: &str) -> Result<Source, String> {
             if raw == 0 || !unsafe { IsWindow(Some(hwnd)).as_bool() } {
                 return Err(format!("window {id} is gone"));
             }
-            let process = process_of(hwnd);
-            if Programs::now().descends(process, own_process()) {
-                return Err("rcord cannot share its own window".into());
+            let own = own_process();
+            let facts = facts_of(hwnd);
+            let related = Programs::now().descends(facts.process_id, own);
+            match refusal(id, &facts, related, own) {
+                Some(reason) => Err(reason),
+                None => Ok(Source::Window {
+                    hwnd,
+                    process: facts.process_id,
+                }),
             }
-            Ok(Source::Window { hwnd, process })
         }
         other => Err(format!("unknown source kind {other}")),
     }

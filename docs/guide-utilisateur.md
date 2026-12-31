@@ -535,7 +535,7 @@ Paramètres utilisateur, section « Apparence & Thèmes » : six thèmes et la c
 
 ### Paramètres façon Discord (J25)
 
-Les paramètres utilisateur sont rangés en quatre groupes, avec une recherche instantanée en haut à gauche : « Paramètres utilisateur » (Mon compte : mot de passe, double authentification, stockage, suppression ; Profils : nom d’affichage, statut, biographie, avatar, bannière et profil par serveur ; Confidentialité & Messagerie ; Appareils : sessions actives et déconnexion à distance ; Connexions & Applications autorisées : serveur connecté, appareils mémorisés, autorisations ; Données & Confidentialité : export), « Paramètres de l’application » (Apparence & Thèmes, Personnalisation CSS & Modding local, Accessibilité, Voix & Vidéo, Chat, Notifications, Raccourcis clavier, Langue, Mode Streamer, Bureau Windows, Avancé), « Jeux & Applications » (confidentialité de l’activité, jeux enregistrés, overlay de jeu, clips et replay vocal : réglages enregistrés dès maintenant pour les prochains jalons) et « Développeurs » (points d’entrée de l’API). Les paramètres du serveur suivent le même modèle : Serveur, Modération (Sécurité & AutoMod, Journal d’audit, Bannissements, Signalements), Membres & Accès, Intégrations, Outils (Export d’archives d’un salon en JSON).
+Les paramètres utilisateur sont rangés en quatre groupes, avec une recherche instantanée en haut à gauche : « Paramètres utilisateur » (Mon compte : mot de passe, double authentification, stockage, suppression ; Profils : nom d’affichage, statut, biographie, avatar, bannière et profil par serveur ; Confidentialité & Messagerie ; Appareils : sessions actives et déconnexion à distance ; Connexions & Applications autorisées : serveur connecté, appareils mémorisés, autorisations ; Données & Confidentialité : export), « Paramètres de l’application » (Apparence & Thèmes, Personnalisation CSS & Modding local, Accessibilité, Voix & Vidéo, Chat, Notifications, Raccourcis clavier, Langue, Mode Streamer, Bureau, Avancé), « Jeux & Applications » (confidentialité de l’activité, jeux enregistrés, overlay de jeu, clips et replay vocal : réglages enregistrés dès maintenant pour les prochains jalons) et « Développeurs » (points d’entrée de l’API). Les paramètres du serveur suivent le même modèle : Serveur, Modération (Sécurité & AutoMod, Journal d’audit, Bannissements, Signalements), Membres & Accès, Intégrations, Outils (Export d’archives d’un salon en JSON).
 
 Toutes les listes déroulantes sont propres à rcord : Flèches, Début, Fin, Page préc./suiv., Entrée ou Espace pour choisir, Échap pour refermer sans quitter la fenêtre, et les premières lettres d’une option pour y sauter.
 
@@ -632,7 +632,7 @@ Ouvrez l’adresse de votre serveur, par exemple `https://pi.tailnet.ts.net`. Le
 
 L’installateur embarque l’amorceur de WebView2, le moteur web de Microsoft. Sur Windows 10 et 11 à jour, WebView2 est déjà présent et rien n’est téléchargé. S’il manque, l’amorceur le télécharge : il faut alors un accès à Internet.
 
-Pour désinstaller : « Paramètres », « Applications installées », rcord, « Désinstaller » (ou `%LOCALAPPDATA%\rcord\uninstall.exe`). La désinstallation retire les raccourcis et le démarrage avec Windows ; la case « Supprimer les données de l’application » efface aussi la session et les réglages gardés sur le poste.
+Pour désinstaller : « Paramètres », « Applications installées », rcord, « Désinstaller » (ou `%LOCALAPPDATA%\rcord\uninstall.exe`). La désinstallation retire les raccourcis et le démarrage avec Windows ; la case « Supprimer les données de l’application » efface aussi les réglages gardés sur le poste. Vos sessions sont dans le Gestionnaire d’identification de Windows : déconnectez vos comptes avant de désinstaller, sinon leurs entrées restent (voir [desktop-install.md](desktop-install.md#désinstaller)).
 
 Au premier appel, WebView2 peut demander l’autorisation d’utiliser le micro (puis la caméra) : acceptez. « Partager l’écran » ouvre la fenêtre de partage de rcord (section 11), qui capture elle-même l’écran ou la fenêtre choisis, sans rien injecter dans les autres programmes (jeux et anticheats compris) ; « Utiliser le sélecteur système » y reprend le sélecteur de WebView2. Un lien dans un message s’ouvre dans votre navigateur habituel ; la fenêtre de rcord ne le suit jamais.
 
@@ -648,13 +648,13 @@ Au premier lancement, saisissez dans « Serveur » l’adresse HTTPS de votre se
 
 ### Zone de notification
 
-Fermer la fenêtre ne quitte pas rcord (réglage « Réduire dans la zone de notification à la fermeture » de la section « Bureau Windows », actif par défaut ; coupé, fermer la fenêtre quitte rcord) : il se range dans la zone de notification, à côté de l’horloge, et reste connecté (messages, notifications, appel en cours). Un clic sur son icône rouvre la fenêtre ; le clic droit ouvre le menu « Ouvrir rcord », « Couper le micro », « Mettre en sourdine » (pendant un appel) et « Quitter rcord ». Relancer rcord depuis le menu Démarrer ramène la fenêtre déjà ouverte. Si Windows refuse de la mettre devant, son bouton clignote dans la barre des tâches. Hors appel, rcord réduit fortement sa mémoire tant qu’il est caché.
+Fermer la fenêtre ne quitte pas rcord (réglage « Réduire dans la zone de notification à la fermeture » de la section « Bureau », actif par défaut ; coupé, fermer la fenêtre quitte rcord) : il se range dans la zone de notification, à côté de l’horloge, et reste connecté (messages, notifications, appel en cours). Un clic sur son icône rouvre la fenêtre ; le clic droit ouvre le menu « Ouvrir rcord », « Couper le micro », « Mettre en sourdine » (pendant un appel) et « Quitter rcord ». Relancer rcord depuis le menu Démarrer ramène la fenêtre déjà ouverte. Si Windows refuse de la mettre devant, son bouton clignote dans la barre des tâches. Hors appel, rcord réduit fortement sa mémoire tant qu’il est caché.
 
 ### Raccourcis dans tout Windows
 
 Pendant un appel, quand la fenêtre de rcord n’est pas au premier plan, la touche d’appuyer-pour-parler (onglet « Voix »), Ctrl+Maj+M (couper ou rétablir le micro) et, si vous lui en donnez un, le raccourci de sourdine marchent depuis n’importe quelle application ; les deux derniers se changent dans « Raccourcis clavier », un jeu compris. rcord passe par l’enregistrement de raccourcis standard de Windows, sans crochet clavier ni pilote. Le délai de relâchement réglé s’applique.
 
-Ces touches sont alors réservées à rcord : les autres applications ne les reçoivent plus pendant l’appel. Choisissez donc une touche que vous ne tapez pas, comme F13 à F24 (souvent attribuables à un bouton de souris), Pause ou une touche du pavé numérique. Ctrl, Maj, Alt ou Windows seuls, la touche Menu et la touche « < » ne peuvent pas servir de raccourci global ; un avertissement l’indique alors dans les paramètres utilisateur, section « Bureau Windows », et la touche ne marche que fenêtre au premier plan. Fenêtre au premier plan, la touche se comporte comme dans le navigateur.
+Ces touches sont alors réservées à rcord : les autres applications ne les reçoivent plus pendant l’appel. Choisissez donc une touche que vous ne tapez pas, comme F13 à F24 (souvent attribuables à un bouton de souris), Pause ou une touche du pavé numérique. Ctrl, Maj, Alt ou Windows seuls, la touche Menu et la touche « < » ne peuvent pas servir de raccourci global ; un avertissement l’indique alors dans les paramètres utilisateur, section « Bureau », et la touche ne marche que fenêtre au premier plan. Fenêtre au premier plan, la touche se comporte comme dans le navigateur.
 
 ### Notifications de Windows
 
@@ -662,17 +662,21 @@ Les notifications de rcord deviennent celles de Windows, avec les mêmes règles
 
 ### Mini-overlay vocal (J24)
 
-Paramètres utilisateur, section « Bureau Windows », « Mini-overlay vocal » : cochez « Pendant un appel, afficher les participants dans une petite fenêtre en haut à gauche, au-dessus des jeux ». Pendant un appel seulement, une liste compacte affiche chaque participant avec son avatar rond, un anneau vert quand il parle, les pastilles « micro coupé » et « sourdine », et le badge violet « Chuchote ». L’overlay est une simple fenêtre Windows toujours au premier plan : rien n’est injecté dans le jeu (ni DirectX ni Vulkan), il reste compatible avec les anticheats comme Vanguard, Easy Anti-Cheat ou BattlEye. Il n’apparaît pas au-dessus d’un jeu en plein écran exclusif : choisissez dans le jeu le mode « fenêtré sans bordure ».
+Paramètres utilisateur, section « Bureau », « Mini-overlay vocal » : cochez « Pendant un appel, afficher les participants dans une petite fenêtre en haut à gauche, au-dessus des jeux ». Pendant un appel seulement, une liste compacte affiche chaque participant avec son avatar rond, un anneau vert quand il parle, les pastilles « micro coupé » et « sourdine », et le badge violet « Chuchote ». L’overlay est une simple fenêtre Windows toujours au premier plan : rien n’est injecté dans le jeu (ni DirectX ni Vulkan), il reste compatible avec les anticheats comme Vanguard, Easy Anti-Cheat ou BattlEye. Il n’apparaît pas au-dessus d’un jeu en plein écran exclusif : choisissez dans le jeu le mode « fenêtré sans bordure ».
 
 « Verrouiller l’overlay » (coché par défaut) : les clics le traversent vers le jeu et il ne prend jamais le focus. Décochez pour le déplacer à la souris (un cadre pointillé ambre apparaît), puis recochez : sa position est retenue sur ce poste.
 
+### Sessions gardées dans le coffre de Windows
+
+Le jeton de session de chacun de vos comptes est rangé dans le Gestionnaire d’identification de Windows. Paramètres utilisateur, section « Bureau », « Sessions de cet ordinateur » dit où il se trouve. Une copie des fichiers de rcord ne suffit plus à prolonger vos sessions ; un programme lancé sous votre compte Windows peut encore les lire. Revenir à une version plus ancienne de rcord demande de vous reconnecter. Détails : [desktop-install.md](desktop-install.md#le-coffre-de-windows).
+
 ### Démarrage avec Windows
 
-Paramètres utilisateur, section « Bureau Windows », « Lancer rcord au démarrage de Windows, réduit dans la zone de notification » : désactivé par défaut, pour votre compte Windows seulement.
+Paramètres utilisateur, section « Bureau », « Lancer rcord au démarrage de Windows, réduit dans la zone de notification » : désactivé par défaut, pour votre compte Windows seulement.
 
 ## 19. Ce qui n’existe pas
 
-- Application de bureau pour Linux ou macOS : seule l’application Windows existe.
+- Application de bureau pour Linux ou macOS : seule l’application Windows existe. Le code compile sous ces deux systèmes, sans avoir été essayé.
 - Interface entièrement en anglais : seuls le menu des paramètres, les dates et la lecture vocale suivent le choix « English ».
 - Webhooks, robots, filtre AutoMod et automatisations personnalisées : les pages existent dans les paramètres du serveur mais décrivent ce que le serveur fait déjà, sans règle à créer.
 - Dossier de thèmes %APPDATA%\rcord\themes : les thèmes restent dans le navigateur ou la vue WebView2 (IndexedDB et stockage local).

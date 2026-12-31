@@ -13,6 +13,7 @@ import {
 } from "./cameraMask";
 import { SEGMENT_FAILED, SEGMENT_SLOW, claimCamera, releaseCamera, reportCamera } from "./cameraStatus";
 import { loadPersonalBackdrop } from "./backdropStore";
+import { effectRoute, engineCaps } from "./engineCaps";
 import { Segmenter } from "./segmentation";
 import type { SegmentMask } from "./segmentation";
 import { holdRelease } from "./webrtc";
@@ -415,6 +416,9 @@ async function throughCanvas(raw: MediaStream, settings: EffectSettings, backdro
 export async function applyCameraEffect(raw: MediaStream, settings: EffectSettings, lost: () => void): Promise<MediaStream> {
   if (settings.effect === "none") {
     return raw;
+  }
+  if (effectRoute(engineCaps()) === null) {
+    throw new Error("Ce moteur web ne sait pas composer un arrière-plan");
   }
   const backdrop = settings.effect === "image" ? await loadBackdrop(settings.image) : null;
   return throughInsertable(raw, settings, backdrop, lost) ?? (await throughCanvas(raw, settings, backdrop, lost));

@@ -16,7 +16,8 @@ import {
   toggleMark,
 } from "../src/lib/formatMarks.ts";
 import type { MarkId, TextEdit } from "../src/lib/formatMarks.ts";
-import { formatShortcut, literalPastePress, shortcutText } from "../src/lib/formatKeys.ts";
+import { formatShortcut, literalPastePress } from "../src/lib/formatKeys.ts";
+import { shownKeys } from "../src/lib/modKeys.ts";
 import type { FormatPress } from "../src/lib/formatKeys.ts";
 import { clampNumber, placeBar } from "../src/lib/formatGeometry.ts";
 import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../src/lib/markdown.ts";
@@ -368,8 +369,8 @@ test("shortcuts map to marks, bios and one-line fields only get the marks they r
   assert.deepEqual([...TITLE_MARKS], ["italic", "underline", "strike", "code", "spoiler"]);
   assert.equal(literalPastePress(press("V", { shift: true })), true);
   assert.equal(literalPastePress(press("v")), false);
-  assert.equal(shortcutText("Ctrl+Maj+X", true), "⌘⇧X");
-  assert.equal(shortcutText("Ctrl+B", false), "Ctrl+B");
+  assert.equal(shownKeys("Ctrl+Maj+X", true), "Cmd+Maj+X");
+  assert.equal(shownKeys("Ctrl+B", false), "Ctrl+B");
 });
 
 test("the bar stays inside the screen, above a selection on desktop and below it on touch", () => {

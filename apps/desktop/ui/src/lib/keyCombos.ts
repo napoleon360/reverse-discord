@@ -1,5 +1,6 @@
 import { MODIFIER_KEYS, parseCombo, typedKey } from "./keybinds";
 import type { Combo, KeyLike } from "./keybinds";
+import { shownKeys } from "./modKeys";
 
 function globalKey(event: KeyLike): string {
   const typed = [...event.key].length === 1 ? event.key.toUpperCase() : "";
@@ -23,7 +24,6 @@ export function comboLabel(binding: string | null, describe: (code: string) => s
     return "Aucun";
   }
   const key = /^(Key|Digit|Numpad|F\d)/.test(combo.key) || combo.key.length > 1 ? describe(combo.key) : combo.key;
-  return [combo.ctrl ? "Ctrl" : "", combo.alt ? "Alt" : "", combo.shift ? "Maj" : "", combo.meta ? "Win" : "", key]
-    .filter((part) => part !== "")
-    .join(" + ");
+  const held = [combo.ctrl ? "Ctrl" : "", combo.alt ? "Alt" : "", combo.shift ? "Maj" : "", combo.meta ? "Win" : ""];
+  return shownKeys([...held, key].filter((part) => part !== "").join(" + "));
 }

@@ -1,11 +1,11 @@
-use super::keymap::{self, KeyProblem};
+use super::platform::{self, KeyRefusal};
 use super::{lock, overlay, MAIN_WINDOW};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::mpsc;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
+use tauri_plugin_global_shortcut::{Shortcut, ShortcutEvent, ShortcutState};
 
 const PUSH_TO_TALK: &str = "push-to-talk";
 const TOGGLE_MUTE: &str = "toggle-mute";
@@ -14,7 +14,6 @@ const CUSTOM_EVENT: &str = "rcord:custom-shortcut";
 const CUSTOM_LIMIT: usize = 50;
 const PUSH_TO_TALK_TAKEN: &str = "La touche d'appuyer-pour-parler est déjà réservée par une autre application : elle ne marche que fenêtre au premier plan.";
 const TOGGLE_TAKEN: &str = "Ce raccourci global est déjà réservé par une autre application : il ne marche pas hors de rcord. Choisissez-en un autre dans Paramètres → Raccourcis clavier.";
-const TOGGLE_INVALID: &str = "Ce raccourci ne peut pas servir dans tout Windows avec la disposition de clavier active : choisissez une autre combinaison dans Paramètres → Raccourcis clavier.";
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -92,29 +91,31 @@ fn swap(
     if *current == wanted {
         return Ok(());
     }
-    let manager = app.global_shortcut();
+    let keys = platform::hotkeys();
     if let Some(previous) = current.take() {
-        let _ = manager.unregister(previous);
+        keys.unregister(app, previous);
     }
     if let Some(shortcut) = wanted {
-        manager.register(shortcut).map_err(|_| ())?;
+        if !keys.register(app, shortcut) {
+            return Err(());
+        }
         *current = Some(shortcut);
     }
     Ok(())
 }
 
 fn settle_toggle(app: &AppHandle, toggle: &mut Toggle, spec: Option<&str>) {
-    let (wanted, invalid) = match spec.map(keymap::resolve_global_combo) {
-        Some(Ok(shortcut)) => (Some(shortcut), false),
-        Some(Err(_)) => (None, true),
-        None => (None, false),
+    let (wanted, refused) = match spec.map(|spec| platform::hotkeys().combo(spec)) {
+        Some(Ok(shortcut)) => (Some(shortcut), None),
+        Some(Err(refusal)) => (None, Some(refusal)),
+        None => (None, None),
     };
     let changed = toggle.shortcut != wanted;
     let mut current = toggle.shortcut;
     if swap(app, &mut current, wanted).is_err() {
         toggle.problem = Some(TOGGLE_TAKEN.to_owned());
-    } else if invalid {
-        toggle.problem = Some(TOGGLE_INVALID.to_owned());
+    } else if let Some(refusal) = refused {
+        toggle.problem = Some(refusal.toggle.to_owned());
     } else if changed || wanted.is_none() {
         toggle.problem = None;
     }
@@ -127,14 +128,17 @@ fn reconcile(app: &AppHandle, registry: &mut Registry, probe: bool) {
     let deafen = registry.plan.toggle_deafen.clone();
     settle_toggle(app, &mut registry.toggle_deafen, deafen.as_deref());
 
-    let resolved: Option<Result<Shortcut, KeyProblem>> =
-        registry.plan.push_to_talk.as_deref().map(keymap::resolve);
+    let resolved: Option<Result<Shortcut, KeyRefusal>> = registry
+        .plan
+        .push_to_talk
+        .as_deref()
+        .map(|name| platform::hotkeys().key(name));
     let wanted = match resolved {
         Some(Ok(shortcut)) if !registry.focused => Some(shortcut),
         _ => None,
     };
     let mut problem = match resolved {
-        Some(Err(problem)) => Some(problem.message().to_owned()),
+        Some(Err(refusal)) => Some(refusal.held.to_owned()),
         Some(Ok(_)) if registry.focused && !probe => registry.push_to_talk_problem.clone(),
         _ => None,
     };
@@ -155,9 +159,9 @@ fn reconcile(app: &AppHandle, registry: &mut Registry, probe: bool) {
     registry.push_to_talk = current;
     if probe && registry.focused {
         if let Some(Ok(shortcut)) = resolved {
-            let manager = app.global_shortcut();
-            if manager.register(shortcut).is_ok() {
-                let _ = manager.unregister(shortcut);
+            let keys = platform::hotkeys();
+            if keys.register(app, shortcut) {
+                keys.unregister(app, shortcut);
             } else {
                 problem = Some(PUSH_TO_TALK_TAKEN.to_owned());
             }
@@ -184,25 +188,21 @@ fn settle_custom(
     registry: &mut Registry,
     entries: Vec<CustomEntry>,
 ) -> HashMap<String, String> {
-    let manager = app.global_shortcut();
+    let keys = platform::hotkeys();
     for (_, shortcut) in registry.custom.drain(..) {
-        let _ = manager.unregister(shortcut);
+        keys.unregister(app, shortcut);
     }
     let mut problems = HashMap::new();
     for entry in entries.into_iter().take(CUSTOM_LIMIT) {
-        let shortcut = match keymap::resolve_global_combo(&entry.combo) {
+        let shortcut = match keys.combo(&entry.combo) {
             Ok(shortcut) => shortcut,
-            Err(KeyProblem::NeedsModifier) => {
-                problems.insert(entry.id, KeyProblem::NeedsModifier.message().to_owned());
-                continue;
-            }
-            Err(_) => {
-                problems.insert(entry.id, TOGGLE_INVALID.to_owned());
+            Err(refusal) => {
+                problems.insert(entry.id, refusal.custom.to_owned());
                 continue;
             }
         };
         let doubled = registry.custom.iter().any(|(_, taken)| *taken == shortcut);
-        if doubled || manager.register(shortcut).is_err() {
+        if doubled || !keys.register(app, shortcut) {
             problems.insert(entry.id, TOGGLE_TAKEN.to_owned());
         } else {
             registry.custom.push((entry.id, shortcut));

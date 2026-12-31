@@ -5,11 +5,12 @@
   import { desktopShortcuts } from "../lib/desktopState";
   import { keybinds } from "../lib/keybinds";
   import { comboLabel } from "../lib/keyCombos";
-  import { DESKTOP } from "../lib/platform";
+  import { DESKTOP, SYSTEM } from "../lib/platform";
   import { keyLabel } from "../lib/pushToTalk";
   import { app, voiceInput } from "../lib/store";
   import { switchServer } from "../lib/guildActions";
   import RcordSwitch from "./RcordSwitch.svelte";
+  import DesktopSessions from "./settings/DesktopSessions.svelte";
 
   type Props = { part: "server" | "desktop" | "overlay" };
 
@@ -195,7 +196,11 @@
   </fieldset>
 {/snippet}
 
-{#if DESKTOP && part === "desktop"}
+{#if DESKTOP && part === "desktop" && SYSTEM !== "windows"}
+  <p class="ui-hint" data-testid="desktop-other-system">
+    Les réglages de bureau de rcord n'existent pour l'instant que sous Windows.
+  </p>
+{:else if DESKTOP && part === "desktop"}
   <fieldset class="ui-section first" data-testid="desktop-settings">
     <legend>Application de bureau</legend>
     <RcordSwitch
@@ -242,6 +247,7 @@
       <p class="ui-alert warning" role="status">{$desktopShortcuts.toggleDeafen}</p>
     {/if}
   </fieldset>
+  <DesktopSessions />
   {@render overlaySection(false)}
 {:else if DESKTOP && part === "overlay"}
   {@render overlaySection(true)}

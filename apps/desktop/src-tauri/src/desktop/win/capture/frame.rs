@@ -1,17 +1,12 @@
+pub use crate::desktop::capture::Size;
+use crate::desktop::capture::{MAX_SIDE, MIN_SIDE};
+
 pub const HEADER_LEN: usize = 16;
 pub const VIDEO_KIND: u8 = 1;
 pub const AUDIO_KIND: u8 = 2;
 pub const SHARED_VIDEO_KIND: u8 = 3;
 pub const I420_FORMAT: u8 = 1;
-pub const MIN_SIDE: u32 = 16;
-pub const MAX_SIDE: u32 = 4096;
 const WEIGHT_ONE: u32 = 256;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Size {
-    pub width: u32,
-    pub height: u32,
-}
 
 #[derive(Clone, Copy)]
 pub struct Picture<'a> {

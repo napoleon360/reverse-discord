@@ -309,6 +309,7 @@ export async function openVoiceRig(): Promise<{
   };
   define("localStorage", new FakeStorage());
   define("WebSocket", Socket);
+  define("RTCPeerConnection", class {});
   define("BroadcastChannel", Tab);
   define("fetch", async (url: string, init: { method?: string; body?: string } = {}) => {
     const { pathname } = new URL(url, "https://example.org");

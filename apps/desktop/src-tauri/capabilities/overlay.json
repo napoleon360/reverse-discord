@@ -1,6 +1,14 @@
 {
   "identifier": "voice-overlay",
-  "description": "Event listening and dragging for the voice overlay window, which reads its state through the overlay_snapshot application command.",
+  "description": "Event listening, dragging and the four application commands of the voice overlay window.",
   "windows": ["voice-overlay"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-start-dragging"]
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "allow-overlay-snapshot",
+    "allow-overlay-fit",
+    "allow-overlay-hit-zones",
+    "allow-overlay-action"
+  ]
 }

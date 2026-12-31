@@ -2,6 +2,7 @@
   import { focusTrap } from "../lib/a11y";
   import { keybinds } from "../lib/keybinds";
   import { comboLabel } from "../lib/keyCombos";
+  import { shownKeys } from "../lib/modKeys";
   import { keyLabel } from "../lib/pushToTalk";
   import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
@@ -59,7 +60,7 @@
         { keys: ["Ctrl", "Maj", "S"], action: "Spoiler" },
         { keys: ["Ctrl", "K"], action: "Lien masqué avec texte et adresse" },
         { keys: ["Alt", "F10"], action: "Aller dans la barre de mise en forme ; Échap pour revenir au texte" },
-        { keys: ["Ctrl", "Z"], action: "Annuler la dernière mise en forme (Ctrl+Y pour la rétablir)" },
+        { keys: ["Ctrl", "Z"], action: `Annuler la dernière mise en forme (${shownKeys("Ctrl+Y")} pour la rétablir)` },
         { keys: ["Ctrl", "Maj", "V"], action: "Coller tel quel : les caractères Markdown collés restent du texte" },
       ],
     },
@@ -105,7 +106,7 @@
           <div class="row" data-testid="shortcut-row">
             <dt>
               {#each item.keys as key, index (index)}
-                {#if index > 0}<span class="plus">+</span>{/if}<kbd>{key}</kbd>
+                {#if index > 0}<span class="plus">+</span>{/if}<kbd>{shownKeys(key)}</kbd>
               {/each}
             </dt>
             <dd>{item.action}</dd>
