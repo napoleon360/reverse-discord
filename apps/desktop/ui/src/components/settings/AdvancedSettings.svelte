@@ -4,7 +4,8 @@
   import { setDisplay } from "../../lib/displayPrefsEdit";
   import { ownName } from "../../lib/look";
   import { shownKeys } from "../../lib/modKeys";
-  import { DESKTOP, SYSTEM, SYSTEM_LABELS } from "../../lib/platform";
+  import { DESKTOP } from "../../lib/platform";
+  import { SYSTEM, SYSTEM_LABELS } from "../../lib/system";
   import { LEGACY_CAPTURE_KEY, readLegacyCapture } from "../../lib/screenPicker";
   import { restartInSafeMode } from "../../lib/safeMode";
   import { app } from "../../lib/store";

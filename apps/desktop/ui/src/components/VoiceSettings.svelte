@@ -39,7 +39,8 @@
   import NoiseStatusLine from "./NoiseStatusLine.svelte";
   import OsDuckingSettings from "./OsDuckingSettings.svelte";
   import { effectRoute, engineCaps } from "../lib/engineCaps";
-  import { DESKTOP, SYSTEM } from "../lib/platform";
+  import { DESKTOP } from "../lib/platform";
+  import { SYSTEM } from "../lib/system";
   import Icon from "./Icon.svelte";
   import LevelMeter from "./LevelMeter.svelte";
   import RcordSelect from "./RcordSelect.svelte";

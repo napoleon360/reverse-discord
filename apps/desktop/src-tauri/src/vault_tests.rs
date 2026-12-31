@@ -135,14 +135,29 @@ fn a_renewed_session_always_ranks_after_the_copies_known_before_it() {
     let (vault, _) = vault();
     let first = vault.adopt(HOME, "7", &token('a')).expect("adopted");
     assert_eq!(first.turn, 0);
-    let second = vault.store(HOME, "7", &token('b'), 0).expect("stored");
-    assert!(second.turn > 1);
-    let ahead = now_ms() + 86_400_000;
-    let third = vault.store(HOME, "7", &token('c'), ahead).expect("stored");
-    assert_eq!(third.turn, ahead + 1);
-    let fourth = vault.store(HOME, "7", &token('d'), 0).expect("stored");
-    assert_eq!(fourth.turn, ahead + 2);
-    assert_eq!(vault.read(HOME, "7"), Ok(Some(fourth)));
+    let second = vault.store(HOME, "7", &token('b'), 5).expect("stored");
+    assert_eq!(second.turn, 5);
+    let third = vault.store(HOME, "7", &token('c'), 9).expect("stored");
+    assert_eq!(third.turn, 9);
+    assert_eq!(vault.store(HOME, "7", &token('c'), 9), Ok(third.clone()));
+    assert_eq!(vault.read(HOME, "7"), Ok(Some(third)));
+}
+
+#[test]
+fn a_write_that_ends_late_never_covers_a_newer_session() {
+    let (vault, _) = vault();
+    let newest = vault.store(HOME, "7", &token('c'), 9).expect("stored");
+    for (digit, turn) in [('b', 5), ('b', 9), ('d', 1)] {
+        assert_eq!(
+            vault.store(HOME, "7", &token(digit), turn),
+            Err(VaultIssue::Stale)
+        );
+    }
+    assert_eq!(
+        vault.store(HOME, "7", &token('d'), 0),
+        Err(VaultIssue::Invalid)
+    );
+    assert_eq!(vault.read(HOME, "7"), Ok(Some(newest)));
 }
 
 #[test]
@@ -168,14 +183,14 @@ fn a_write_that_is_refused_cut_or_impossible_is_reported() {
     let kept = vault.adopt(HOME, "7", &token('a')).expect("adopted");
     shelf.0.full.store(true, Ordering::Relaxed);
     assert_eq!(
-        vault.store(HOME, "7", &token('b'), 0),
+        vault.store(HOME, "7", &token('b'), 5),
         Err(VaultIssue::Refused)
     );
     assert_eq!(vault.read(HOME, "7"), Ok(Some(kept)));
     shelf.0.full.store(false, Ordering::Relaxed);
     shelf.0.cuts.store(true, Ordering::Relaxed);
     assert_eq!(
-        vault.store(HOME, "7", &token('b'), 0),
+        vault.store(HOME, "7", &token('b'), 5),
         Err(VaultIssue::Altered)
     );
     assert_eq!(
@@ -248,14 +263,14 @@ fn a_name_outside_the_sessions_of_rcord_is_refused_everywhere() {
             Err(VaultIssue::Invalid)
         );
         assert_eq!(
-            vault.store(server, account, &token('a'), 0),
+            vault.store(server, account, &token('a'), 5),
             Err(VaultIssue::Invalid)
         );
         assert_eq!(vault.erase(server, account), Err(VaultIssue::Invalid));
     }
     for refused in ["", "court", &"A".repeat(TOKEN_LEN), &"a".repeat(3000)] {
         assert_eq!(vault.adopt(HOME, "1", refused), Err(VaultIssue::Invalid));
-        assert_eq!(vault.store(HOME, "1", refused, 0), Err(VaultIssue::Invalid));
+        assert_eq!(vault.store(HOME, "1", refused, 5), Err(VaultIssue::Invalid));
     }
     assert!(shelf.names().is_empty());
 }

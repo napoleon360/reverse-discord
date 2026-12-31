@@ -54,6 +54,22 @@ export class Coffer {
   absent = false;
   full = false;
   mute = false;
+  hung = false;
+  calls = 0;
+  private waiting: (() => void)[] = [];
+
+  wake(): void {
+    this.hung = false;
+    this.waiting.splice(0).forEach((resume) => resume());
+  }
+
+  private async answer<T>(work: () => T): Promise<T> {
+    this.calls += 1;
+    if (this.hung) {
+      await new Promise<void>((resume) => this.waiting.push(resume));
+    }
+    return work();
+  }
 
   bridge(power: Power): VaultBridge {
     const nameOf = (server: string, id: string): string => {
@@ -73,26 +89,34 @@ export class Coffer {
       return copy;
     };
     return {
-      state: async () => ({ ready: !this.absent }),
-      read: async (server, id) => {
-        power.use("read");
-        return this.entries.get(nameOf(server, id)) ?? null;
-      },
-      adopt: async (server, id, token) => {
-        const name = nameOf(server, id);
-        power.use("adopt");
-        return this.entries.get(name) ?? write(name, { turn: 0, token });
-      },
-      store: async (server, id, token, after) => {
-        const name = nameOf(server, id);
-        power.use("store");
-        return write(name, { turn: Math.max(after, this.entries.get(name)?.turn ?? 0, 1_800_000_000_000) + 1, token });
-      },
-      erase: async (server, id) => {
-        const name = nameOf(server, id);
-        power.use("erase");
-        this.entries.delete(name);
-      },
+      state: () => this.answer(() => ({ ready: !this.absent })),
+      read: (server, id) =>
+        this.answer(() => {
+          power.use("read");
+          return this.entries.get(nameOf(server, id)) ?? null;
+        }),
+      adopt: (server, id, token) =>
+        this.answer(() => {
+          const name = nameOf(server, id);
+          power.use("adopt");
+          return this.entries.get(name) ?? write(name, { turn: 0, token });
+        }),
+      store: (server, id, token, turn) =>
+        this.answer(() => {
+          const name = nameOf(server, id);
+          power.use("store");
+          const found = this.entries.get(name);
+          if (found !== undefined && found.turn >= turn && !(found.turn === turn && found.token === token)) {
+            throw "stale";
+          }
+          return write(name, { turn, token });
+        }),
+      erase: (server, id) =>
+        this.answer(() => {
+          const name = nameOf(server, id);
+          power.use("erase");
+          this.entries.delete(name);
+        }),
     };
   }
 }

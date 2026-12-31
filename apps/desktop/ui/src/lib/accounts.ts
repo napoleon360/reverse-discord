@@ -15,7 +15,6 @@ import {
 import type { SavedAccount } from "./accountVault";
 import { forgetRooms } from "./sealMemory";
 import { forgetSecrets } from "./secretMemory";
-import { SESSION_CLOSED } from "./signOuts";
 import { releaseSession, sessionVault, vaultHolds } from "./vaultGate";
 import { ownerOf } from "./look";
 import { oweErasure } from "./lookDebt";
@@ -57,7 +56,7 @@ function entryOf(user: User, refresh: string | null): SavedAccount {
     username: user.username,
     display_name: user.display_name,
     avatar_url: user.avatar_url,
-    refresh: api.SERVED_ORIGIN === null && !vaultHolds() ? refresh : null,
+    refresh: api.SERVED_ORIGIN === null && !vaultHolds(server(), user.id) ? refresh : null,
     saved_at: Date.now(),
   };
 }
@@ -121,18 +120,17 @@ function present(target: SavedAccount, refresh: string | null): Promise<Session>
 }
 
 function refused(failure: unknown): boolean {
-  return failure instanceof api.ApiError && (failure.status === 401 || failure.status === 403);
+  return failure instanceof api.ApiError && api.closesSession(failure);
 }
 
-async function renew(target: SavedAccount): Promise<Session> {
+async function renew(target: SavedAccount, leaving = false): Promise<Session> {
   const opening = sessionVault();
   if (opening === null) {
     return present(target, target.refresh);
   }
   const vault = await opening;
-  await vault.ready();
-  let refusal: unknown = new api.ApiError(401, null, "Session expirée");
-  const latest = vault.knows(target.server, target.id) ? null : target.refresh;
+  let refusal: unknown = new api.ApiError(403, api.SESSION_CLOSED, "Session expirée");
+  const latest = leaving && !vault.knows(target.server, target.id) ? target.refresh : null;
   const answer = await vault.renew<Session>(target.server, target.id, latest, (copy) =>
     present(target, copy).catch((failure: unknown) => {
       if (!refused(failure)) {
@@ -222,13 +220,13 @@ export async function forget(target: SavedAccount): Promise<void> {
     return;
   }
   try {
-    const session = await renew(target);
+    const session = await renew(target, true);
     await fetch(`${api.getBaseUrl()}/api/v1/auth/logout`, {
       method: "POST",
       headers: { authorization: `Bearer ${session.token}` },
     });
   } catch (failure) {
-    if (!(failure instanceof api.ApiError && failure.code === SESSION_CLOSED)) {
+    if (!(failure instanceof api.ApiError && failure.code === api.SESSION_CLOSED)) {
       oweSignOut(target.id, api.SERVED_ORIGIN !== null);
       finishSignOuts();
     }

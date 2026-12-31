@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const SECRET_MAX: usize = 2560;
 const SERVER_MAX: usize = 255;
@@ -15,6 +14,7 @@ pub enum VaultIssue {
     Refused,
     Invalid,
     Altered,
+    Stale,
 }
 
 pub trait SecureVaultBackend: Send + Sync {
@@ -75,12 +75,6 @@ pub fn entry_name(prefix: &str, server: &str, account: &str) -> Result<String, V
         return Err(VaultIssue::Invalid);
     }
     Ok(format!("{prefix}{server} compte {account}"))
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
 pub struct Vault {
@@ -155,22 +149,22 @@ impl Vault {
         server: &str,
         account: &str,
         token: &str,
-        after: u64,
+        turn: u64,
     ) -> Result<Kept, VaultIssue> {
         let name = entry_name(self.prefix, server, account)?;
-        if !valid_token(token) {
+        if !valid_token(token) || turn == ADOPTED {
             return Err(VaultIssue::Invalid);
         }
         let _entered = self.enter();
-        let previous = self.current(&name)?.map_or(0, |kept| kept.turn);
-        self.put(
-            &name,
-            account,
-            Kept {
-                turn: now_ms().max(previous.max(after).saturating_add(1)),
-                token: token.to_owned(),
-            },
-        )
+        let kept = Kept {
+            turn,
+            token: token.to_owned(),
+        };
+        match self.current(&name)? {
+            Some(found) if found == kept => Ok(kept),
+            Some(found) if found.turn >= turn => Err(VaultIssue::Stale),
+            _ => self.put(&name, account, kept),
+        }
     }
 
     pub fn erase(&self, server: &str, account: &str) -> Result<(), VaultIssue> {

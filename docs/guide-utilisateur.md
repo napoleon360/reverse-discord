@@ -668,7 +668,7 @@ Paramètres utilisateur, section « Bureau », « Mini-overlay vocal » : cochez
 
 ### Sessions gardées dans le coffre de Windows
 
-Le jeton de session de chacun de vos comptes est rangé dans le Gestionnaire d’identification de Windows. Paramètres utilisateur, section « Bureau », « Sessions de cet ordinateur » dit où il se trouve. Une copie des fichiers de rcord ne suffit plus à prolonger vos sessions ; un programme lancé sous votre compte Windows peut encore les lire. Revenir à une version plus ancienne de rcord demande de vous reconnecter. Détails : [desktop-install.md](desktop-install.md#le-coffre-de-windows).
+Le jeton de session de chacun de vos comptes est rangé dans le Gestionnaire d’identification de Windows. Paramètres utilisateur, section « Bureau », « Sessions de cet ordinateur » dit où il se trouve. Une copie des fichiers de rcord ne suffit plus à prolonger vos sessions ; un programme lancé sous votre compte Windows peut encore les lire. Si le coffre ne répond pas, rcord le dit, n’efface rien et réessaie tout seul. Revenir à une version plus ancienne de rcord demande de vous reconnecter. Détails : [desktop-install.md](desktop-install.md#le-coffre-de-windows).
 
 ### Démarrage avec Windows
 

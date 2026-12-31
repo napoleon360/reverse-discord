@@ -508,6 +508,29 @@ fn a_window_chosen_by_its_number_passes_the_filter_of_the_list() {
 }
 
 #[test]
+fn a_number_given_to_another_program_is_refused_and_a_title_lost_for_a_moment_is_not() {
+    let own = 99;
+    let offers = [sources::Offer {
+        window: 7,
+        process: application().process_id,
+    }];
+    let mut untitled = application();
+    untitled.title = "  ".into();
+    let kept = sources::recognized(&offers, 7, untitled.clone()).expect("the same window");
+    assert_eq!(sources::refusal("7", &kept, false, own), None);
+    let unknown = sources::recognized(&offers, 8, untitled).expect("never offered");
+    assert!(sources::refusal("8", &unknown, false, own).is_some());
+    let mut other = application();
+    other.process_id += 1;
+    assert_eq!(sources::recognized(&offers, 7, other.clone()), None);
+    assert_eq!(sources::recognized(&[], 7, other.clone()), Some(other));
+    let mut hidden = application();
+    hidden.visible = false;
+    let hidden = sources::recognized(&offers, 7, hidden).expect("the same window");
+    assert!(sources::refusal("7", &hidden, false, own).is_some());
+}
+
+#[test]
 fn the_real_windows_the_list_hides_are_refused_by_their_number() {
     let offered: Vec<String> = sources::shareable_windows()
         .into_iter()

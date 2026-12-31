@@ -5,7 +5,7 @@ import type { AppMessage } from "./appTypes";
 import type { CustomStatus } from "./richPresence";
 import type { CosmeticTheme, Cosmetics } from "./cosmeticIds";
 import type { StreamerSync } from "./streamerSync";
-import { sessionVault } from "./vaultGate";
+import { sessionVault, vaultIssue } from "./vaultGate";
 
 export { serverAddressIssue };
 
@@ -999,6 +999,7 @@ function servedOrigin(): string | null {
 export const SERVED_ORIGIN = servedOrigin();
 export const DEFAULT_BASE_URL = SERVED_ORIGIN ?? (DESKTOP ? "" : LOCAL_BASE_URL);
 export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+export const SESSION_CLOSED = 40067;
 export const HTTPS_REQUIRED_CODE = 40030;
 export const ATTACHMENTS_PER_MESSAGE = 10;
 export const UPLOAD_ABORTED = 499;
@@ -1109,6 +1110,13 @@ async function rotate(before: string | null): Promise<RenewalOutcome> {
   }
 }
 
+export function closesSession({ status, code }: ApiError): boolean {
+  if (DESKTOP) {
+    return code === SESSION_CLOSED || (status === 401 && code !== null);
+  }
+  return status === 401 || status === 403;
+}
+
 async function present(copy: string | null, account: string | null): Promise<Session | "refused" | "unavailable"> {
   const response = await fetch(`${baseUrl}/api/v1/auth/refresh`, {
     method: "POST",
@@ -1119,7 +1127,7 @@ async function present(copy: string | null, account: string | null): Promise<Ses
     }),
   });
   if (!response.ok) {
-    return response.status === 401 || response.status === 403 ? "refused" : "unavailable";
+    return closesSession(toApiError(response.status, await response.text())) ? "refused" : "unavailable";
   }
   return (await response.json()) as Session;
 }
@@ -1220,7 +1228,7 @@ export async function request<T>(
       const outcome = await refreshSession();
       check();
       if (outcome === "unavailable") {
-        throw new UnreachableError(null);
+        throw new UnreachableError(vaultIssue());
       }
       if (outcome === "refused") {
         throw failure;
@@ -1311,7 +1319,8 @@ async function send<T>(method: string, path: string, body: unknown, authenticate
     throw new UnreachableError(failure);
   }
   if (!response.ok) {
-    throw toApiError(response.status, text);
+    const failure = toApiError(response.status, text);
+    throw DESKTOP && failure.status === 401 && failure.code === null ? new UnreachableError(null) : failure;
   }
   const contentType = response.headers.get("content-type") ?? "";
   if (contentType.includes("text/csv")) {

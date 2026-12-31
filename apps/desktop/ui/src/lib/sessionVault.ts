@@ -8,8 +8,9 @@ const REFRESH_KEY = "rcord.refresh";
 const TOKEN_KEY = "rcord.token";
 const BASE_URL_KEY = "rcord.baseUrl";
 export const RECORD_KEY = "rcord.vault";
-export const BRIDGE_TIMEOUT_MS = 5000;
+export const VAULT_TIMES = { answer: 3_000, gap: 5_000, patience: 30_000, lost: 60_000 };
 const LEFT_BEHIND = 1;
+const ASK_AGAIN = 1;
 const TOKEN = /^[0-9a-f]{64}$/;
 
 export type Copy = { turn: number; token: string };
@@ -17,11 +18,12 @@ export type VaultBridge = {
   state: () => Promise<{ ready: boolean }>;
   read: (server: string, account: string) => Promise<Copy | null>;
   adopt: (server: string, account: string, token: string) => Promise<Copy>;
-  store: (server: string, account: string, token: string, after: number) => Promise<Copy>;
+  store: (server: string, account: string, token: string, turn: number) => Promise<Copy>;
   erase: (server: string, account: string) => Promise<void>;
 };
 export type Shelf = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-export type VaultPlace = "opening" | "vault" | "page" | "mixed";
+export type VaultPlace = "opening" | "vault" | "page" | "mixed" | "silent";
+export type VaultTrouble = "refused" | "silent";
 type Account = { server: string; id: string };
 type Held = { turns: Record<string, number>; copies: Record<string, Copy>; owed: string[] };
 type Renewed = { refresh_token?: string | null; user?: { id: string } };
@@ -29,6 +31,10 @@ type Answer<T> = T | "refused" | "unavailable";
 
 export class VaultUnreadable extends Error {
   override name = "VaultUnreadable";
+
+  constructor() {
+    super("Le coffre de Windows ne répond pas, mais rien n'a été effacé");
+  }
 }
 
 function keyOf(server: string, id: string): string {
@@ -74,44 +80,62 @@ export function readHeld(raw: string | null): Held {
   return held;
 }
 
+function wholeList(raw: string | null): boolean {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? "[]");
+    return Array.isArray(parsed) && parsed.length === readVault(raw).length;
+  } catch {
+    return false;
+  }
+}
+
 export class SessionVault {
   private readonly bridge: VaultBridge;
   private readonly shelf: Shelf;
-  private readonly tell: () => void;
+  private readonly tell: (trouble: VaultTrouble) => void;
+  private readonly times: typeof VAULT_TIMES;
   private readonly passes = new Map<string, number>();
   private readonly shown = writable<VaultPlace>("opening");
   private readonly unkept = new Set<string>();
+  private readonly spent = new Set<string>();
+  private readonly refusals = new Set<string>();
+  private readonly told = new Set<VaultTrouble>();
   private queue: Promise<unknown> = Promise.resolve();
   private opening: Promise<void> | null = null;
-  private told = false;
+  private entering = false;
   private open = false;
+  private absent = false;
+  private tried = 0;
+  private late: { since: number } | null = null;
+  private silentSince: number | null = null;
+  private stopped: VaultUnreadable | null = null;
 
-  constructor(bridge: VaultBridge, shelf: Shelf, tell: () => void) {
+  constructor(bridge: VaultBridge, shelf: Shelf, tell: (trouble: VaultTrouble) => void, times = VAULT_TIMES) {
     this.bridge = bridge;
     this.shelf = shelf;
     this.tell = tell;
+    this.times = times;
   }
 
   get place(): Readable<VaultPlace> {
     return this.shown;
   }
 
-  get holds(): boolean {
-    return this.open;
+  get issue(): Error | null {
+    return this.stopped;
+  }
+
+  holds(server: string, id: string | null): boolean {
+    return this.open || (id !== null && this.knows(server, id));
   }
 
   ready(): Promise<void> {
-    this.opening ??= this.serial(async () => {
-      this.open = await this.bridge.state().then(
-        (state) => state.ready === true,
-        () => false,
-      );
-      if (this.open) {
-        await this.moveAll();
-        await this.settle();
-      }
-      this.show();
-    });
+    if (this.opening === null || (!this.open && !this.entering && Date.now() - this.tried >= this.times.gap)) {
+      this.entering = true;
+      this.opening = this.serial(() => this.enter()).finally(() => {
+        this.entering = false;
+      });
+    }
     return this.opening;
   }
 
@@ -121,18 +145,40 @@ export class SessionVault {
     latest: string | null,
     present: (token: string) => Promise<Answer<T>>,
   ): Promise<Answer<T>> {
-    await this.ready();
-    const pass = this.pass(server, id);
-    const known = await this.serial(() => this.copies(server, id));
-    for (const token of new Set(latest === null ? known : [latest, ...known])) {
+    const pass = id === null ? null : this.pass(server, id);
+    const offered = new Set(this.spent);
+    const offer = async (token: string): Promise<Answer<T>> => {
+      offered.add(token);
       const answer = await present(token);
-      if (answer === "refused") {
-        continue;
-      }
       if (answer !== "unavailable") {
-        await this.keep(server, answer.user?.id ?? id, answer.refresh_token ?? null, id === null ? null : pass);
+        this.spent.add(token);
+      }
+      if (typeof answer !== "string") {
+        await this.ready();
+        await this.keep(server, answer.user?.id ?? id, answer.refresh_token ?? null, pass);
       }
       return answer;
+    };
+    this.stopped = null;
+    if (latest !== null && !offered.has(latest)) {
+      const answer = await offer(latest);
+      if (answer !== "refused") {
+        return answer;
+      }
+    }
+    await this.ready();
+    const { tokens, sure } = await this.serial(() => this.copies(server, id));
+    for (const token of tokens) {
+      const answer = offered.has(token) ? "refused" : await offer(token);
+      if (answer !== "refused") {
+        return answer;
+      }
+    }
+    if (!sure) {
+      throw this.stop();
+    }
+    if (id !== null) {
+      this.refusals.add(keyOf(server, id));
     }
     return "refused";
   }
@@ -143,22 +189,17 @@ export class SessionVault {
     await this.keep(server, id, token, pass);
   }
 
-  async release(server: string, id: string): Promise<void> {
+  async release(server: string, id: string, decided = true): Promise<void> {
     const key = keyOf(server, id);
+    if (!decided && !this.refusals.has(key)) {
+      return;
+    }
     const pass = this.advance(server, id);
     this.unkept.delete(key);
-    this.edit((held) => {
-      delete held.copies[key];
-      if (key in held.turns) {
-        held.owed = [...new Set([...held.owed, key])];
-      }
-    });
+    this.owe([key]);
     await this.ready();
     await this.serial(async () => {
-      if (this.open && pass === this.pass(server, id)) {
-        this.edit((held) => {
-          held.owed = [...new Set([...held.owed, key])];
-        });
+      if (pass === this.pass(server, id)) {
         await this.settle();
       }
     });
@@ -166,7 +207,9 @@ export class SessionVault {
   }
 
   knows(server: string, id: string): boolean {
-    return this.open && keyOf(server, id) in this.held().turns;
+    const { turns, copies } = this.held();
+    const key = keyOf(server, id);
+    return key in turns || key in copies;
   }
 
   private serial<T>(task: () => Promise<T>): Promise<T> {
@@ -175,14 +218,98 @@ export class SessionVault {
     return turn;
   }
 
-  private pass(server: string, id: string | null): number {
-    return id === null ? 0 : (this.passes.get(keyOf(server, id)) ?? 0);
+  private pass(server: string, id: string): number {
+    return this.passes.get(keyOf(server, id)) ?? 0;
   }
 
   private advance(server: string, id: string): number {
     const next = this.pass(server, id) + 1;
     this.passes.set(keyOf(server, id), next);
+    this.refusals.delete(keyOf(server, id));
     return next;
+  }
+
+  private timed<T>(call: () => Promise<T>): Promise<T> {
+    if (this.late !== null && Date.now() - this.late.since < this.times.lost) {
+      return Promise.reject(new VaultUnreadable());
+    }
+    const flight = call();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const late = { since: Date.now() };
+        const answered = (): void => {
+          this.late = this.late === late ? null : this.late;
+        };
+        this.late = late;
+        this.open = false;
+        flight.then(answered, answered);
+        reject(new VaultUnreadable());
+      }, this.times.answer);
+      flight.then(resolve, reject).finally(() => clearTimeout(timer));
+    });
+  }
+
+  private async ask<T>(call: () => Promise<T>): Promise<T> {
+    try {
+      const answer = await this.timed(call);
+      this.heard();
+      return answer;
+    } catch (issue) {
+      if (issue !== "refused" && issue !== "invalid" && issue !== "altered" && issue !== "stale") {
+        this.silentSince ??= Date.now();
+      }
+      throw issue;
+    }
+  }
+
+  private heard(): void {
+    this.silentSince = null;
+    this.stopped = null;
+    this.told.delete("silent");
+    if (!this.open && !this.absent) {
+      this.tried = ASK_AGAIN;
+    }
+  }
+
+  private warn(trouble: VaultTrouble): void {
+    if (!this.told.has(trouble)) {
+      this.told.add(trouble);
+      this.tell(trouble);
+    }
+  }
+
+  private async enter(): Promise<void> {
+    const first = this.tried === 0;
+    this.tried = Date.now();
+    try {
+      this.open = (await this.timed(() => this.bridge.state())).ready === true;
+      this.absent = !this.open;
+    } catch {
+      this.open = false;
+      this.absent = false;
+      this.silentSince ??= Date.now();
+    }
+    if (first) {
+      this.oweOrphans();
+    }
+    if (this.open) {
+      await this.settle();
+      await this.moveAll();
+      await this.probe();
+    }
+    this.show();
+  }
+
+  private async probe(): Promise<void> {
+    const [key] = Object.keys(this.held().turns);
+    if (this.silentSince !== null && this.open) {
+      if (key === undefined) {
+        this.heard();
+      } else {
+        const { server, id } = accountOf(key);
+        await this.ask(() => this.bridge.read(server, id)).catch(() => undefined);
+      }
+    }
   }
 
   private recall(key: string): string | null {
@@ -213,6 +340,15 @@ export class SessionVault {
     }
   }
 
+  private owe(keys: readonly string[]): void {
+    this.edit((held) => {
+      for (const key of keys) {
+        delete held.copies[key];
+      }
+      held.owed = [...new Set([...held.owed, ...keys])];
+    });
+  }
+
   private active(): Account | null {
     const server = this.recall(BASE_URL_KEY);
     const id = this.recall(ACTIVE_KEY);
@@ -241,68 +377,108 @@ export class SessionVault {
     }
   }
 
-  private async moveAll(): Promise<void> {
+  private accounts(): Account[] {
     const active = this.active();
-    const accounts: Account[] = active === null ? [] : [active];
-    for (const { server, id } of readVault(this.recall(VAULT_KEY))) {
-      if (active === null || !this.isActive(server, id)) {
-        accounts.push({ server, id });
-      }
+    const others = readVault(this.recall(VAULT_KEY)).filter(({ server, id }) => !this.isActive(server, id));
+    return [...(active === null ? [] : [active]), ...others.map(({ server, id }) => ({ server, id }))];
+  }
+
+  private oweOrphans(): void {
+    const list = this.recall(VAULT_KEY);
+    if (!wholeList(list)) {
+      return;
     }
-    for (const { server, id } of accounts) {
+    const active = this.active();
+    const living = new Set(this.accounts().map(({ server, id }) => keyOf(server, id)));
+    if (active !== null && this.recall(TOKEN_KEY) === null && !readVault(list).some((entry) => this.isActive(entry.server, entry.id))) {
+      living.delete(keyOf(active.server, active.id));
+    }
+    const { turns, copies } = this.held();
+    const orphans = Object.keys({ ...turns, ...copies }).filter((key) => !living.has(key));
+    if (orphans.length > 0) {
+      this.owe(orphans);
+    }
+  }
+
+  private async moveAll(): Promise<void> {
+    for (const { server, id } of this.accounts()) {
       try {
         await this.move(server, id);
       } catch {
-        this.unkept.add(keyOf(server, id));
+        if (this.open) {
+          this.unkept.add(keyOf(server, id));
+        }
       }
-    }
-    const living = new Set(accounts.map(({ server, id }) => keyOf(server, id)));
-    if (active !== null && this.recall(TOKEN_KEY) === null && !readVault(this.recall(VAULT_KEY)).some((entry) => this.isActive(entry.server, entry.id))) {
-      living.delete(keyOf(active.server, active.id));
-    }
-    const orphans = Object.keys(this.held().turns).filter((key) => !living.has(key));
-    if (orphans.length > 0) {
-      this.edit((held) => {
-        held.owed = [...new Set([...held.owed, ...orphans])];
-      });
+      if (!this.open) {
+        return;
+      }
     }
   }
 
   private async move(server: string, id: string): Promise<void> {
+    const key = keyOf(server, id);
     const old = this.leftBehind(server, id);
+    const { copies, owed } = this.held();
+    if (owed.includes(key)) {
+      return;
+    }
+    if (key in copies) {
+      await this.put(server, id, copies[key]);
+      if (old === copies[key].token) {
+        this.sweep(server, id);
+      }
+      return;
+    }
     if (old === null) {
       return;
     }
-    const kept = await this.bridge.adopt(server, id, old);
-    const read = await this.bridge.read(server, id);
+    const kept = await this.ask(() => this.bridge.adopt(server, id, old));
+    const read = await this.ask(() => this.bridge.read(server, id));
     if (read === null || read.token !== kept.token || read.turn !== kept.turn) {
       throw new VaultUnreadable();
     }
-    const key = keyOf(server, id);
     const noted = this.edit((held) => {
       held.turns[key] = kept.turn;
-      held.owed = held.owed.filter((other) => other !== key);
     });
     if (noted && kept.token === old) {
       this.sweep(server, id);
     }
   }
 
-  private async copies(server: string, id: string | null): Promise<string[]> {
+  private async put(server: string, id: string, copy: Copy): Promise<void> {
+    const key = keyOf(server, id);
+    const kept = await this.ask(() => this.bridge.store(server, id, copy.token, copy.turn));
+    this.edit((held) => {
+      held.turns[key] = kept.turn;
+      held.owed = held.owed.filter((other) => other !== key);
+      delete held.copies[key];
+    });
+    this.unkept.delete(key);
+  }
+
+  private async copies(server: string, id: string | null): Promise<{ tokens: string[]; sure: boolean }> {
     const old = this.leftBehind(server, id);
     if (id === null) {
-      return old === null ? [] : [old];
+      return { tokens: old === null ? [] : [old], sure: true };
     }
     const { turns, copies } = this.held();
     const key = keyOf(server, id);
+    const onPage = key in copies || (old !== null && !(key in turns));
+    let sure = true;
     const ranked: Copy[] = [];
-    if (this.open) {
-      const kept = await this.bridge.read(server, id).catch((issue: unknown) => {
-        if (issue !== "invalid" && !(key in copies) && (key in turns || old === null)) {
-          throw new VaultUnreadable();
+    if (this.open || !this.absent || key in turns) {
+      const kept = await this.ask(() => this.bridge.read(server, id)).catch((issue: unknown) => {
+        this.silentSince ??= Date.now();
+        const waited = Date.now() - this.silentSince >= this.times.patience;
+        if (issue !== "invalid" && !(onPage && waited)) {
+          throw this.stop();
         }
+        sure = issue === "invalid";
         return null;
       });
+      if (kept === null && !this.open && !onPage) {
+        throw this.stop();
+      }
       ranked.push(...(kept === null ? [] : [kept]));
     }
     if (key in copies) {
@@ -312,7 +488,15 @@ export class SessionVault {
       ranked.push({ turn: LEFT_BEHIND, token: old });
     }
     ranked.sort((left, right) => right.turn - left.turn);
-    return [...new Set(ranked.map((copy) => copy.token))];
+    const tokens = [...new Set(ranked.map((copy) => copy.token))];
+    return { tokens: sure ? tokens : tokens.slice(0, 1), sure };
+  }
+
+  private stop(): VaultUnreadable {
+    this.stopped = new VaultUnreadable();
+    this.show();
+    this.warn("silent");
+    return this.stopped;
   }
 
   private keep(server: string, id: string | null, token: string | null, pass: number | null): Promise<void> {
@@ -322,44 +506,47 @@ export class SessionVault {
       }
       const key = keyOf(server, id);
       const before = this.held();
+      const known = key in before.turns || key in before.copies;
       const after = Math.max(before.turns[key] ?? 0, before.copies[key]?.turn ?? 0);
+      let copy = { turn: Math.max(after + 1, Date.now()), token };
+      this.refusals.delete(key);
       if (this.open) {
         try {
-          const kept = await this.bridge.store(server, id, token, after);
-          this.edit((held) => {
-            held.turns[key] = kept.turn;
-            held.owed = held.owed.filter((other) => other !== key);
-            delete held.copies[key];
+          await this.put(server, id, copy).catch(async (issue: unknown) => {
+            if (issue !== "stale") {
+              throw issue;
+            }
+            const found = await this.ask(() => this.bridge.read(server, id));
+            copy = { turn: Math.max(copy.turn, (found?.turn ?? 0) + 1), token };
+            await this.put(server, id, copy);
           });
           this.sweep(server, id);
-          this.unkept.delete(key);
           this.show();
           return;
         } catch {
           this.unkept.add(key);
         }
-      } else if (!(key in before.turns) && !(key in before.copies)) {
+      } else if (!known) {
         return;
       }
       this.edit((held) => {
-        held.copies[key] = { turn: Math.max(after + 1, Date.now()), token };
+        held.copies[key] = copy;
         held.owed = held.owed.filter((other) => other !== key);
       });
       this.show();
-      if (this.open && !this.told) {
-        this.told = true;
-        this.tell();
+      if (this.open) {
+        this.warn("refused");
       }
     });
   }
 
   private async settle(): Promise<void> {
-    if (!this.open) {
-      return;
-    }
     for (const key of this.held().owed) {
+      if (!this.open) {
+        return;
+      }
       const { server, id } = accountOf(key);
-      const erased = await this.bridge.erase(server, id).then(
+      const erased = await this.ask(() => this.bridge.erase(server, id)).then(
         () => true,
         (issue: unknown) => issue === "invalid",
       );
@@ -373,37 +560,46 @@ export class SessionVault {
   }
 
   private show(): void {
-    this.shown.set(!this.open ? "page" : this.unkept.size > 0 ? "mixed" : "vault");
+    const { turns, copies, owed } = this.held();
+    const inside = Object.keys(turns).some((key) => !(key in copies) && !owed.includes(key));
+    if (!this.open || this.silentSince !== null) {
+      this.shown.set(inside ? "silent" : "page");
+    } else {
+      this.shown.set(this.unkept.size > 0 ? "mixed" : "vault");
+    }
   }
 }
 
-function within<T>(call: Promise<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new VaultUnreadable()), BRIDGE_TIMEOUT_MS);
-    call.then(resolve, reject).finally(() => clearTimeout(timer));
-  });
-}
-
 const desktopBridge: VaultBridge = {
-  state: () => within(invoke("vault_state")),
-  read: (server, account) => within(invoke("vault_read", { server, account })),
-  adopt: (server, account, token) => within(invoke("vault_adopt", { server, account, token })),
-  store: (server, account, token, after) => within(invoke("vault_store", { server, account, token, after })),
-  erase: (server, account) => within(invoke("vault_erase", { server, account })),
+  state: () => invoke("vault_state"),
+  read: (server, account) => invoke("vault_read", { server, account }),
+  adopt: (server, account, token) => invoke("vault_adopt", { server, account, token }),
+  store: (server, account, token, turn) => invoke("vault_store", { server, account, token, turn }),
+  erase: (server, account) => invoke("vault_erase", { server, account }),
+};
+
+const TROUBLES: Readonly<Record<VaultTrouble, { title: string; body: string }>> = {
+  refused: {
+    title: "Session gardée hors du coffre de Windows",
+    body: "Le coffre a refusé l'enregistrement. Vous restez connecté, et la session est gardée dans les données de rcord.",
+  },
+  silent: {
+    title: "Le coffre de Windows ne répond pas",
+    body: "Rien n'a été effacé : rcord réessaie tout seul, votre session revient dès qu'il répond. Si cela dure, redémarrez l'ordinateur ou connectez-vous avec votre mot de passe.",
+  },
 };
 
 export function openVault(): SessionVault {
-  const vault = new SessionVault(desktopBridge, localStorage, () => {
-    pushToast(
-      {
-        title: "Session gardée hors du coffre de Windows",
-        body: "Le coffre a refusé l'enregistrement. Vous restez connecté, et la session est gardée dans les données de rcord.",
-        tone: "warning",
-        action: null,
-      },
-      30_000,
-    );
+  const vault = new SessionVault(desktopBridge, localStorage, (trouble) => {
+    pushToast({ ...TROUBLES[trouble], tone: "warning", action: null }, 30_000);
   });
+  const retry = (): void => {
+    if (document.visibilityState === "visible") {
+      void vault.ready();
+    }
+  };
+  document.addEventListener("visibilitychange", retry);
+  window.addEventListener("focus", retry);
   void vault.ready();
   return vault;
 }

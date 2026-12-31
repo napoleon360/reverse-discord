@@ -8,6 +8,8 @@
     vault: "Vos sessions sont gardées dans le coffre de Windows, le Gestionnaire d'identification.",
     page: "Le coffre de Windows n'est pas disponible : vos sessions restent dans les données de rcord, comme avant.",
     mixed: "Le coffre de Windows a refusé au moins une session : elle reste dans les données de rcord, comme avant.",
+    silent:
+      "Le coffre de Windows ne répond pas, et des sessions y sont gardées. Rien n'est effacé : rcord réessaie à chaque retour sur sa fenêtre. Si cela dure, redémarrez l'ordinateur ou connectez-vous avec votre mot de passe.",
     failed: "L'emplacement de vos sessions n'a pas pu être lu.",
   };
 
@@ -18,6 +20,7 @@
     let left = false;
     void sessionVault()
       ?.then((vault) => {
+        void vault.ready();
         if (!left) {
           stop = vault.place.subscribe((value) => (place = value));
         }
@@ -33,7 +36,7 @@
 <fieldset class="ui-section" data-testid="desktop-sessions">
   <legend>Sessions de cet ordinateur</legend>
   <p
-    class={place === "page" || place === "mixed" || place === "failed" ? "ui-alert warning" : "ui-hint"}
+    class={place === "vault" || place === "opening" ? "ui-hint" : "ui-alert warning"}
     role="status"
     data-testid="desktop-vault-state"
     data-place={place}
@@ -42,8 +45,11 @@
   </p>
   <p class="ui-hint" data-testid="desktop-vault-limits">
     {#if place === "vault"}
-      Une copie des fichiers de rcord ne donne plus qu'un accès de courte durée. Un programme lancé sous votre compte
-      Windows peut encore lire vos sessions.
+      Une copie des fichiers de rcord n'ouvre une session que jusqu'à la fin de son jeton en cours, une heure par défaut.
+      Un programme lancé sous votre compte Windows peut encore lire vos sessions.
+    {:else if place === "silent"}
+      Tant que le coffre ne répond pas, une session renouvelée est gardée dans les données de rcord : une copie de ces
+      fichiers peut la reprendre.
     {:else}
       Une session gardée dans les données de rcord peut être reprise par qui copie ces fichiers.
     {/if}

@@ -3,7 +3,6 @@ import * as api from "./api";
 import type { Id, Session } from "./api";
 import { SIGN_OUT_OWED, app, oweSignOut, owedSignOuts } from "./store";
 
-export const SESSION_CLOSED = 40067;
 export const SIGN_OUT_RETRY_MS = 30_000;
 
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -32,7 +31,7 @@ async function close(userId: Id): Promise<boolean> {
     });
     return response.ok;
   } catch (failure) {
-    return failure instanceof api.ApiError && failure.code === SESSION_CLOSED;
+    return failure instanceof api.ApiError && failure.code === api.SESSION_CLOSED;
   }
 }
 

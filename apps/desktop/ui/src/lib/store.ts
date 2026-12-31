@@ -230,7 +230,7 @@ import {
 import type { SoundPrefs, SoundPrefsPatch, SoundSituation } from "./audio/soundPrefs";
 import type { SoundId } from "./audio/soundManifest";
 import { DESKTOP } from "./platform";
-import { releaseSession, sessionVault, vaultHolds } from "./vaultGate";
+import { releaseSession, sessionVault, vaultHolds, vaultIssue } from "./vaultGate";
 
 export type PresenceStatus = "online" | "idle" | "dnd" | "offline";
 
@@ -722,7 +722,8 @@ function scheduleRefresh(expiresAt: number | null | undefined): void {
 
 export function keepSession(session: api.Renewal): void {
   remember(TOKEN_KEY, session.token);
-  remember(REFRESH_KEY, api.SERVED_ORIGIN === null && !vaultHolds() ? (session.refresh_token ?? null) : null);
+  const owner = (session as Partial<api.Session>).user?.id ?? recall(ACTIVE_KEY);
+  remember(REFRESH_KEY, api.SERVED_ORIGIN === null && !vaultHolds(api.getBaseUrl(), owner) ? (session.refresh_token ?? null) : null);
   remember(EXPIRY_KEY, typeof session.expires_at === "number" ? String(session.expires_at) : null);
   scheduleRefresh(session.expires_at);
 }
@@ -4172,7 +4173,7 @@ export function dropSession(error: string | null, kept = false): void {
   if (active === null || active === (get(app).user?.id ?? entering.id ?? active)) {
     [TOKEN_KEY, REFRESH_KEY, EXPIRY_KEY].forEach((key) => remember(key, null));
     if (!kept) {
-      releaseSession(api.getBaseUrl(), active);
+      releaseSession(api.getBaseUrl(), active, error === null || error === SIGN_OUT_OWED);
     }
   }
   entering = {};
@@ -6164,7 +6165,7 @@ async function resumeStoredSession(storedToken: string, baseUrl: string): Promis
       restoreAttempts += 1;
       app.update((state) => ({
         ...state,
-        error: "Serveur injoignable : nouvelle tentative de connexion automatique dans quelques secondes",
+        error: `${vaultIssue()?.message ?? "Serveur injoignable"} : nouvelle tentative de connexion automatique dans quelques secondes`,
       }));
       setTimeout(() => {
         if (stillRestoring(storedToken, baseUrl)) {

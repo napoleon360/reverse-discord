@@ -132,7 +132,7 @@ mod tests {
             .expect("adopted");
         assert_eq!(vault.read(SERVER, &account), Ok(Some(first.clone())));
         let second = vault
-            .store(SERVER, &account, &"b".repeat(64), 0)
+            .store(SERVER, &account, &"b".repeat(64), 5)
             .expect("stored");
         assert!(second.turn > first.turn);
         let found = Found::read(&entry.0).expect("read").expect("found");

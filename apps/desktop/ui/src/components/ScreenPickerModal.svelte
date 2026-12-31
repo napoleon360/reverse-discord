@@ -21,7 +21,7 @@
   import { MINIMAL_RETRY_TEXT, WINDOWS_AUDIO_TIPS, isAudioFailure } from "../lib/shareAudio";
   import type { ShareSurface } from "../lib/shareAudio";
   import { engineCaps, shareRoute } from "../lib/engineCaps";
-  import { SYSTEM } from "../lib/platform";
+  import { SYSTEM } from "../lib/system";
   import { app, rtc } from "../lib/store";
   import { holdShareFailures, startNativeScreenShare, startScreenShare, takeShareFailure } from "../lib/lateActions";
   import Icon from "./Icon.svelte";

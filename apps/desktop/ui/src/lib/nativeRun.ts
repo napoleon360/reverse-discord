@@ -24,7 +24,8 @@ import {
 import type { DiagnosticsInput, NativeBinding, NativeRoute } from "./natives";
 import { SAFE_MODE_KEY } from "./cssBoot";
 import { commandOf } from "./plugins/bridge";
-import { DESKTOP, SYSTEM, SYSTEM_LABELS } from "./platform";
+import { DESKTOP } from "./platform";
+import { SYSTEM, SYSTEM_LABELS } from "./system";
 import { app, setPresenceStatus } from "./store";
 import { gatewayLatency, richOf } from "./sharedActions";
 import { instanceStatus } from "./systemApi";

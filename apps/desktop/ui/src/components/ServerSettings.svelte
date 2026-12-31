@@ -5,7 +5,8 @@
   import { desktopShortcuts } from "../lib/desktopState";
   import { keybinds } from "../lib/keybinds";
   import { comboLabel } from "../lib/keyCombos";
-  import { DESKTOP, SYSTEM } from "../lib/platform";
+  import { DESKTOP } from "../lib/platform";
+  import { SYSTEM } from "../lib/system";
   import { keyLabel } from "../lib/pushToTalk";
   import { app, voiceInput } from "../lib/store";
   import { switchServer } from "../lib/guildActions";

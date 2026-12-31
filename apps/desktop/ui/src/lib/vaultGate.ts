@@ -12,12 +12,16 @@ export function sessionVault(): Promise<SessionVault> | null {
   return opened;
 }
 
-export function vaultHolds(): boolean {
-  return vault !== null && vault.holds;
+export function vaultHolds(server: string, id: string | null): boolean {
+  return vault !== null && vault.holds(server, id);
 }
 
-export function releaseSession(server: string, id: string | null): void {
+export function vaultIssue(): Error | null {
+  return vault && vault.issue;
+}
+
+export function releaseSession(server: string, id: string | null, decided = true): void {
   if (id !== null) {
-    void sessionVault()?.then((found) => found.release(server, id));
+    void sessionVault()?.then((found) => found.release(server, id, decided));
   }
 }

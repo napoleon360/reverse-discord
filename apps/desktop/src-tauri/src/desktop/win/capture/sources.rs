@@ -1,7 +1,9 @@
 use super::gdi::{height_of, screen_thumbnail, visible_bounds, width_of, window_thumbnail};
 use super::programs::{plain_class, Programs};
 use crate::desktop::capture::{CaptureSources, ScreenSource, WindowSource};
+use crate::desktop::lock;
 use std::ffi::c_void;
+use std::sync::Mutex;
 use windows::core::BOOL;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
@@ -24,6 +26,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 pub const MONITORINFOF_PRIMARY: u32 = 1;
 const TITLE_LIMIT: usize = 512;
+const UNTITLED: &str = "untitled";
+static OFFERED: Mutex<Vec<Offer>> = Mutex::new(Vec::new());
 const SHELL_CLASSES: [&str; 10] = [
     "Progman",
     "WorkerW",
@@ -36,6 +40,12 @@ const SHELL_CLASSES: [&str; 10] = [
     "TopLevelWindowForOverflowXamlIsland",
     "ForegroundStaging",
 ];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub window: usize,
+    pub process: u32,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WindowFacts {
@@ -298,7 +308,15 @@ pub fn list() -> Result<CaptureSources, String> {
             }
         })
         .collect();
-    let windows = shareable_windows()
+    let offered = shareable_windows();
+    *lock(&OFFERED) = offered
+        .iter()
+        .map(|(hwnd, facts)| Offer {
+            window: hwnd.0 as usize,
+            process: facts.process_id,
+        })
+        .collect();
+    let windows = offered
         .into_iter()
         .map(|(hwnd, facts)| WindowSource {
             id: window_id(hwnd),
@@ -354,6 +372,18 @@ pub fn isolated(source: &Source, programs: &Programs) -> bool {
     }
 }
 
+pub fn recognized(offers: &[Offer], window: usize, mut facts: WindowFacts) -> Option<WindowFacts> {
+    if let Some(offer) = offers.iter().find(|offer| offer.window == window) {
+        if offer.process != facts.process_id {
+            return None;
+        }
+        if facts.title.trim().is_empty() {
+            facts.title = UNTITLED.into();
+        }
+    }
+    Some(facts)
+}
+
 pub fn refusal(id: &str, facts: &WindowFacts, related: bool, own_process: u32) -> Option<String> {
     if related {
         return Some("rcord cannot share its own window".into());
@@ -376,7 +406,8 @@ pub fn resolve(kind: &str, id: &str) -> Result<Source, String> {
                 return Err(format!("window {id} is gone"));
             }
             let own = own_process();
-            let facts = facts_of(hwnd);
+            let facts = recognized(&lock(&OFFERED), raw, facts_of(hwnd))
+                .ok_or_else(|| format!("window {id} is gone"))?;
             let related = Programs::now().descends(facts.process_id, own);
             match refusal(id, &facts, related, own) {
                 Some(reason) => Err(reason),

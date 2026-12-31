@@ -220,7 +220,7 @@ test("without a vault everything stays where it was", async () => {
   const vault = launch(place);
   await vault.ready();
   assert.equal(get(vault.place), "page");
-  assert.equal(vault.holds, false);
+  assert.equal(vault.holds(ACTIVE.server, ACTIVE.id), false);
   assert.deepEqual(place.disk.entries, before);
   const answer = (await renew(vault, place, ACTIVE)) as Granted;
   assert.equal(place.disk.entries.has(RECORD_KEY), false);
@@ -344,4 +344,312 @@ test("a server out of reach leaves the copies untouched", async () => {
   assert.equal(await renew(vault, place, ACTIVE), "unavailable");
   place.server.down = false;
   await everyoneIsStillSignedIn(place, "back in reach");
+});
+
+const QUICK = { answer: 25, gap: 0, patience: 80, lost: 5_000 };
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+function quick({ disk, coffer }: World, tell: (trouble: string) => void = () => undefined, times = QUICK): Vault {
+  return new SessionVault(coffer.bridge(new Power()), disk.shelf(new Power()), tell, times);
+}
+
+async function moved(): Promise<World> {
+  const place = world();
+  const vault = launch(place);
+  for (const seat of LIVING) {
+    assert.notEqual(typeof (await renew(vault, place, seat)), "string");
+  }
+  place.server.presented.length = 0;
+  return place;
+}
+
+const SILENCES: [string, (coffer: Coffer, on: boolean) => void][] = [
+  ["never answers", (coffer, on) => (on ? (coffer.hung = true) : coffer.wake())],
+  ["says it is ready then fails at every call", (coffer, on) => (coffer.mute = on)],
+  ["says it is not there and fails", (coffer, on) => (coffer.mute = coffer.absent = on)],
+];
+
+for (const [name, silence] of SILENCES) {
+  test(`a vault that ${name} at the start signs nobody out, erases nothing and is asked again without a new start`, async () => {
+    const place = await moved();
+    silence(place.coffer, true);
+    const told: string[] = [];
+    const vault = quick(place, (trouble) => told.push(trouble));
+    for (let round = 0; round < 2; round += 1) {
+      for (const seat of LIVING) {
+        await assert.rejects(renew(vault, place, seat), { name: "VaultUnreadable" });
+        await vault.release(seat.server, seat.id, false);
+      }
+    }
+    assert.equal(get(vault.place), "silent");
+    assert.match(vault.issue?.message ?? "", /rien n'a été effacé/);
+    assert.deepEqual(told, ["silent"]);
+    assert.deepEqual(place.server.presented, []);
+    assert.deepEqual(readHeld(place.disk.entries.get(RECORD_KEY) ?? null).owed, []);
+    assert.equal(place.coffer.entries.size, 5);
+    silence(place.coffer, false);
+    await pause(1);
+    for (const seat of LIVING) {
+      assert.notEqual(typeof (await renew(vault, place, seat)), "string", nameOf(seat));
+    }
+    assert.equal(get(vault.place), "vault");
+    assert.equal(vault.issue, null);
+    await everyoneIsStillSignedIn(place, name);
+  });
+}
+
+test("five accounts in front of a silent vault wait once, not once each", async () => {
+  const place = world();
+  const slow = { ...QUICK, answer: 700 };
+  const vault = quick(place, undefined, slow);
+  place.coffer.hung = true;
+  await vault.ready();
+  assert.equal(place.coffer.calls, 1);
+  const started = performance.now();
+  for (const seat of SEATS) {
+    await renew(vault, place, seat).catch(() => undefined);
+  }
+  assert.ok(performance.now() - started < slow.answer);
+  assert.equal(place.coffer.calls, 1);
+});
+
+test("a vault that stops in the middle of the move leaves every copy in place", async () => {
+  const place = world();
+  const bridge = place.coffer.bridge(new Power());
+  const adopt = bridge.adopt;
+  let adopted = 0;
+  bridge.adopt = (...input) => {
+    adopted += 1;
+    place.coffer.hung = adopted > 2;
+    return adopt(...input);
+  };
+  const vault = new SessionVault(bridge, place.disk.shelf(new Power()), () => undefined, QUICK);
+  await vault.ready();
+  assert.equal(adopted, 3);
+  assert.equal(get(vault.place), "silent");
+  bridge.adopt = adopt;
+  place.coffer.wake();
+  await pause(1);
+  await vault.ready();
+  assert.equal(get(vault.place), "vault");
+  assert.deepEqual(tokensOnThePage(place), []);
+  await everyoneIsStillSignedIn(place, "move resumed");
+});
+
+test("a vault that fails once at a reading only delays the renewal", async () => {
+  const place = await moved();
+  const vault = quick(place);
+  await vault.ready();
+  place.coffer.mute = true;
+  await assert.rejects(renew(vault, place, ACTIVE), { name: "VaultUnreadable" });
+  place.coffer.mute = false;
+  assert.notEqual(typeof (await renew(vault, place, ACTIVE)), "string");
+  assert.equal(get(vault.place), "vault");
+});
+
+test("a session renewed in this run goes on without the vault, which takes it back later", async () => {
+  const place = await moved();
+  const vault = quick(place);
+  let latest = ((await renew(vault, place, ACTIVE)) as Granted).refresh_token;
+  const again = (): Promise<Granted | "refused" | "unavailable"> =>
+    vault.renew<Granted>(ACTIVE.server, ACTIVE.id, latest, async (token) => place.server.present(ACTIVE, token));
+  place.coffer.hung = true;
+  for (let round = 0; round < 3; round += 1) {
+    latest = ((await again()) as Granted).refresh_token;
+  }
+  assert.equal(vault.holds(ACTIVE.server, ACTIVE.id), true);
+  assert.ok(tokensOnThePage(place).includes(latest));
+  place.coffer.wake();
+  await pause(1);
+  await vault.ready();
+  assert.deepEqual(tokensOnThePage(place), []);
+  assert.equal(place.coffer.entries.get(nameOf(ACTIVE))?.token, latest);
+  await everyoneIsStillSignedIn(place, "taken back");
+});
+
+test("a write that ends after its delay never covers the session renewed since", async () => {
+  const place = await moved();
+  const vault = quick(place, undefined, { ...QUICK, lost: 0 });
+  const first = (await renew(vault, place, ACTIVE)) as Granted;
+  place.coffer.hung = true;
+  const second = (await vault.renew<Granted>(ACTIVE.server, ACTIVE.id, first.refresh_token, async (token) =>
+    place.server.present(ACTIVE, token),
+  )) as Granted;
+  const third = (await vault.renew<Granted>(ACTIVE.server, ACTIVE.id, second.refresh_token, async (token) =>
+    place.server.present(ACTIVE, token),
+  )) as Granted;
+  place.coffer.wake();
+  await pause(1);
+  place.server.presented.length = 0;
+  await everyoneIsStillSignedIn(place, "late write");
+  assert.equal(place.server.presented[0], third.refresh_token);
+});
+
+test("an old copy that came back to the page waits for a silent vault before it is presented", async () => {
+  const place = world();
+  const before = new Map(place.disk.entries);
+  await renew(launch(place), place, ACTIVE);
+  place.disk.entries = before;
+  place.coffer.hung = true;
+  place.server.presented.length = 0;
+  const vault = quick(place);
+  await assert.rejects(renew(vault, place, ACTIVE), { name: "VaultUnreadable" });
+  assert.deepEqual(place.server.presented, []);
+  place.coffer.wake();
+  await pause(1);
+  assert.notEqual(typeof (await renew(vault, place, ACTIVE)), "string");
+  await everyoneIsStillSignedIn(place, "old copy kept waiting");
+});
+
+test("a session never moved is used from the page once a silent vault has had its time", async () => {
+  const place = world();
+  place.coffer.hung = true;
+  const vault = quick(place);
+  await assert.rejects(renew(vault, place, ACTIVE), { name: "VaultUnreadable" });
+  assert.equal(get(vault.place), "page");
+  await pause(QUICK.patience + 5);
+  assert.notEqual(typeof (await renew(vault, place, ACTIVE)), "string");
+  assert.deepEqual(place.server.thefts, []);
+});
+
+test("a copy already used in this run is never presented again", async () => {
+  const place = await moved();
+  const vault = quick(place);
+  const first = (await renew(vault, place, ACTIVE)) as Granted;
+  const stale = first.refresh_token;
+  assert.notEqual(typeof (await renew(vault, place, ACTIVE)), "string");
+  const answer = await vault.renew<Granted>(ACTIVE.server, ACTIVE.id, stale, async (token) => place.server.present(ACTIVE, token));
+  assert.notEqual(typeof answer, "string");
+  assert.deepEqual(place.server.thefts, []);
+});
+
+test("only a decision erases an entry: a doubt keeps it, a refusal of the server or the person removes it", async () => {
+  const place = await moved();
+  const vault = quick(place);
+  await vault.release(ACTIVE.server, ACTIVE.id, false);
+  assert.equal(place.coffer.entries.size, 5);
+  assert.equal(await renew(vault, place, EXPIRED), "refused");
+  await vault.release(EXPIRED.server, EXPIRED.id, false);
+  assert.equal(place.coffer.entries.has(nameOf(EXPIRED)), false);
+  await vault.release(ACTIVE.server, ACTIVE.id);
+  assert.deepEqual([...place.coffer.entries.keys()].sort(), [SEATS[1], SEATS[3], SEATS[4]].map(nameOf).sort());
+});
+
+test("a list of accounts that cannot be read erases nothing", async () => {
+  for (const damaged of ["{", "{}", '[{"server":"x"}]']) {
+    const place = await moved();
+    place.disk.entries.set("rcord.accounts", damaged);
+    await quick(place).ready();
+    assert.equal(place.coffer.entries.size, 5, damaged);
+  }
+});
+
+test("signing out in front of a silent vault erases the entry when it answers, even if the note of the move was lost", async () => {
+  for (const noted of [true, false]) {
+    const place = await moved();
+    if (!noted) {
+      place.disk.entries.delete(RECORD_KEY);
+    }
+    place.coffer.hung = true;
+    const vault = quick(place);
+    await vault.release(ACTIVE.server, ACTIVE.id);
+    assert.equal(place.coffer.entries.size, 5);
+    place.coffer.wake();
+    await pause(1);
+    await quick(place).ready();
+    assert.equal(place.coffer.entries.has(nameOf(ACTIVE)), false);
+    assert.equal(place.coffer.entries.has(`${WORK} ${ACTIVE.id}`), true);
+  }
+});
+
+test("signing in again in front of a silent vault keeps the new session and never the old one", async () => {
+  const place = await moved();
+  place.coffer.hung = true;
+  const vault = quick(place);
+  await vault.release(ACTIVE.server, ACTIVE.id);
+  const fresh = place.server.signIn(ACTIVE);
+  await vault.arrive(ACTIVE.server, ACTIVE.id, fresh);
+  place.coffer.wake();
+  await pause(1);
+  await vault.ready();
+  assert.equal(place.coffer.entries.get(nameOf(ACTIVE))?.token, fresh);
+  await everyoneIsStillSignedIn(place, "signed in again");
+});
+
+test("an entry ahead of the clock of this computer is replaced, not kept", async () => {
+  const place = await moved();
+  const inside = place.coffer.entries.get(nameOf(ACTIVE)) ?? { turn: 0, token: "" };
+  place.coffer.entries.set(nameOf(ACTIVE), { ...inside, turn: Date.now() + 86_400_000 });
+  const vault = quick(place);
+  const answer = (await renew(vault, place, ACTIVE)) as Granted;
+  assert.equal(place.coffer.entries.get(nameOf(ACTIVE))?.token, answer.refresh_token);
+  assert.equal(get(vault.place), "vault");
+});
+
+test("a vault that starts to refuse every reading leaves the copy of the page in use", async () => {
+  const place = await moved();
+  const bridge = place.coffer.bridge(new Power());
+  bridge.read = bridge.store = () => Promise.reject("refused");
+  const vault = new SessionVault(bridge, place.disk.shelf(new Power()), () => undefined, QUICK);
+  await vault.arrive(ACTIVE.server, ACTIVE.id, place.server.signIn(ACTIVE));
+  await assert.rejects(renew(vault, place, ACTIVE), { name: "VaultUnreadable" });
+  await pause(QUICK.patience + 5);
+  assert.notEqual(typeof (await renew(vault, place, ACTIVE)), "string");
+  assert.deepEqual(place.server.thefts, []);
+});
+
+test("the first renewal after a silence goes to the vault, without waiting for the next look at it", async () => {
+  const place = await moved();
+  place.coffer.hung = true;
+  const vault = quick(place, undefined, { ...QUICK, gap: 60_000 });
+  await assert.rejects(renew(vault, place, ACTIVE), { name: "VaultUnreadable" });
+  place.coffer.wake();
+  await pause(1);
+  const answer = (await renew(vault, place, ACTIVE)) as Granted;
+  assert.deepEqual(tokensOnThePage(place), []);
+  assert.equal(place.coffer.entries.get(nameOf(ACTIVE))?.token, answer.refresh_token);
+  assert.equal(get(vault.place), "vault");
+});
+
+test("a refusal obtained without the vault is a doubt: nothing is erased, noted to erase or presented again", async () => {
+  const place = world();
+  const before = new Map(place.disk.entries);
+  await renew(launch(place), place, ACTIVE);
+  place.disk.entries = before;
+  place.coffer.hung = true;
+  const vault = quick(place);
+  await assert.rejects(renew(vault, place, ACTIVE), { name: "VaultUnreadable" });
+  await pause(QUICK.patience + 5);
+  place.server.presented.length = 0;
+  for (let round = 0; round < 3; round += 1) {
+    await assert.rejects(renew(vault, place, ACTIVE), { name: "VaultUnreadable" });
+    await vault.release(ACTIVE.server, ACTIVE.id, false);
+  }
+  assert.equal(place.server.presented.length, 1);
+  assert.deepEqual(readHeld(place.disk.entries.get(RECORD_KEY) ?? null).owed, []);
+  assert.equal(place.coffer.entries.has(nameOf(ACTIVE)), true);
+  place.coffer.wake();
+  await pause(1);
+  assert.equal(await renew(vault, place, ACTIVE), "refused");
+  await vault.release(ACTIVE.server, ACTIVE.id, false);
+  assert.equal(place.coffer.entries.has(nameOf(ACTIVE)), false);
+});
+
+test("an old copy of an account noted as moved never replaces a silent vault, however long it lasts", async () => {
+  const place = await moved();
+  const inside = place.coffer.entries.get(nameOf(ACTIVE));
+  await renew(launch(place), place, ACTIVE);
+  place.disk.entries.set("rcord.refresh", inside?.token ?? "");
+  place.server.presented.length = 0;
+  place.coffer.hung = true;
+  const vault = quick(place);
+  for (let round = 0; round < 3; round += 1) {
+    await assert.rejects(renew(vault, place, ACTIVE), { name: "VaultUnreadable" });
+    await pause(QUICK.patience + 5);
+  }
+  assert.deepEqual(place.server.presented, []);
+  place.coffer.wake();
+  await pause(1);
+  assert.notEqual(typeof (await renew(vault, place, ACTIVE)), "string");
+  await everyoneIsStillSignedIn(place, "old copy never presented");
 });

@@ -35,6 +35,10 @@ Chaque compte a sa propre entrée dans le Gestionnaire d’identification, nomm�
 
 **Au premier démarrage après la mise à jour**, rcord écrit chaque session dans le coffre, la relit, la compare, puis efface l’ancienne copie. Vous restez connecté. Si le coffre refuse, est plein ou manque, l’ancienne copie reste en place et rcord marche comme avant : Paramètres, « Bureau », « Sessions de cet ordinateur » dit où sont vos sessions.
 
+**Si le coffre ne répond pas**, au démarrage ou plus tard, rcord n’efface rien et ne vous déconnecte pas. Une session déjà ouverte continue. Une session à rouvrir attend le coffre : l’écran de connexion le dit, et rcord réessaie tout seul, puis à chaque retour sur sa fenêtre. Si cela dure, redémarrez l’ordinateur ou connectez-vous avec votre mot de passe. Après 30 secondes, une session qui n’est pas encore passée au coffre s’ouvre depuis les données de rcord. Pendant ce temps, une session renouvelée est gardée dans les données de rcord ; elle retourne au coffre dès qu’il répond.
+
+**Une entrée du coffre s’efface** quand vous vous déconnectez, retirez ou supprimez un compte, quand le serveur répond que la session est fermée, ou au lancement si plus aucun compte de rcord ne la réclame. Une panne, un portail d’hôtel ou un serveur injoignable n’effacent rien.
+
 **Revenir à une version plus ancienne de rcord** demande de vous reconnecter : elle ne connaît pas le coffre.
 
 ### Désinstaller
