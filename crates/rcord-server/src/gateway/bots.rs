@@ -207,6 +207,7 @@ pub fn redact_content(frame: &mut GatewayFrame, intents: Intents, bot: UserId) {
             .and_then(serde_json::Value::as_object_mut)
         {
             app.remove("embeds");
+            app.remove("layout");
         }
         if let Some(alert) = object
             .get_mut("automod")

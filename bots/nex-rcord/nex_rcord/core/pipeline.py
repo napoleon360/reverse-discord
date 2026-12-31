@@ -33,6 +33,7 @@ class StageOutcome:
 
 TYPED_BY_HAND = frozenset({"captcha"})
 WRITTEN = frozenset({"title", "description", "name", "value", "text", "url", "label", "placeholder"})
+ATTACHED = "attachment://"
 
 
 def launcher_of(message: Message) -> str | None:
@@ -45,7 +46,7 @@ def _written(node: object) -> Iterator[str]:
     if isinstance(node, dict):
         for key, value in cast("dict[str, object]", node).items():
             if isinstance(value, str):
-                if key in WRITTEN:
+                if key in WRITTEN and not value.startswith(ATTACHED):
                     yield value
             else:
                 yield from _written(value)
@@ -56,7 +57,7 @@ def _written(node: object) -> Iterator[str]:
 
 def as_the_launcher_said_it(message: Message, launcher: str) -> Message:
     app = message.get("app", {})
-    parts = [message.get("content") or "", *_written(app.get("embeds", [])), *_written(app.get("components", []))]
+    parts = [message.get("content") or "", *_written(app.get("embeds", [])), *_written(app.get("components", [])), *_written(app.get("layout", []))]
     kept = {key: value for key, value in message.items() if key not in ("app", "author_bot")}
     return cast("Message", {**kept, "author_id": launcher, "content": "\n".join(part for part in parts if part)})
 

@@ -6,7 +6,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from typing import Any, cast
 
-from .builders import ContextMenuCommandBuilder, EmbedInput, Limits, RowInput, SlashCommandBuilder, message_body, validate_commands
+from .builders import ContextMenuCommandBuilder, EmbedInput, LayoutInput, Limits, SlashCommandBuilder, message_body, validate_commands
 from .cache import BotCache, LruMap
 from .constants import DEFAULT_INTENTS, Opcode, gateway_url_of, require_secure_transport
 from .durations import DurationInput, timeout_seconds
@@ -327,7 +327,7 @@ class RcordBot:
         content: str = "",
         *,
         embeds: Iterable[EmbedInput] | None = None,
-        components: Iterable[RowInput] | None = None,
+        components: Iterable[LayoutInput] | None = None,
         reply_to: str | None = None,
         silent: bool = False,
         files: Sequence[FileInput] | None = None,
@@ -339,6 +339,8 @@ class RcordBot:
             payload["embeds"] = body["embeds"]
         if body["components"]:
             payload["components"] = body["components"]
+        if "flags" in body:
+            payload["flags"] = body["flags"]
         if reply_to is not None:
             payload["reply_to"] = reply_to
         if silent:
@@ -354,7 +356,7 @@ class RcordBot:
         content: str | None = None,
         *,
         embeds: Iterable[EmbedInput] | None = None,
-        components: Iterable[RowInput] | None = None,
+        components: Iterable[LayoutInput] | None = None,
         files: Sequence[FileInput] | None = None,
         attachments: Sequence[KeptAttachment] | None = None,
     ) -> Message:
@@ -367,6 +369,8 @@ class RcordBot:
             payload["embeds"] = body["embeds"]
         if components is not None:
             payload["components"] = body["components"]
+        if "flags" in body:
+            payload["flags"] = body["flags"]
         if refs is not None:
             payload["attachments"] = refs
         return await self.api.edit_message(channel_id, message_id, payload, prepared)
@@ -383,7 +387,7 @@ class RcordBot:
         content: str = "",
         *,
         embeds: Iterable[EmbedInput] | None = None,
-        components: Iterable[RowInput] | None = None,
+        components: Iterable[LayoutInput] | None = None,
         files: Sequence[FileInput] | None = None,
     ) -> DmMessage:
         body = message_body(content, embeds, components)
@@ -395,6 +399,8 @@ class RcordBot:
             payload["embeds"] = body["embeds"]
         if body["components"]:
             payload["components"] = body["components"]
+        if "flags" in body:
+            payload["flags"] = body["flags"]
         if refs is not None:
             payload["attachments"] = refs
         user_id = id_of(user)

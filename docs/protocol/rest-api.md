@@ -2332,3 +2332,73 @@ Routes et délais habituels (`/interactions/{id}/{token}/…`), avec cinq messag
 `USE_EXTERNAL_APPS` (`1 << 24`), propre aux salons, dans les permissions de départ de `@everyone`. Refusée à la mise à jour dans les salons déjà fermés aux robots ou à `@everyone` (guide d’administration, section 13). `ALL` vaut désormais `(1 << 25) - 1`. Un modèle de serveur plus ancien ne la donne à personne.
 
 Codes : `40196` réponse non remise, `40197` installation impossible, `40198` 50 applications, `40199` boutons réservés. Migrations `0087_j66b_user_apps.sql` et `0088_j66b_closed_rooms.sql`. Export du compte : `personal_applications` (application, nom, date).
+
+## Composants v2 (J67a)
+
+Un robot compose un message avec des blocs. Référence Discord : `docs/parite/composants-v2-j67a.md`.
+
+### Envoyer
+
+`flags: 32768` (`IS_COMPONENTS_V2`) et l’arbre dans `components`, sur `POST /channels/{id}/messages`, `POST /threads/{id}/messages`, les réponses et suivis d’interaction, et `POST /webhooks/{id}/{token}`. `content`, `embeds`, `poll` et `sticker_ids` restent vides (400 `40200` sinon). Sans le drapeau, `components` garde le sens d’avant : des rangées de boutons et de menus.
+
+```json
+{
+  "flags": 32768,
+  "components": [
+    {
+      "type": "container",
+      "accent_color": 5763719,
+      "components": [
+        { "type": "text_display", "content": "## Menu du soir" },
+        {
+          "type": "section",
+          "components": [{ "type": "text_display", "content": "**Pizza maison**" }],
+          "accessory": { "type": "thumbnail", "media": { "url": "attachment://pizza.png" }, "description": "Une pizza ronde" }
+        },
+        { "type": "separator", "divider": true, "spacing": "large" },
+        { "type": "media_gallery", "items": [{ "media": { "url": "attachment://dessert.png" }, "spoiler": true }] },
+        { "type": "file", "file": { "url": "attachment://recette.txt" } },
+        { "type": "action_row", "components": [{ "type": "button", "style": "success", "label": "Réserver", "custom_id": "menu:part" }] }
+      ]
+    }
+  ]
+}
+```
+
+| Composant | Champs | Où |
+|---|---|---|
+| `container` | `components`, `accent_color?` (0 à 16 777 215), `spoiler?` | à la racine |
+| `section` | `components` (1 à 3 `text_display`), `accessory` (`thumbnail` ou `button`) | racine ou conteneur |
+| `text_display` | `content` (Markdown) | racine, conteneur ou section |
+| `media_gallery` | `items` (1 à 10 : `media.url`, `description?`, `spoiler?`) | racine ou conteneur |
+| `file` | `file.url` (`attachment://nom`), `spoiler?` | racine ou conteneur |
+| `separator` | `divider?` (`true`), `spacing?` (`small` ou `large`) | racine ou conteneur |
+| `action_row` | `components` (5 boutons ou un menu) | racine ou conteneur |
+| `thumbnail` | `media.url`, `description?`, `spoiler?` | accessoire d’une section |
+
+Bornes, contrôlées par le serveur et par les deux SDK : 40 composants (les médias d’une galerie ne comptent pas), 3 niveaux, 4 000 caractères pour tous les `text_display` réunis, 1 024 par `description`, `custom_id` unique dans le message, 64 Kio de JSON. Un type de composant inconnu est refusé ; un champ inconnu est ignoré.
+
+Médias : `attachment://nom` désigne un fichier de ce message (image pour une vignette, image ou vidéo pour une galerie) ; une adresse de média déjà donnée par ce serveur est acceptée aussi. Toute autre adresse est refusée (400 `40201`) : un lecteur ne contacte jamais un autre site. Un `spoiler` posé sur un composant marque aussi le fichier. Un fichier que rien ne cite s’affiche sous la mise en page.
+
+### Lire
+
+- `flags` (absent quand il vaut 0) et `app.layout`, l’arbre tel qu’il a été envoyé. `app.components` et `app.embeds` sont absents.
+- `content` porte un texte lisible tiré des blocs, dans l’ordre : textes, puis `Média : <description>`. Un bloc masqué y est entre `||`. Un message sans aucun texte donne une phrase, « Message mis en page par une application : 2 médias, 1 bouton. » C’est ce texte que lisent la recherche, l’export, les notifications, les résumés et une application plus ancienne.
+- Sans l’intent `MESSAGE_CONTENT`, `app.layout` est retiré avec le reste.
+
+### Modifier
+
+- Le drapeau ne se retire plus (400 `40202`). Il n’est pas à renvoyer : `components` seul suffit, et remplace tout l’arbre.
+- Un message classique du robot passe en v2 si la modification porte le drapeau ; refusé s’il a un sondage ou un autocollant.
+- `attachments` nomme les fichiers à garder ; absent, tous restent ; `[]` les retire tous, y compris dans `update_message`, où cette liste vide était ignorée avant J67a. Retirer un fichier encore cité est refusé (400 `40201`). Un message privé garde les fichiers avec lesquels il est parti, comme avant.
+- Deux modifications en même temps : la dernière écrite gagne en entier, texte, arbre et fichiers ensemble.
+
+### Cas particuliers
+
+- **Webhook** : pas de fichier, boutons lien seulement (400 `40200`).
+- **Réponse éphémère** : même arbre, sans fichier (400 `40111`), dans la mémoire du serveur.
+- **Application personnelle** : une réponse publique est jugée comme un message de la personne ; un clic lui renvoie son arbre, les fichiers désignés par `attachment://nom`. Le clic droit sur un message n’envoie que son texte lisible.
+- **AutoMod** : textes, descriptions, noms et adresses des boutons sont lus, et un mot coupé entre deux blocs est recollé.
+- **Mentions** : par identifiant, bloc par bloc ; un nom écrit avec `@` reste du texte.
+
+Codes : `40200` mise en page refusée, `40201` média refusé, `40202` drapeau définitif. Aucune migration : l’arbre est rangé dans la colonne des composants, et un message classique garde exactement la même forme.

@@ -208,7 +208,69 @@ class ModalValue(TypedDict):
 
 
 class ActionRow(TypedDict):
+    type: NotRequired[Literal["action_row"]]
     components: list[JsonObject]
+
+
+class MediaReference(TypedDict):
+    url: str
+
+
+class MediaItem(TypedDict):
+    media: MediaReference
+    description: NotRequired[str]
+    spoiler: NotRequired[bool]
+
+
+class TextDisplayComponent(TypedDict):
+    type: Literal["text_display"]
+    content: str
+
+
+class ThumbnailComponent(TypedDict):
+    type: Literal["thumbnail"]
+    media: MediaReference
+    description: NotRequired[str]
+    spoiler: NotRequired[bool]
+
+
+class SectionComponent(TypedDict):
+    type: Literal["section"]
+    components: list[TextDisplayComponent]
+    accessory: ThumbnailComponent | JsonObject
+
+
+class MediaGalleryComponent(TypedDict):
+    type: Literal["media_gallery"]
+    items: list[MediaItem]
+
+
+class FileComponent(TypedDict):
+    type: Literal["file"]
+    file: MediaReference
+    spoiler: NotRequired[bool]
+
+
+SeparatorSpacing = Literal["small", "large"]
+
+
+class SeparatorComponent(TypedDict):
+    type: Literal["separator"]
+    divider: NotRequired[bool]
+    spacing: NotRequired[SeparatorSpacing]
+
+
+ContainerChild = ActionRow | TextDisplayComponent | SectionComponent | MediaGalleryComponent | FileComponent | SeparatorComponent
+
+
+class ContainerComponent(TypedDict):
+    type: Literal["container"]
+    accent_color: NotRequired[int]
+    spoiler: NotRequired[bool]
+    components: list[ContainerChild]
+
+
+LayoutComponent = ContainerChild | ContainerComponent
 
 
 class MessageInteraction(TypedDict):
@@ -228,6 +290,7 @@ class AppMessage(TypedDict, total=False):
     author_avatar_url: str
     embeds: list[RichEmbed]
     components: list[ActionRow]
+    layout: list[LayoutComponent]
     interaction: MessageInteraction
     ephemeral: bool
 
@@ -275,6 +338,7 @@ class Message(TypedDict):
     channel_id: Snowflake
     author_id: Snowflake
     content: str
+    flags: NotRequired[int]
     attachments: NotRequired[list[Attachment]]
     guild_id: NotRequired[Snowflake]
     edited: NotRequired[bool]
@@ -514,6 +578,7 @@ class DmMessage(TypedDict):
     dm_id: Snowflake
     author_id: Snowflake
     content: str
+    flags: NotRequired[int]
     edited: NotRequired[bool]
     reply_to: NotRequired[Snowflake | None]
     attachments: NotRequired[list[Attachment]]
@@ -607,6 +672,7 @@ class CreateMessage(TypedDict, total=False):
     content: str
     embeds: list[JsonObject]
     components: list[JsonObject]
+    flags: int
     reply_to: Snowflake
     silent: bool
     ttl_secs: int
@@ -619,6 +685,7 @@ class EditMessage(TypedDict, total=False):
     content: str
     embeds: list[JsonObject]
     components: list[JsonObject]
+    flags: int
     suppress_embeds: bool
     attachments: list[AttachmentRef]
 
@@ -628,6 +695,8 @@ class WebhookMessage(TypedDict, total=False):
     username: str
     avatar_url: str
     embeds: list[JsonObject]
+    components: list[JsonObject]
+    flags: int
 
 
 PresenceStatus = Literal["online", "idle", "dnd", "offline"]

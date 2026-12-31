@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rcord-bot"
-version = "0.4.0"
+version = "0.5.0"
 description = "Official SDK for rcord bots: typed REST and errors, resilient gateway, builders, context menus, cogs, modals, user-installed apps, OAuth 2.0 helper, files, direct messages, moderation helpers, cache and Opus voice in several servers, standard library only."
 readme = "README.md"
 license = "MIT"

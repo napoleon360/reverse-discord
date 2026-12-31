@@ -68,6 +68,7 @@ mod e2e_j65a_insights;
 mod e2e_j65b_automod_ai;
 mod e2e_j66a_oauth2_provider;
 mod e2e_j66b_user_apps;
+mod e2e_j67a_components_v2;
 mod e2e_lot5_fixes;
 mod e2e_lot6_rests;
 mod e2e_messaging;

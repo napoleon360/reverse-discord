@@ -2,7 +2,8 @@
   import { BULK_DELETE_MAX } from "../lib/api";
   import type { Id, Message } from "../lib/api";
   import { openContextMenu } from "../lib/contextMenu";
-  import { visibleAttachments } from "../lib/embeddedFiles";
+  import { plainExcerpt } from "../lib/markdown";
+  import { layoutRoom, visibleAttachments } from "../lib/embeddedFiles";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, displayName } from "../lib/format";
   import { chatDecoration, memberCosmetics, nameLook, profileLook, shownCosmetics } from "../lib/cosmeticIds";
@@ -73,6 +74,19 @@
     }
   });
   const badge = $derived(authorBadge($app, message));
+  const layout = $derived(message.app?.layout ?? []);
+  const savedFiles = $derived(
+    (message.attachments ?? []).filter((file) => savedKey($app, message.id, file.id) !== null).map((file) => file.id),
+  );
+  const onsave = $derived(
+    interactive
+      ? (attachmentId: Id | null) =>
+          void import("../lib/collections").then((loaded) =>
+            loaded.toggleSaved({ channelId: message.channel_id }, message.id, attachmentId),
+          )
+      : undefined,
+  );
+  const renew = $derived(onrefresh ?? (() => withActions((kit) => kit.refreshAttachments(message.id), false)));
   const own = $derived($app.user?.id === message.author_id);
   const mayErase = $derived(own || ($app.user !== null && launcherOf(message) === $app.user.id));
   const worn = $derived(message.app === undefined ? memberCosmetics(author?.cosmetics, profile) : undefined);
@@ -161,9 +175,12 @@
 </script>
 
 {#snippet appParts()}
-  {#await import("./AppMessageParts.svelte") then loaded}
-    <loaded.default {message} {adult} />
+  {#await import("./AppMessageParts.svelte")}
+    <div aria-hidden="true" style:height={`${layoutRoom(layout)}px`}></div>
+  {:then loaded}
+    <loaded.default {message} {adult} {savedFiles} {onsave} onrefresh={renew} />
   {:catch}
+    {#if layout.length > 0}<p>{plainExcerpt(message.content, 4_000)}</p>{/if}
     <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Contenu de l'application indisponible hors ligne : reconnectez-vous puis réessayez.</p>
   {/await}
 {/snippet}
@@ -180,11 +197,11 @@
   <RichMessage
     id={message.id}
     veiled={message.spoiler === true}
-    content={message.content}
+    content={layout.length > 0 ? "" : message.content}
     edited={message.edited}
     pinned={message.pinned === true}
     reactions={message.reactions ?? []}
-    attachments={visibleAttachments(message.attachments ?? [], message.app?.embeds)}
+    attachments={visibleAttachments(message.attachments ?? [], message.app?.embeds, layout)}
     authorId={message.app === undefined || author?.bot === true ? message.author_id : null}
     {adult}
     authorName={message.app?.author_name ?? profile?.nick ?? displayName(author, message.author_id)}
@@ -239,7 +256,7 @@
       : undefined}
     onjumpreply={jumpToReply}
     onreactors={onreactors ?? ((emoji, burst) => withActions((kit) => kit.fetchReactors(message.id, emoji, burst), null))}
-    onrefresh={onrefresh ?? (() => withActions((kit) => kit.refreshAttachments(message.id), false))}
+    onrefresh={renew}
     onchannel={(channelId) => void openChannelLink(channelId)}
     onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY, undefined, event.target as Element | null)}
     editSignal={interactive && $app.editRequest?.messageId === message.id ? $app.editRequest.nonce : 0}
@@ -255,15 +272,8 @@
         loaded.castVote({ kind: "channel", channelId: message.channel_id }, message.id, answerIds),
       )}
     saved={savedKey($app, message.id, null) !== null}
-    savedFiles={(message.attachments ?? [])
-      .filter((file) => savedKey($app, message.id, file.id) !== null)
-      .map((file) => file.id)}
-    onsave={interactive
-      ? (attachmentId: Id | null) =>
-          void import("../lib/collections").then((loaded) =>
-            loaded.toggleSaved({ channelId: message.channel_id }, message.id, attachmentId),
-          )
-      : undefined}
+    {savedFiles}
+    {onsave}
     silent={message.silent === true}
     expiresAt={message.expires_at ?? null}
     reminderAt={pendingReminder($app, message.id)}

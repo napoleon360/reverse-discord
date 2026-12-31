@@ -23,6 +23,7 @@ use rcord_proto::ids::{ApplicationId, ChannelId, GuildId, InteractionId, UserId}
 use rcord_proto::interaction::{
     AppMessage, InteractionMessage, MessageInteraction, RichEmbed, ATTACHMENT_SCHEME,
 };
+use rcord_proto::layout::{is_laid_out, reworded, Block, LayoutComponent};
 use rcord_proto::oauth::{OAUTH_ACCOUNT_CHANGED, OAUTH_ACCOUNT_CHANGED_CODE};
 use rcord_proto::personal_apps::{
     AnswerRefusal, InstallForSelfRequest, InteractionRefused, PersonalApplication,
@@ -357,7 +358,9 @@ fn named_again(embeds: &mut [RichEmbed], files: &[Attachment]) {
 pub(super) fn as_the_app_wrote_it(message: &Message) -> Message {
     let mut app = message.app.as_deref().cloned().unwrap_or_default();
     named_again(&mut app.embeds, &message.attachments);
+    reworded(&mut app.layout, super::emojis::as_shortcodes);
     Message {
+        flags: app.flags(),
         content: super::emojis::as_shortcodes(&message.content),
         attachments: message.attachments.iter().map(without_address).collect(),
         app: Some(Box::new(AppMessage {
@@ -380,12 +383,11 @@ impl Sent {
         data: &InteractionMessage,
         deferred: bool,
     ) -> Self {
+        let written = super::layouts::as_sent(data);
         Self {
-            content: data.content.trim().to_string(),
+            content: super::layouts::shown(Some(&written), data.content.trim().to_string()),
             app: AppMessage {
                 application_id: Some(pending.application_id),
-                embeds: data.embeds.clone(),
-                components: data.components.clone(),
                 interaction: Some(MessageInteraction {
                     id,
                     name: pending.name.clone(),
@@ -394,14 +396,34 @@ impl Sent {
                     context_menu: pending.kind == PendingKind::ContextMenu,
                     personal: true,
                 }),
-                ..AppMessage::default()
+                ..written
             },
+        }
+    }
+
+    pub(super) fn over(self, kept: u32) -> Self {
+        if !is_laid_out(kept) || self.app.flags() != 0 {
+            return self;
+        }
+        let rows = self.app.components;
+        let app = AppMessage {
+            components: Vec::new(),
+            layout: rows
+                .into_iter()
+                .map(|row| LayoutComponent::Block(Block::ActionRow(row)))
+                .collect(),
+            ..self.app
+        };
+        Self {
+            content: super::layouts::shown(Some(&app), self.content),
+            app,
         }
     }
 
     pub(super) fn receipt(self, posted: &Message) -> Message {
         Message {
             content: self.content,
+            flags: self.app.flags(),
             app: Some(Box::new(self.app)),
             ..as_the_app_wrote_it(posted)
         }

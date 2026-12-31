@@ -85,6 +85,33 @@ export type ModalValue = { custom_id: string; value: string };
 
 export type ActionRow = { components: AppComponent[] };
 
+export type MediaItem = { media: { url: string }; description?: string; spoiler?: boolean };
+
+export type TextDisplayComponent = { type: "text_display"; content: string };
+
+export type SectionComponent = {
+  type: "section";
+  components: TextDisplayComponent[];
+  accessory: ButtonComponent | (MediaItem & { type: "thumbnail" });
+};
+
+export type LayoutBlock =
+  | (ActionRow & { type: "action_row" })
+  | SectionComponent
+  | TextDisplayComponent
+  | { type: "media_gallery"; items: MediaItem[] }
+  | { type: "file"; file: { url: string }; spoiler?: boolean }
+  | { type: "separator"; divider: boolean; spacing: "small" | "large" };
+
+export type ContainerComponent = {
+  type: "container";
+  accent_color?: number;
+  spoiler?: boolean;
+  components: LayoutBlock[];
+};
+
+export type LayoutComponent = LayoutBlock | ContainerComponent;
+
 export type MessageInteraction = {
   id: Id;
   name: string;
@@ -104,6 +131,7 @@ export type AppMessage = {
   author_avatar_url?: string;
   embeds?: RichEmbed[];
   components?: ActionRow[];
+  layout?: LayoutComponent[];
   interaction?: MessageInteraction;
   ephemeral?: boolean;
 };

@@ -1,8 +1,9 @@
 use super::id_list;
+use super::message_apps::{components_json, read_components, LAID_OUT};
 use rcord_proto::ids::{MessageId, Snowflake};
-use rcord_proto::interaction::{ActionRow, AppMessage, MessageInteraction, RichEmbed};
+use rcord_proto::interaction::{AppMessage, MessageInteraction, RichEmbed};
 use rcord_proto::social::DmMessage;
-use sqlx::{Sqlite, SqlitePool};
+use sqlx::{Sqlite, SqliteConnection, SqlitePool};
 use std::collections::HashMap;
 
 type DmAppRow = (i64, Option<i64>, String, String, Option<String>);
@@ -13,12 +14,14 @@ fn json_of(value: serde_json::Result<String>) -> String {
 
 fn map_app(row: DmAppRow) -> (MessageId, AppMessage) {
     let (message_id, application_id, embeds, components, interaction) = row;
+    let (components, layout) = read_components(&components);
     (
         Snowflake::from_u64(message_id as u64),
         AppMessage {
             application_id: application_id.map(|id| Snowflake::from_u64(id as u64)),
             embeds: serde_json::from_str::<Vec<RichEmbed>>(&embeds).unwrap_or_default(),
-            components: serde_json::from_str::<Vec<ActionRow>>(&components).unwrap_or_default(),
+            components,
+            layout,
             interaction: interaction
                 .and_then(|raw| serde_json::from_str::<MessageInteraction>(&raw).ok()),
             ..AppMessage::default()
@@ -43,7 +46,7 @@ where
     .bind(message_id.as_u64() as i64)
     .bind(app.application_id.map(|id| id.as_u64() as i64))
     .bind(json_of(serde_json::to_string(&app.embeds)))
-    .bind(json_of(serde_json::to_string(&app.components)))
+    .bind(components_json(app))
     .bind(
         app.interaction
             .as_ref()
@@ -53,6 +56,19 @@ where
     .execute(executor)
     .await?;
     Ok(())
+}
+
+pub(crate) async fn is_laid_out(
+    connection: &mut SqliteConnection,
+    message_id: MessageId,
+) -> sqlx::Result<bool> {
+    let found: Option<i64> = sqlx::query_scalar(&format!(
+        "SELECT 1 FROM dm_message_app_data WHERE message_id = ? AND {LAID_OUT}"
+    ))
+    .bind(message_id.as_u64() as i64)
+    .fetch_optional(connection)
+    .await?;
+    Ok(found.is_some())
 }
 
 pub(crate) fn said_by(person: &str) -> String {
@@ -95,7 +111,7 @@ pub async fn attach(pool: &SqlitePool, listed: &mut [DmMessage]) -> sqlx::Result
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
     let mut found = among(pool, &ids).await?;
     for message in listed.iter_mut() {
-        message.app = found.remove(&message.id).map(Box::new);
+        message.dress(found.remove(&message.id));
     }
     Ok(())
 }

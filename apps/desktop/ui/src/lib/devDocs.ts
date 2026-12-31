@@ -404,7 +404,7 @@ export function snippet(topic: SnippetTopic, language: DocLanguage, origin: stri
   }
 }
 
-export type SdkExample = { id: string; since?: "0.4"; title: string; hint: string; functions: readonly string[]; ts: string; python: string };
+export type SdkExample = { id: string; since?: "0.4" | "0.5"; title: string; hint: string; functions: readonly string[]; ts: string; python: string };
 
 export const SDK_EXAMPLES: readonly SdkExample[] = [
   {
@@ -686,6 +686,37 @@ print(f"Bienvenue {person['username']}")
 renewed = await client.refresh(tokens.refresh_token)
 await client.revoke(renewed.refresh_token)`,
   },
+  {
+    id: "layout",
+    since: "0.5",
+    title: "Composants v2 : un message mis en page",
+    hint: "Dès qu'un composant de mise en page est présent, le SDK pose le drapeau IS_COMPONENTS_V2 (32768) : content et embeds restent alors vides, et le drapeau ne se retire plus. 40 composants, 3 niveaux et 4 000 caractères de texte au plus, 10 médias par galerie. Un média est un fichier envoyé avec le message (attachment://nom), jamais une adresse extérieure. attachments: [] retire les fichiers quand le message change.",
+    functions: ["ContainerBuilder", "SectionBuilder", "TextDisplayBuilder", "MediaGalleryBuilder", "FileBuilder", "SeparatorBuilder"],
+    ts: `const menu = new ContainerBuilder().setAccentColor("#57f287").addText("## Menu du soir").addComponents(
+  new SectionBuilder("**Pizza maison**", "Il reste 12 parts.").setThumbnail("attachment://pizza.png", { description: "Une pizza ronde" }),
+  new SeparatorBuilder().setSpacing("large"),
+  new MediaGalleryBuilder()
+    .addItem("attachment://pizza.png", { description: "La pizza vue de près" })
+    .addItem("attachment://dessert.png", { description: "Le dessert surprise", spoiler: true }),
+  new FileBuilder("attachment://recette.txt"),
+  new ActionRowBuilder(ButtonBuilder.success("menu:part", "Réserver une part")),
+);
+bot.commands.button("menu:part", (interaction) =>
+  interaction.update({ components: [new TextDisplayBuilder(\`Part réservée par **\${interaction.user.username}**.\`)], attachments: [] }));
+await bot.sendMessage(channelId, { components: [menu], files: [pizza, dessert, recipe] });`,
+    python: `menu = ContainerBuilder(accent_color="#57f287").add_text("## Menu du soir").add_components(
+    SectionBuilder("**Pizza maison**", "Il reste 12 parts.").set_thumbnail("attachment://pizza.png", description="Une pizza ronde"),
+    SeparatorBuilder(spacing="large"),
+    MediaGalleryBuilder().add_item("attachment://pizza.png", description="La pizza vue de près").add_item("attachment://dessert.png", description="Le dessert surprise", spoiler=True),
+    FileBuilder("attachment://recette.txt"),
+    ActionRowBuilder(ButtonBuilder.success("menu:part", "Réserver une part")),
+)
+@bot.button("menu:part")
+async def reserve(interaction: Interaction) -> None:
+    await interaction.update(components=[TextDisplayBuilder(f"Part réservée par **{interaction.user['username']}**.")], attachments=[])
+
+await bot.send_message(channel_id, components=[menu], files=[pizza, dessert, recipe])`,
+  },
 ];
 
 export function sdkExample(id: string, language: DocLanguage): string {
@@ -767,6 +798,7 @@ export const SDK_FEATURES: readonly DocRow[] = [
   { name: "Cogs et routeur", detail: "Commandes slash et sous-commandes, menus contextuels USER et MESSAGE (5 de chaque par portée), autocomplétion, boutons et menus par préfixe de custom_id (le plus long gagne), modales, événements, délais par membre, réponse différée automatique (autoDefer) et message d'erreur éphémère automatique." },
   { name: "Applications personnelles", detail: "Une commande user_install arrive avec integration_type, context, locale, l'identité publique de la personne, les identifiants du salon et du serveur, ses options, et le texte du message visé par un clic droit. Ni historique, ni membres, ni nom de salon ou de serveur, ni rôles, ni permissions. Le jeton sert à répondre, modifier et suivre (5 fois) ; il meurt si la personne part, perd le salon ou retire l'application." },
   { name: "OAuth 2.0", detail: "OAuthClient construit l'adresse d'accord (state et PKCE S256), échange le code, renouvelle et révoque ; plain est refusé, l'adresse de l'instance doit être en https:// (ou locale), et le secret n'apparaît ni dans les erreurs ni dans l'affichage de l'objet." },
+  { name: "Composants v2", detail: "ContainerBuilder, SectionBuilder, TextDisplayBuilder, MediaGalleryBuilder, FileBuilder, SeparatorBuilder ; mêmes limites que le serveur, vérifiées avant l'envoi ; app.layout rend l'arbre reçu." },
   { name: "Voix", detail: "Une connexion par serveur, fermée seule quand le robot quitte le serveur ; paquets Opus de 20 ms cadencés à 50 par seconde, mis en pause pendant une reconnexion ; démultiplexeur Ogg Opus intégré, pont ffmpeg facultatif (fichier ou PCM) ; suivi d'un déplacement, arrêt sur refus définitif (40087, 40088, 40032, 40035) ; stop interrompt aussi une source bloquée." },
 ];
 
@@ -776,7 +808,7 @@ export const REST_ROUTES: readonly DocRoute[] = [
   { method: "GET", path: "/guilds/{id}/channels", who: "Robot", summary: "Les salons visibles par le robot." },
   { method: "GET", path: "/guilds/{id}/members", who: "Robot", summary: "Les membres du serveur." },
   { method: "GET", path: "/guilds/{id}/roles", who: "Robot", summary: "Les rôles du serveur." },
-  { method: "GET · POST", path: "/channels/{id}/messages", who: "Robot", summary: "Lire et publier ; embeds et composants réservés aux robots." },
+  { method: "GET · POST", path: "/channels/{id}/messages", who: "Robot", summary: "Lire et publier ; embeds et composants réservés aux robots. flags: 32768 (IS_COMPONENTS_V2) : components porte toute la mise en page, content et embeds restent vides (40200) ; médias du message ou du relais seulement (40201) ; le drapeau ne se retire plus (40202)." },
   { method: "PATCH · DELETE", path: "/channels/{id}/messages/{message_id}", who: "Robot", summary: "Modifier ou supprimer un message." },
   { method: "POST", path: "/channels/{id}/typing", who: "Robot", summary: "Indicateur « est en train d'écrire »." },
   { method: "GET", path: "/channels/{id} · /channels/{id}/messages/{message_id}", who: "Robot", summary: "Un salon visible ou un message ; sans MESSAGE_CONTENT, le texte d'autrui est vidé." },

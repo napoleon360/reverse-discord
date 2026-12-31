@@ -1,8 +1,10 @@
 use super::id_list;
 use rcord_proto::ids::{MessageId, Snowflake, UserId};
 use rcord_proto::interaction::{ActionRow, AppMessage, MessageInteraction, RichEmbed};
+use rcord_proto::layout::{self, LayoutComponent, IS_COMPONENTS_V2};
 use rcord_proto::rest::Message;
-use sqlx::SqlitePool;
+use serde_json::{json, Value};
+use sqlx::{SqliteConnection, SqlitePool};
 use std::collections::{HashMap, HashSet};
 
 type AppRow = (
@@ -23,6 +25,26 @@ fn snowflake(raw: i64) -> Snowflake {
     Snowflake::from_u64(raw as u64)
 }
 
+pub(crate) const LAID_OUT: &str = "components_json LIKE '{%'";
+
+pub(crate) fn components_json(app: &AppMessage) -> String {
+    if app.layout.is_empty() {
+        json_of(serde_json::to_string(&app.components))
+    } else {
+        json!({ "flags": IS_COMPONENTS_V2, "components": app.layout }).to_string()
+    }
+}
+
+pub(crate) fn read_components(raw: &str) -> (Vec<ActionRow>, Vec<LayoutComponent>) {
+    if raw.starts_with('{') {
+        let stored: Value = serde_json::from_str(raw).unwrap_or_default();
+        let nodes = serde_json::from_value(stored["components"].clone()).unwrap_or_default();
+        (Vec::new(), nodes)
+    } else {
+        (serde_json::from_str(raw).unwrap_or_default(), Vec::new())
+    }
+}
+
 fn map_app(row: AppRow) -> (MessageId, AppMessage) {
     let (
         message_id,
@@ -37,6 +59,7 @@ fn map_app(row: AppRow) -> (MessageId, AppMessage) {
         components,
         interaction,
     ) = row;
+    let (components, layout) = read_components(&components);
     (
         snowflake(message_id),
         AppMessage {
@@ -48,7 +71,8 @@ fn map_app(row: AppRow) -> (MessageId, AppMessage) {
             author_name,
             author_avatar_url: author_avatar,
             embeds: serde_json::from_str::<Vec<RichEmbed>>(&embeds).unwrap_or_default(),
-            components: serde_json::from_str::<Vec<ActionRow>>(&components).unwrap_or_default(),
+            components,
+            layout,
             interaction: interaction
                 .and_then(|raw| serde_json::from_str::<MessageInteraction>(&raw).ok()),
             ephemeral: false,
@@ -62,6 +86,15 @@ fn json_of(value: serde_json::Result<String>) -> String {
 
 pub async fn insert(
     pool: &SqlitePool,
+    message_id: MessageId,
+    app: &AppMessage,
+) -> sqlx::Result<()> {
+    let mut connection = pool.acquire().await?;
+    save(&mut connection, message_id, app).await
+}
+
+pub(crate) async fn save(
+    connection: &mut SqliteConnection,
     message_id: MessageId,
     app: &AppMessage,
 ) -> sqlx::Result<()> {
@@ -84,16 +117,30 @@ pub async fn insert(
     .bind(app.author_name.as_deref())
     .bind(app.author_avatar_url.as_deref())
     .bind(json_of(serde_json::to_string(&app.embeds)))
-    .bind(json_of(serde_json::to_string(&app.components)))
+    .bind(components_json(app))
     .bind(
         app.interaction
             .as_ref()
             .map(|interaction| json_of(serde_json::to_string(interaction))),
     )
     .bind(app.launched_by().map(|id| id.as_u64() as i64))
-    .execute(pool)
+    .execute(&mut *connection)
     .await?;
-    Ok(())
+    let hidden = layout::cited_files(&app.layout, true);
+    super::attachments::veil_named(connection, "message_id", message_id, &hidden).await
+}
+
+pub(crate) async fn is_laid_out(
+    connection: &mut SqliteConnection,
+    message_id: MessageId,
+) -> sqlx::Result<bool> {
+    let found: Option<i64> = sqlx::query_scalar(&format!(
+        "SELECT 1 FROM message_app_data WHERE message_id = ? AND {LAID_OUT}"
+    ))
+    .bind(message_id.as_u64() as i64)
+    .fetch_optional(connection)
+    .await?;
+    Ok(found.is_some())
 }
 
 pub(crate) fn said_by(person: &str) -> String {
@@ -144,7 +191,7 @@ pub async fn attach(pool: &SqlitePool, listed: &mut [Message]) -> sqlx::Result<(
     for message in listed.iter_mut() {
         message.author_bot = bots.contains(&message.author_id);
         if let Some(app) = apps.remove(&message.id) {
-            message.app = Some(Box::new(app));
+            message.dress(Some(app));
         }
     }
     Ok(())
@@ -155,6 +202,9 @@ pub async fn media_texts(pool: &SqlitePool, marker: &str) -> sqlx::Result<Vec<St
     let rows = sqlx::query_as::<_, (String,)>(
         "SELECT author_avatar FROM message_app_data WHERE author_avatar LIKE ?1
          UNION ALL SELECT embeds_json FROM message_app_data WHERE embeds_json LIKE ?1
+         UNION ALL SELECT components_json FROM message_app_data WHERE components_json LIKE ?1
+         UNION ALL SELECT embeds_json FROM dm_message_app_data WHERE embeds_json LIKE ?1
+         UNION ALL SELECT components_json FROM dm_message_app_data WHERE components_json LIKE ?1
          UNION ALL SELECT avatar_hash FROM webhooks WHERE avatar_hash LIKE ?1
          UNION ALL SELECT icon_hash FROM applications WHERE icon_hash LIKE ?1",
     )

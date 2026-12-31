@@ -1,6 +1,6 @@
 # rcord-bot (Python)
 
-SDK officiel pour écrire un robot rcord en Python 3.11 ou plus, en `asyncio`, avec **la seule bibliothèque standard**, typé strictement (`py.typed`, zéro erreur `pyright --strict`, donc zéro erreur Pylance). Il couvre toute l'API des robots (J31, J32, J45, J50a) : REST complet avec erreurs typées, gateway robuste, client WebSocket RFC 6455 intégré, commandes slash et sous-commandes, menus contextuels `USER` et `MESSAGE`, boutons, menus, modales, réponses différées (automatiques si besoin) et suivis, fichiers et `attachment://` (multipart écrit à la main), messages privés, surcharges de salon, exclusions et journal d'audit paginé, cache local borné, routeur d'interactions et cogs à décorateurs, voix sur plusieurs serveurs (paquets Opus de 20 ms, fichiers Ogg Opus, pont ffmpeg facultatif). Version 0.4.0 : nouveautés et migration depuis la 0.3 dans [CHANGELOG.md](CHANGELOG.md).
+SDK officiel pour écrire un robot rcord en Python 3.11 ou plus, en `asyncio`, avec **la seule bibliothèque standard**, typé strictement (`py.typed`, zéro erreur `pyright --strict`, donc zéro erreur Pylance). Il couvre toute l'API des robots (J31, J32, J45, J50a) : REST complet avec erreurs typées, gateway robuste, client WebSocket RFC 6455 intégré, commandes slash et sous-commandes, menus contextuels `USER` et `MESSAGE`, boutons, menus, modales, réponses différées (automatiques si besoin) et suivis, fichiers et `attachment://` (multipart écrit à la main), messages privés, surcharges de salon, exclusions et journal d'audit paginé, cache local borné, routeur d'interactions et cogs à décorateurs, voix sur plusieurs serveurs (paquets Opus de 20 ms, fichiers Ogg Opus, pont ffmpeg facultatif). Version 0.5.0 : nouveautés et passage depuis les versions précédentes dans [CHANGELOG.md](CHANGELOG.md).
 
 ## Installation
 
@@ -84,6 +84,8 @@ Les décorateurs (`slash`, `slash_group` avec `.subcommand(chemin)` et `.autocom
 ## Builders
 
 `EmbedBuilder`, `ButtonBuilder`, `SelectMenuBuilder`, `EntitySelectBuilder`, `ActionRowBuilder`, `ModalBuilder`, `TextInputBuilder`, `SlashCommandBuilder`, `SubcommandBuilder`, `SubcommandGroupBuilder` valident localement les règles du serveur et lèvent `BuilderError` (une `ValueError`) avant tout envoi : longueurs d'embed et 6 000 caractères, liens `https://`, rangées et `custom_id` uniques, menus, modales de 1 à 5 champs, noms de commande, options obligatoires d'abord, choix typés, `choices` exclusif de `autocomplete`, sous-commandes, 16 384 octets d'options (`command_problem`, `validate_commands`).
+
+Composants v2 (0.5) : `ContainerBuilder`, `SectionBuilder`, `TextDisplayBuilder`, `MediaGalleryBuilder`, `FileBuilder`, `SeparatorBuilder` mettent en page un message entier (`IS_COMPONENTS_V2`). `content` et les embeds restent alors vides ; les images et les fichiers accompagnent le message et se citent par `attachment://nom`. 40 composants, 3 niveaux et 4 000 caractères au plus. Exemple exécuté par les tests : « Composants v2 » dans la documentation du portail des développeurs.
 
 ## Interactions
 

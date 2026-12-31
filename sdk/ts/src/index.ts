@@ -12,21 +12,27 @@ export type {
   VoiceChannelOptions,
 } from "./client.ts";
 export { Interaction, hasFiles, messageBody, messageParts } from "./interaction.ts";
-export type { AutoDeferOptions, InteractionOptions, InteractionState, MessageInput, MessageParts } from "./interaction.ts";
+export type { AutoDeferOptions, InteractionOptions, InteractionState, MessageBody, MessageInput, MessageParts } from "./interaction.ts";
 export {
   ActionRowBuilder,
   ButtonBuilder,
   Colors,
+  ContainerBuilder,
   ContextMenuCommandBuilder,
   EmbedBuilder,
   EntitySelectBuilder,
+  FileBuilder,
   Limits,
+  MediaGalleryBuilder,
   ModalBuilder,
+  SectionBuilder,
   SelectMenuBuilder,
+  SeparatorBuilder,
   SlashCommandBuilder,
   SlashCommandOptionBuilder,
   SlashCommandSubcommandBuilder,
   SlashCommandSubcommandGroupBuilder,
+  TextDisplayBuilder,
   TextInputBuilder,
   commandProblem,
   embedLength,
@@ -34,11 +40,12 @@ export {
   isAttachmentReference,
   isContextMenuName,
   isHttpsLink,
+  layout,
   parseColor,
   rows,
   validateCommands,
 } from "./builders.ts";
-export type { Buildable, ContextMenuType, OptionConfigurator } from "./builders.ts";
+export type { Buildable, ContainerPart, ContextMenuType, LayoutPart, MediaOptions, OptionConfigurator } from "./builders.ts";
 export { AttachmentBuilder, FileLimits, attachmentRefs, checkFileName, multipartBody, prepareFiles } from "./files.ts";
 export type { AttachmentOptions, FileInput, FileSource, PreparedFile } from "./files.ts";
 export { BotCache, LruMap } from "./cache.ts";
@@ -145,6 +152,7 @@ export {
   DEFAULT_INTENTS,
   ErrorCodes,
   Intents,
+  MessageFlags,
   OPUS_SILENCE,
   Opcode,
   OverwriteType,

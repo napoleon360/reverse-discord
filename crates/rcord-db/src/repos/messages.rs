@@ -1,7 +1,10 @@
-use super::message_apps::said_by;
+use super::attachments::FileRevision;
+use super::message_apps::{self, said_by};
 use super::reactions::Board;
 use super::{attachments, begin_immediate, bookmarks, id_list, polls, read_states, reminders};
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, RoleId, ThreadId, UserId};
+use rcord_proto::interaction::AppMessage;
+use rcord_proto::layout;
 use rcord_proto::rest::{HistoryWindow, Message};
 use sqlx::{Executor, Sqlite, SqlitePool, Transaction};
 
@@ -279,8 +282,52 @@ pub async fn thread_history(
     lane_history(pool, Lane::Thread(thread_id), window, limit).await
 }
 
-pub async fn edit(pool: &SqlitePool, msg: &Message) -> sqlx::Result<bool> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Rewritten {
+    Done(Vec<String>),
+    Gone,
+    Locked,
+    ForeignFiles,
+    MissingFiles,
+}
+
+pub async fn rewrite_from_app(
+    pool: &SqlitePool,
+    msg: &Message,
+    app: &AppMessage,
+    files: FileRevision<'_>,
+) -> sqlx::Result<Rewritten> {
     let mut tx = begin_immediate(pool).await?;
+    if app.layout.is_empty() && message_apps::is_laid_out(&mut tx, msg.id).await? {
+        tx.rollback().await?;
+        return Ok(Rewritten::Locked);
+    }
+    let touched = files.kept.is_some() || !files.added.is_empty();
+    let mut removed = Vec::new();
+    if touched {
+        match attachments::revise_within(&mut tx, msg.id, msg.author_id, files).await? {
+            Some(names) => removed = names,
+            None => {
+                tx.rollback().await?;
+                return Ok(Rewritten::ForeignFiles);
+            }
+        }
+    }
+    let cited = layout::cited_files(&app.layout, false);
+    if !attachments::holds_all(&mut tx, "message_id", msg.id, &cited).await? {
+        tx.rollback().await?;
+        return Ok(Rewritten::MissingFiles);
+    }
+    if !write_text(&mut tx, msg).await? {
+        tx.rollback().await?;
+        return Ok(Rewritten::Gone);
+    }
+    message_apps::save(&mut tx, msg.id, app).await?;
+    tx.commit().await?;
+    Ok(Rewritten::Done(removed))
+}
+
+async fn write_text(tx: &mut Transaction<'static, Sqlite>, msg: &Message) -> sqlx::Result<bool> {
     let changed = sqlx::query(
         "UPDATE messages SET content = ?, edited = 1, mention_everyone = ?
          WHERE id = ? AND deleted = 0",
@@ -288,13 +335,21 @@ pub async fn edit(pool: &SqlitePool, msg: &Message) -> sqlx::Result<bool> {
     .bind(&msg.content)
     .bind(msg.mention_everyone as i32)
     .bind(msg.id.as_u64() as i64)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     if changed.rows_affected() == 0 {
+        return Ok(false);
+    }
+    replace_mentions(tx, msg).await?;
+    Ok(true)
+}
+
+pub async fn edit(pool: &SqlitePool, msg: &Message) -> sqlx::Result<bool> {
+    let mut tx = begin_immediate(pool).await?;
+    if message_apps::is_laid_out(&mut tx, msg.id).await? || !write_text(&mut tx, msg).await? {
         tx.rollback().await?;
         return Ok(false);
     }
-    replace_mentions(&mut tx, msg).await?;
     tx.commit().await?;
     Ok(true)
 }

@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Literal, Self, cast
 
+from .constants import MessageFlags
 from .errors import BuilderError
 from .models import (
     ButtonStyle,
@@ -15,15 +16,26 @@ from .models import (
     CommandOption,
     CommandOptionType,
     CommandSpec,
+    ContainerChild,
+    ContainerComponent,
     EmbedField,
     EntitySelectType,
+    FileComponent,
     IntegrationType,
     InteractionContext,
     JsonObject,
+    LayoutComponent,
+    MediaGalleryComponent,
+    MediaItem,
     ModalSpec,
     RichEmbed,
+    SectionComponent,
     SelectOption,
+    SeparatorComponent,
+    SeparatorSpacing,
+    TextDisplayComponent,
     TextInputSpec,
+    ThumbnailComponent,
 )
 
 
@@ -62,6 +74,13 @@ class Limits:
     COMMAND_OPTIONS_JSON_BYTES = 16_384
     COMMANDS_PER_APPLICATION = 50
     CONTEXT_MENUS_PER_TYPE = 5
+    LAYOUT_COMPONENTS = 40
+    LAYOUT_DEPTH = 3
+    LAYOUT_TEXT = 4_000
+    LAYOUT_JSON_BYTES = 65_536
+    SECTION_TEXTS = 3
+    GALLERY_ITEMS = 10
+    MEDIA_DESCRIPTION = 1_024
 
 
 EMBED_TITLE_MAX = Limits.EMBED_TITLE
@@ -593,6 +612,204 @@ class ActionRowBuilder:
         return {"components": built}
 
 
+def _layout_media(url: str) -> str:
+    relayed = url.startswith("/api/v1/") and not re.search(r"\s", url) and len(url) <= Limits.EMBED_URL
+    if not relayed and not is_attachment_reference(url):
+        raise BuilderError("a component media must be attachment://name of a file sent with the message, or a media address given by the server")
+    return url
+
+
+def _media_item(url: str, description: str | None, spoiler: bool) -> MediaItem:
+    item: MediaItem = {"media": {"url": _layout_media(url)}}
+    if description is not None:
+        item["description"] = _bounded("a media description", description, Limits.MEDIA_DESCRIPTION)
+    if spoiler:
+        item["spoiler"] = True
+    return item
+
+
+class TextDisplayBuilder:
+    def __init__(self, content: str) -> None:
+        self.set_content(content)
+
+    def set_content(self, content: str) -> TextDisplayBuilder:
+        _bounded("a text_display", content.replace("\t", " "), Limits.LAYOUT_TEXT)
+        self.content = content
+        return self
+
+    def to_dict(self) -> TextDisplayComponent:
+        return {"type": "text_display", "content": self.content}
+
+
+class SectionBuilder:
+    def __init__(self, *texts: str | TextDisplayBuilder) -> None:
+        self._texts: list[TextDisplayComponent] = []
+        self._accessory: ThumbnailComponent | JsonObject | None = None
+        self.add_text(*texts)
+
+    def add_text(self, *texts: str | TextDisplayBuilder) -> SectionBuilder:
+        for text in texts:
+            if len(self._texts) >= Limits.SECTION_TEXTS:
+                raise BuilderError(f"a section holds 1 to {Limits.SECTION_TEXTS} texts")
+            self._texts.append((TextDisplayBuilder(text) if isinstance(text, str) else text).to_dict())
+        return self
+
+    def set_thumbnail(self, url: str, *, description: str | None = None, spoiler: bool = False) -> SectionBuilder:
+        self._accessory = {"type": "thumbnail", **_media_item(url, description, spoiler)}
+        return self
+
+    def set_button(self, button: ButtonBuilder | Mapping[str, Any]) -> SectionBuilder:
+        self._accessory = button.to_dict() if isinstance(button, ButtonBuilder) else copy.deepcopy(dict(button))
+        return self
+
+    def to_dict(self) -> SectionComponent:
+        if not self._texts:
+            raise BuilderError(f"a section holds 1 to {Limits.SECTION_TEXTS} texts")
+        if self._accessory is None:
+            raise BuilderError("a section needs a thumbnail or a button")
+        return {"type": "section", "components": copy.deepcopy(self._texts), "accessory": copy.deepcopy(self._accessory)}
+
+
+class MediaGalleryBuilder:
+    def __init__(self) -> None:
+        self._items: list[MediaItem] = []
+
+    def add_item(self, url: str, *, description: str | None = None, spoiler: bool = False) -> MediaGalleryBuilder:
+        if len(self._items) >= Limits.GALLERY_ITEMS:
+            raise BuilderError(f"a gallery holds 1 to {Limits.GALLERY_ITEMS} media")
+        self._items.append(_media_item(url, description, spoiler))
+        return self
+
+    def to_dict(self) -> MediaGalleryComponent:
+        if not self._items:
+            raise BuilderError(f"a gallery holds 1 to {Limits.GALLERY_ITEMS} media")
+        return {"type": "media_gallery", "items": copy.deepcopy(self._items)}
+
+
+class FileBuilder:
+    def __init__(self, url: str, *, spoiler: bool = False) -> None:
+        if not is_attachment_reference(url):
+            raise BuilderError("a file component shows a file sent with the message: attachment://name")
+        self.url = url
+        self.spoiler = spoiler
+
+    def set_spoiler(self, spoiler: bool = True) -> FileBuilder:
+        self.spoiler = spoiler
+        return self
+
+    def to_dict(self) -> FileComponent:
+        data: FileComponent = {"type": "file", "file": {"url": self.url}}
+        if self.spoiler:
+            data["spoiler"] = True
+        return data
+
+
+class SeparatorBuilder:
+    def __init__(self, *, divider: bool = True, spacing: SeparatorSpacing = "small") -> None:
+        self.divider = divider
+        self.set_spacing(spacing)
+
+    def set_divider(self, divider: bool = True) -> SeparatorBuilder:
+        self.divider = divider
+        return self
+
+    def set_spacing(self, spacing: SeparatorSpacing) -> SeparatorBuilder:
+        if spacing not in ("small", "large"):
+            raise BuilderError("a separator spacing is small or large")
+        self.spacing: SeparatorSpacing = spacing
+        return self
+
+    def to_dict(self) -> SeparatorComponent:
+        return {"type": "separator", "divider": self.divider, "spacing": self.spacing}
+
+
+BlockBuilder = ActionRowBuilder | TextDisplayBuilder | SectionBuilder | MediaGalleryBuilder | FileBuilder | SeparatorBuilder
+_BLOCK_BUILDERS = (ActionRowBuilder, TextDisplayBuilder, SectionBuilder, MediaGalleryBuilder, FileBuilder, SeparatorBuilder)
+
+
+def _plain(part: BlockBuilder | ContainerBuilder | Mapping[str, Any]) -> JsonObject:
+    built = part.to_dict() if isinstance(part, (*_BLOCK_BUILDERS, ContainerBuilder)) else copy.deepcopy(dict(part))
+    return {"type": "action_row", **built}
+
+
+class ContainerBuilder:
+    def __init__(self, *components: BlockBuilder | Mapping[str, Any], accent_color: int | str | None = None, spoiler: bool = False) -> None:
+        self._components: list[JsonObject] = []
+        self.accent_color = None if accent_color is None else parse_color(accent_color)
+        self.spoiler = spoiler
+        self.add_components(*components)
+
+    def set_accent_color(self, color: int | str) -> ContainerBuilder:
+        self.accent_color = parse_color(color)
+        return self
+
+    def set_spoiler(self, spoiler: bool = True) -> ContainerBuilder:
+        self.spoiler = spoiler
+        return self
+
+    def add_components(self, *components: BlockBuilder | Mapping[str, Any]) -> ContainerBuilder:
+        self._components.extend(_plain(part) for part in components)
+        return self
+
+    def add_text(self, content: str) -> ContainerBuilder:
+        return self.add_components(TextDisplayBuilder(content))
+
+    def to_dict(self) -> ContainerComponent:
+        if not self._components:
+            raise BuilderError("a container needs at least one component")
+        data: ContainerComponent = {"type": "container", "components": cast("list[ContainerChild]", copy.deepcopy(self._components))}
+        if self.accent_color is not None:
+            data["accent_color"] = self.accent_color
+        if self.spoiler:
+            data["spoiler"] = True
+        return data
+
+
+LayoutInput = BlockBuilder | ContainerBuilder | LayoutComponent | Mapping[str, Any]
+
+
+def _nested(node: Mapping[str, Any]) -> list[JsonObject]:
+    children = cast("list[JsonObject]", node.get("components", []))
+    accessory = cast("JsonObject | None", node.get("accessory"))
+    return children if accessory is None else [*children, accessory]
+
+
+def layout_of(components: Iterable[LayoutInput]) -> list[JsonObject]:
+    shaped = [_plain(cast("Mapping[str, Any]", part)) for part in components]
+    if not shaped:
+        raise BuilderError("a message with IS_COMPONENTS_V2 needs at least one component")
+    seen: set[str] = set()
+    count = 0
+    text = 0
+    waiting = [(node, 1) for node in shaped]
+    while waiting:
+        node, depth = waiting.pop()
+        count += 1
+        if depth > Limits.LAYOUT_DEPTH or (depth > 1 and node.get("type") == "container"):
+            raise BuilderError(f"components nest at most {Limits.LAYOUT_DEPTH} levels, and a container never holds another one")
+        if node.get("type") == "text_display":
+            text += len(str(node.get("content", "")))
+        custom_id = node.get("custom_id")
+        if isinstance(custom_id, str):
+            if custom_id in seen:
+                raise BuilderError(f"custom_id {custom_id} appears twice in the message")
+            seen.add(custom_id)
+        waiting.extend((child, depth + 1) for child in _nested(node))
+    if count > Limits.LAYOUT_COMPONENTS:
+        raise BuilderError(f"a message holds at most {Limits.LAYOUT_COMPONENTS} components, nested ones included")
+    if text > Limits.LAYOUT_TEXT:
+        raise BuilderError(f"the texts of a message hold at most {Limits.LAYOUT_TEXT} characters in all")
+    if len(json.dumps(shaped, ensure_ascii=False, separators=(",", ":")).encode()) > Limits.LAYOUT_JSON_BYTES:
+        raise BuilderError("the components of a message hold at most 64 KiB of JSON")
+    return shaped
+
+
+def _laid_out(part: LayoutInput) -> bool:
+    if isinstance(part, ActionRowBuilder):
+        return False
+    return not isinstance(part, Mapping) or part.get("type", "action_row") != "action_row"
+
+
 RowInput = ActionRowBuilder | Mapping[str, Any]
 EmbedInput = EmbedBuilder | RichEmbed | Mapping[str, Any]
 
@@ -624,8 +841,14 @@ def embeds_of(parts: Iterable[EmbedInput] | None) -> list[JsonObject]:
     return shaped
 
 
-def message_body(content: str = "", embeds: Iterable[EmbedInput] | None = None, components: Iterable[RowInput] | None = None) -> JsonObject:
-    return {"content": content, "embeds": embeds_of(embeds), "components": rows_of(components)}
+def message_body(content: str = "", embeds: Iterable[EmbedInput] | None = None, components: Iterable[LayoutInput] | None = None) -> JsonObject:
+    parts = list(components or [])
+    body: JsonObject = {"content": content, "embeds": embeds_of(embeds)}
+    if not any(_laid_out(part) for part in parts):
+        return {**body, "components": rows_of(cast("list[RowInput]", parts))}
+    if content or body["embeds"]:
+        raise BuilderError("content and embeds stay empty with IS_COMPONENTS_V2: write the text in a TextDisplayBuilder")
+    return {**body, "components": layout_of(parts), "flags": MessageFlags.IS_COMPONENTS_V2}
 
 
 class TextInputBuilder:

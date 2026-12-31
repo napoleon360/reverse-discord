@@ -1,7 +1,8 @@
+use super::layouts::{self, Asked};
 use super::messages::{erase, hydrate_shared, post, revise_from_app};
 use super::moderation::require_participation;
 use super::roles::{channel_access, ChannelAccess};
-use super::{app_media, dms as dm_api, messages as message_api, personal_apps};
+use super::{dms as dm_api, messages as message_api, personal_apps};
 use crate::auth::{generate_token, throttle_bot, AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
@@ -14,8 +15,8 @@ use axum::routing::{patch as patch_route, post as post_route};
 use axum::{Json, Router};
 use rcord_common::time::unix_now_ms;
 use rcord_db::repos::{
-    applications, channels, dm_apps, dms, guilds, message_apps, messages, official_bot, roles,
-    users,
+    applications, attachments, channels, dm_apps, dms, guilds, message_apps, messages,
+    official_bot, roles, users,
 };
 use rcord_proto::application::{
     find_option, ApplicationCommand, CommandChoice, CommandOption, CommandOptionType, CommandType,
@@ -29,17 +30,16 @@ use rcord_proto::ids::{
     UserId,
 };
 use rcord_proto::interaction::{
-    autocomplete_problem, components_problem, embeds_problem, entity_values_problem,
-    find_component, modal_problem, modal_values_problem, select_values_problem, AppMessage,
-    AutocompleteChoices, Component, InteractionAccepted, InteractionCreate, InteractionData,
-    InteractionMessage, InteractionRequest, InteractionResponse, MessageInteraction, ModalCreate,
-    ModalSpec, ModalValue, OptionValue, ResolvedData, ResolvedMember, ResolvedOption, TextInput,
-    APP_CHANNEL_REFUSED, APP_CHANNEL_REFUSED_CODE, AUTOCOMPLETE_VALUE_MAX_CHARS,
-    AUTOCOMPLETE_WAIT_MS, CONTEXT_DEADLINE_MS, EPHEMERAL_FILES, EPHEMERAL_FILES_CODE,
-    EPHEMERAL_KEEP_SECS, FOLLOWUPS_MAX, FOLLOWUP_LIMIT, FOLLOWUP_LIMIT_CODE, INTERACTION_ANSWERED,
-    INTERACTION_ANSWERED_CODE, INTERACTION_CREATE, INTERACTION_DEADLINE_MS, INTERACTION_DEFERRED,
-    INTERACTION_MODAL_CREATE, INTERACTION_TOKEN_TTL_SECS, MODAL_INVALID_CODE, MODAL_TTL_SECS,
-    OPTION_STRING_MAX_CHARS,
+    autocomplete_problem, entity_values_problem, modal_problem, modal_values_problem,
+    select_values_problem, AppMessage, AutocompleteChoices, Component, InteractionAccepted,
+    InteractionCreate, InteractionData, InteractionMessage, InteractionRequest,
+    InteractionResponse, MessageFile, MessageInteraction, ModalCreate, ModalSpec, ModalValue,
+    OptionValue, ResolvedData, ResolvedMember, ResolvedOption, TextInput, APP_CHANNEL_REFUSED,
+    APP_CHANNEL_REFUSED_CODE, AUTOCOMPLETE_VALUE_MAX_CHARS, AUTOCOMPLETE_WAIT_MS,
+    CONTEXT_DEADLINE_MS, EPHEMERAL_FILES, EPHEMERAL_FILES_CODE, EPHEMERAL_KEEP_SECS, FOLLOWUPS_MAX,
+    FOLLOWUP_LIMIT, FOLLOWUP_LIMIT_CODE, INTERACTION_ANSWERED, INTERACTION_ANSWERED_CODE,
+    INTERACTION_CREATE, INTERACTION_DEADLINE_MS, INTERACTION_DEFERRED, INTERACTION_MODAL_CREATE,
+    INTERACTION_TOKEN_TTL_SECS, MODAL_INVALID_CODE, MODAL_TTL_SECS, OPTION_STRING_MAX_CHARS,
 };
 use rcord_proto::personal_apps::{AnswerRefusal, INTERFACE_LOCALE, PERSONAL_FOLLOWUPS_MAX};
 use rcord_proto::rest::{CreateMessageRequest, Message};
@@ -1059,6 +1059,7 @@ fn bot_message_of(message: DmMessage) -> Message {
         expires_at: message.expires_at,
         author_bot: true,
         app: message.app,
+        flags: message.flags,
         stickers: message.stickers,
         ..Message::plain(
             message.id,
@@ -1073,6 +1074,7 @@ fn ephemeral_dm(message: &Message) -> DmMessage {
     DmMessage {
         edited: message.edited,
         app: message.app.clone(),
+        flags: message.flags,
         ..DmMessage::plain(
             message.id,
             message.channel_id,
@@ -1375,13 +1377,9 @@ async fn message_command_target(
     })
 }
 
-fn clicked<'a>(
-    app: &'a AppMessage,
-    custom_id: &str,
-    values: &[String],
-) -> AppResult<&'a Component> {
-    let component = find_component(&app.components, custom_id).ok_or(AppError::NotFound)?;
-    let problem = match component {
+fn clicked(app: &AppMessage, custom_id: &str, values: &[String]) -> AppResult<Component> {
+    let component = app.control(custom_id).ok_or(AppError::NotFound)?;
+    let problem = match &component {
         Component::Button(button) => {
             if button.disabled || button.url.is_some() || !values.is_empty() {
                 return Err(AppError::BadRequest("this button cannot be pressed".into()));
@@ -1482,9 +1480,7 @@ async fn stored_clicked(
                 .await?
                 .filter(|message| message.channel_id == access.channel.id)
                 .ok_or(AppError::NotFound)?;
-            stored.app = message_apps::get(&state.db.pool, message_id)
-                .await?
-                .map(Box::new);
+            stored.dress(message_apps::get(&state.db.pool, message_id).await?);
             Ok(stored)
         }
         Place::Dm(channel) => {
@@ -1543,7 +1539,7 @@ async fn component_target(
         Place::Guild(access) => Scope::Guild(access.channel.guild_id),
         Place::Dm(_) | Place::Shared(_) => Scope::Dm(&members),
     };
-    entities_known(state, scope, viewer, component, &values).await?;
+    entities_known(state, scope, viewer, &component, &values).await?;
     let kind = component.kind();
     let name = app
         .interaction
@@ -1948,30 +1944,51 @@ fn claim_error(claim: Claim) -> AppError {
     }
 }
 
-async fn checked_parts(state: &AppState, data: &InteractionMessage) -> AppResult<AppMessage> {
-    if let Some(problem) =
-        embeds_problem(&data.embeds).or_else(|| components_problem(&data.components))
-    {
-        return Err(AppError::BadRequest(problem));
-    }
-    let mut embeds = data.embeds.clone();
-    app_media::resolve_embeds(state, &mut embeds, &data.files).await?;
-    Ok(AppMessage {
-        embeds,
-        components: data.components.clone(),
-        ..AppMessage::default()
-    })
+async fn checked_parts(
+    state: &AppState,
+    data: &InteractionMessage,
+    kept: u32,
+    files: &[MessageFile],
+) -> AppResult<AppMessage> {
+    let asked = Asked {
+        files,
+        ..Asked::from(data)
+    };
+    layouts::parts(state, asked.over(kept)?).await
+}
+
+async fn files_after(
+    state: &AppState,
+    pending: &Pending,
+    message_id: MessageId,
+    data: &InteractionMessage,
+) -> AppResult<Vec<MessageFile>> {
+    let mut files = if pending.guild_id.is_some() {
+        let keep = data.attachments.is_some().then_some(data.kept.as_slice());
+        message_api::kept_files(state, message_id, keep).await?
+    } else {
+        let held = attachments::for_dm_messages(&state.db.pool, &[message_id])
+            .await?
+            .remove(&message_id)
+            .unwrap_or_default();
+        message_api::named_files(held, None)?
+    };
+    files.extend(data.files.iter().cloned());
+    Ok(files)
 }
 
 fn ephemeral_text(raw: &str, parts: &AppMessage, deferred: bool) -> AppResult<String> {
     let content = raw.trim();
-    let filled = !parts.embeds.is_empty() || !parts.components.is_empty() || deferred;
+    let filled = !parts.embeds.is_empty()
+        || !parts.components.is_empty()
+        || !parts.layout.is_empty()
+        || deferred;
     if content.chars().count() > 4000 || (content.is_empty() && !filled) {
         return Err(AppError::BadRequest(
             "a reply needs content, an embed or a component".into(),
         ));
     }
-    Ok(content.to_string())
+    Ok(layouts::shown(Some(parts), content.to_string()))
 }
 
 fn interaction_of(id: InteractionId, pending: &Pending, deferred: bool) -> MessageInteraction {
@@ -2005,13 +2022,14 @@ async fn reply_ephemeral(
     data: &InteractionMessage,
 ) -> AppResult<Message> {
     still_in_room(state, pending).await?;
-    if !data.files.is_empty() || !data.attachments.is_empty() {
+    if data.carries_files() {
         return Err(ephemeral_files());
     }
-    let parts = checked_parts(state, data).await?;
+    let parts = checked_parts(state, data, 0, &data.files).await?;
     let content = ephemeral_text(&data.content, &parts, interaction.deferred)?;
     let message = Message {
         author_bot: true,
+        flags: parts.flags(),
         app: Some(Box::new(AppMessage {
             application_id: Some(pending.application_id),
             interaction: Some(interaction),
@@ -2059,6 +2077,7 @@ async fn reply_public(
             content: data.content,
             embeds: data.embeds,
             components: data.components,
+            flags: data.flags,
             attachment_ids: data.files.iter().map(|file| file.id).collect(),
             files: data.files,
             ..CreateDmMessageRequest::default()
@@ -2078,6 +2097,7 @@ async fn reply_public(
         content: data.content,
         embeds: data.embeds,
         components: data.components,
+        flags: data.flags,
         interaction: Some(interaction),
         attachment_ids: data.files.iter().map(|file| file.id).collect(),
         files: data.files,
@@ -2103,6 +2123,7 @@ async fn publish_for_person(
             content: data.content,
             embeds: data.embeds,
             components: data.components,
+            flags: data.flags,
             interaction: Some(interaction),
             attachment_ids: data.files.iter().map(|file| file.id).collect(),
             files: data.files,
@@ -2112,7 +2133,7 @@ async fn publish_for_person(
     }
     let channel =
         personal_apps::conversation_of(state, pending.channel_id, pending.user_id).await?;
-    let parts = checked_parts(state, &data).await?;
+    let parts = checked_parts(state, &data, 0, &data.files).await?;
     let answer = dm_api::PersonalAnswer {
         bot_user_id: pending.bot_user_id,
         content: data.content,
@@ -2137,7 +2158,7 @@ async fn reply_for_person(
 ) -> AppResult<Message> {
     let interaction = interaction_of(id, pending, deferred);
     let sent = personal_apps::Sent::of(pending, id, &data, deferred);
-    let parts = checked_parts(state, &data).await?;
+    let parts = checked_parts(state, &data, 0, &data.files).await?;
     ephemeral_text(
         &data.content,
         &parts,
@@ -2197,12 +2218,19 @@ async fn rewrite(
         return rewritten(state, pending, message_id, data).await;
     }
     let sent = personal_apps::Sent::of(pending, id, &data, false);
-    let private = state
+    let held = state
         .interactions
         .ephemeral(message_id, Instant::now())
-        .is_some();
-    let parts = checked_parts(state, &data).await?;
-    let attached = !data.files.is_empty() || !data.attachments.is_empty();
+        .map(|(message, _, _)| message.flags);
+    let private = held.is_some();
+    let kept = match held {
+        Some(flags) => flags,
+        None => stored_flags(state, pending, message_id).await?,
+    };
+    let sent = sent.over(kept);
+    let files = files_after(state, pending, message_id, &data).await?;
+    let parts = checked_parts(state, &data, kept, &files).await?;
+    let attached = data.carries_files();
     ephemeral_text(&data.content, &parts, attached && !private)?;
     if private && attached {
         return Err(personal_apps::turned_down(
@@ -2223,6 +2251,19 @@ async fn rewrite(
             Err(refusal)
         }
     }
+}
+
+async fn stored_flags(
+    state: &AppState,
+    pending: &Pending,
+    message_id: MessageId,
+) -> AppResult<u32> {
+    let kept = if pending.guild_id.is_some() {
+        message_apps::get(&state.db.pool, message_id).await?
+    } else {
+        dm_apps::get(&state.db.pool, message_id).await?
+    };
+    Ok(kept.map_or(0, |app| app.flags()))
 }
 
 async fn drop_unfilled(
@@ -2259,10 +2300,10 @@ async fn rewritten(
             return Err(AppError::NotFound);
         }
         still_in_room(state, pending).await?;
-        if !data.files.is_empty() || !data.attachments.is_empty() {
+        if data.carries_files() {
             return Err(ephemeral_files());
         }
-        let parts = checked_parts(state, &data).await?;
+        let parts = checked_parts(state, &data, current.flags, &[]).await?;
         let content = ephemeral_text(&data.content, &parts, false)?;
         let kept = current.app.as_deref().cloned().unwrap_or_default();
         let deferred = kept
@@ -2272,9 +2313,11 @@ async fn rewritten(
         let next = Message {
             content,
             edited: current.edited || !deferred,
+            flags: parts.flags(),
             app: Some(Box::new(AppMessage {
                 embeds: parts.embeds,
                 components: parts.components,
+                layout: parts.layout,
                 interaction: kept
                     .interaction
                     .clone()
@@ -2318,17 +2361,18 @@ async fn rewritten(
     let kept = message_apps::get(&state.db.pool, message_id)
         .await?
         .unwrap_or_default();
-    let keep = (!data.attachments.is_empty()).then(|| data.kept.clone());
-    let mut files = message_api::kept_files(state, message_id, keep.as_deref()).await?;
-    files.extend(data.files.iter().cloned());
+    let files = files_after(state, pending, message_id, &data).await?;
+    let keep = data.attachments.is_some().then(|| data.kept.clone());
     let added: Vec<AttachmentId> = data.files.iter().map(|file| file.id).collect();
     let body = CreateMessageRequest {
+        content: data.content.clone(),
         embeds: data.embeds,
         components: data.components,
+        flags: data.flags,
         files,
         ..CreateMessageRequest::default()
     };
-    let parts = message_api::app_parts(state, pending.bot_user_id, &body)
+    let parts = message_api::app_parts(state, pending.bot_user_id, &body, kept.flags())
         .await?
         .unwrap_or_default();
     let deferred = kept
@@ -2338,6 +2382,7 @@ async fn rewritten(
     let app = AppMessage {
         embeds: parts.embeds,
         components: parts.components,
+        layout: parts.layout,
         application_id: kept.application_id.or(parts.application_id),
         interaction: kept
             .interaction
@@ -2366,7 +2411,7 @@ async fn rewrite_dm(
     message_id: MessageId,
     data: InteractionMessage,
 ) -> AppResult<Message> {
-    if !data.files.is_empty() || !data.attachments.is_empty() {
+    if data.carries_files() {
         return Err(AppError::BadRequest(
             "a direct message keeps the files it was sent with".into(),
         ));
@@ -2381,7 +2426,8 @@ async fn rewrite_dm(
     let kept = dm_apps::get(&state.db.pool, message_id)
         .await?
         .unwrap_or_default();
-    let parts = checked_parts(state, &data).await?;
+    let files = files_after(state, pending, message_id, &data).await?;
+    let parts = checked_parts(state, &data, kept.flags(), &files).await?;
     let deferred = kept
         .interaction
         .as_ref()
@@ -2389,6 +2435,7 @@ async fn rewrite_dm(
     let app = AppMessage {
         embeds: parts.embeds,
         components: parts.components,
+        layout: parts.layout,
         application_id: kept.application_id.or(Some(pending.application_id)),
         interaction: kept
             .interaction
@@ -2422,7 +2469,7 @@ async fn received_message(
         };
     let mut data = incoming.body;
     let committed =
-        super::bot_files::commit(state, bot_user_id, incoming.files, &data.attachments).await?;
+        super::bot_files::commit(state, bot_user_id, incoming.files, data.listed()).await?;
     data.files = committed.files;
     data.kept = committed.kept;
     Ok(Ok(data))
@@ -2445,8 +2492,7 @@ async fn received_response(
         InteractionResponse::ChannelMessage { data }
         | InteractionResponse::UpdateMessage { data } => {
             let committed =
-                super::bot_files::commit(state, bot_user_id, incoming.files, &data.attachments)
-                    .await?;
+                super::bot_files::commit(state, bot_user_id, incoming.files, data.listed()).await?;
             data.files = committed.files;
             data.kept = committed.kept;
         }

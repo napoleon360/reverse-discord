@@ -424,3 +424,10 @@ Les commandes proposées dans un MP se relisent avec `GET /dms/{id}/commands` ; 
 - `MESSAGE_CREATE`, `DM_MESSAGE_CREATE` et leurs mises à jour portent `app.interaction.personal: true` : l’auteur du message est le robot, `app.interaction.user_id` la personne qui a lancé la commande. Une réponse visible d’elle seule porte `app.ephemeral: true`, comme avant.
 - Le robot d’une application personnelle ne reçoit aucun autre événement du serveur ni de la conversation.
 - Toute interaction porte désormais `integration_type` et `locale`.
+
+Depuis J67a (composants v2) :
+
+- `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `DM_MESSAGE_CREATE` et `DM_MESSAGE_UPDATE` portent `flags: 32768` et `app.layout` pour un message mis en page par une application ; `flags` est absent quand il vaut 0. Un message classique garde les mêmes champs qu’avant.
+- `content` est alors le texte lisible tiré des blocs : un client qui ne connaît pas `app.layout` l’affiche, avec les pièces jointes.
+- Pour un robot sans l’intent `MESSAGE_CONTENT`, `app.layout` est retiré avec `content`, `attachments` et `app.embeds`.
+- `INTERACTION_CREATE` d’un bouton de section est le même que celui d’un bouton de rangée ; `message.app.layout` y porte l’arbre.

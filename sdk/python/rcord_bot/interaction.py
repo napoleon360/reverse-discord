@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Literal, cast
 from urllib.parse import quote
 
-from .builders import EmbedInput, ModalBuilder, RowInput, message_body
+from .builders import EmbedInput, LayoutInput, ModalBuilder, message_body
 from .constants import RateLimits
 from .errors import BuilderError, InteractionExpiredError, NotFoundError, ephemeral_files_refusal
 from .files import FileInput, PreparedFile, attachment_refs, prepare_files
@@ -425,7 +425,7 @@ class Interaction:
         self,
         content: str,
         embeds: Iterable[EmbedInput] | None,
-        components: Iterable[RowInput] | None,
+        components: Iterable[LayoutInput] | None,
         files: Sequence[FileInput] | None,
         ephemeral: bool,
     ) -> Message:
@@ -444,7 +444,7 @@ class Interaction:
         content: str = "",
         *,
         embeds: Iterable[EmbedInput] | None = None,
-        components: Iterable[RowInput] | None = None,
+        components: Iterable[LayoutInput] | None = None,
         files: Sequence[FileInput] | None = None,
     ) -> Message:
         if await self._after_auto_defer():
@@ -460,7 +460,7 @@ class Interaction:
         content: str = "",
         *,
         embeds: Iterable[EmbedInput] | None = None,
-        components: Iterable[RowInput] | None = None,
+        components: Iterable[LayoutInput] | None = None,
         files: Sequence[FileInput] | None = None,
     ) -> Message:
         if files:
@@ -480,7 +480,7 @@ class Interaction:
         content: str = "",
         *,
         embeds: Iterable[EmbedInput] | None = None,
-        components: Iterable[RowInput] | None = None,
+        components: Iterable[LayoutInput] | None = None,
         files: Sequence[FileInput] | None = None,
         attachments: Sequence[KeptAttachment] | None = None,
     ) -> Message:
@@ -522,7 +522,7 @@ class Interaction:
         content: str = "",
         *,
         embeds: Iterable[EmbedInput] | None = None,
-        components: Iterable[RowInput] | None = None,
+        components: Iterable[LayoutInput] | None = None,
         files: Sequence[FileInput] | None = None,
         ephemeral: bool = False,
     ) -> Message:
@@ -545,7 +545,7 @@ class Interaction:
         content: str = "",
         *,
         embeds: Iterable[EmbedInput] | None = None,
-        components: Iterable[RowInput] | None = None,
+        components: Iterable[LayoutInput] | None = None,
         files: Sequence[FileInput] | None = None,
         attachments: Sequence[KeptAttachment] | None = None,
     ) -> Message:
@@ -581,7 +581,7 @@ class Interaction:
         content: str = "",
         *,
         embeds: Iterable[EmbedInput] | None = None,
-        components: Iterable[RowInput] | None = None,
+        components: Iterable[LayoutInput] | None = None,
         files: Sequence[FileInput] | None = None,
         ephemeral: bool = False,
     ) -> Message:
@@ -608,7 +608,7 @@ class Interaction:
         content: str = "",
         *,
         embeds: Iterable[EmbedInput] | None = None,
-        components: Iterable[RowInput] | None = None,
+        components: Iterable[LayoutInput] | None = None,
         files: Sequence[FileInput] | None = None,
         attachments: Sequence[KeptAttachment] | None = None,
     ) -> Message:

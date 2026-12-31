@@ -135,6 +135,14 @@
       </div>
     {/each}
   {/snippet}
+  <section class="block" data-testid="docs-sdk05">
+    <h3>Nouveautés du SDK 0.5</h3>
+    <p class="ui-hint">
+      Composants v2 : un message entier mis en page, avec textes, images, fichiers et boutons. L'extrait est exécuté tel quel par les
+      tests du dépôt. Un robot 0.4 continue de fonctionner sans changement.
+    </p>
+    {@render exampleList(SDK_EXAMPLES.filter((example) => example.since === "0.5"))}
+  </section>
   <section class="block" data-testid="docs-sdk04">
     <h3>Nouveautés du SDK 0.4</h3>
     <p class="ui-hint">

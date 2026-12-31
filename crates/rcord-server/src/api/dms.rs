@@ -1,6 +1,7 @@
 use super::embeds::{self, EmbedTarget, LinkRef};
 use super::emojis::{canonical_content, launched_content, stored_reaction, usable_reaction};
 use super::guilds::validated_name;
+use super::layouts::{self, Asked};
 use super::mentions::{self, Naming};
 use super::messages::{
     delivery, history_window, now_secs, validated_attachments, validated_content, ReplyRule,
@@ -47,9 +48,7 @@ use rcord_proto::e2ee::{
 };
 use rcord_proto::gateway::{TypingStartEvent, TYPING_START};
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
-use rcord_proto::interaction::{
-    components_problem, embeds_problem, AppMessage, MessageInteraction,
-};
+use rcord_proto::interaction::{AppMessage, MessageInteraction};
 use rcord_proto::poll::{Poll, PollVoteRequest, PollVoteUpdateEvent, POLL_VOTE_UPDATE};
 use rcord_proto::rest::{AroundMessagesQuery, Attachment, EditMessageRequest, HistoryWindow};
 use rcord_proto::social::{
@@ -1473,18 +1472,16 @@ async fn admit_bot_sender(
         return Ok(None);
     }
     let application_id = user.application_id.ok_or(AppError::Forbidden)?;
-    if let Some(problem) =
-        embeds_problem(&body.embeds).or_else(|| components_problem(&body.components))
-    {
-        return Err(AppError::BadRequest(problem));
-    }
-    let mut embeds = body.embeds.clone();
-    super::app_media::resolve_embeds(state, &mut embeds, &body.files).await?;
+    let asked = Asked {
+        content: &body.content,
+        embeds: &body.embeds,
+        components: &body.components,
+        flags: body.flags,
+        files: &body.files,
+    };
     Ok(Some(AppMessage {
         application_id: Some(application_id),
-        embeds,
-        components: body.components.clone(),
-        ..AppMessage::default()
+        ..layouts::parts(state, asked).await?
     }))
 }
 
@@ -1547,17 +1544,21 @@ pub(super) async fn deliver_with(
     let poll = body.poll.as_ref().map(validated_poll).transpose()?;
     let stickers = super::stickers::usable(&state, user.id, &body.sticker_ids).await?;
     let sending = delivery(&body.content, body.silent, body.ttl_secs, now_secs())?;
-    let content = validated_content(
-        &canonical_content(&state, user.id, &sending.content).await?,
+    let raw = layouts::raw(app.as_ref(), &sending.content);
+    let content = layouts::bounded(
+        app.as_ref(),
+        &canonical_content(&state, user.id, &raw).await?,
         attachment_ids.len()
             + usize::from(poll.is_some())
             + stickers.len()
             + usize::from(body.forwarded.is_some())
             + usize::from(super::messages::carries_parts(app.as_ref())),
     )?;
+    layouts::respell(app.as_mut(), &content);
     refuse_blocked(&state, &channel, user.id).await?;
     let replied = check_reply_with(&state, &channel, body.reply_to, rule).await?;
-    let mut found = mentions::in_dm(&channel, &content, Naming::Names);
+    let naming = layouts::naming(app.as_ref(), None);
+    let mut found = mentions::in_dm(&channel, &content, naming);
     if body.mention_replied_user {
         if let Some(author) = replied.filter(|author| *author != user.id) {
             mentions::add_dm_replied(&channel, &mut found, author);
@@ -1570,14 +1571,19 @@ pub(super) async fn deliver_with(
         poll,
         silent: sending.silent,
         expires_at: sending.expires_at,
-        ..DmMessage::plain(state.next_id().await, channel.id, user.id, found.content)
+        ..DmMessage::plain(
+            state.next_id().await,
+            channel.id,
+            user.id,
+            layouts::shown(app.as_ref(), found.content),
+        )
     };
     let draft = NewDmMessage {
         message: &message,
         attachment_ids: &attachment_ids,
     };
     store_message(&state, &draft, app.as_ref()).await?;
-    message.app = app.map(Box::new);
+    message.dress(app);
     if !stickers.is_empty() {
         let ids: Vec<_> = stickers.iter().map(|sticker| sticker.id).collect();
         rcord_db::repos::chat::link_stickers(&state.db.pool, message.id, &ids).await?;
@@ -1642,15 +1648,18 @@ pub(super) async fn deliver_personal(
     let PersonalAnswer {
         bot_user_id,
         content,
-        app,
+        mut app,
         attachment_ids,
     } = answer;
     let attachment_ids = validated_attachments(&attachment_ids)?;
     let sending = delivery(&content, false, None, now_secs())?;
-    let content = validated_content(
-        &launched_content(state, launcher, &sending.content).await?,
+    let raw = layouts::raw(Some(&app), &sending.content);
+    let content = layouts::bounded(
+        Some(&app),
+        &launched_content(state, launcher, &raw).await?,
         attachment_ids.len() + usize::from(super::messages::carries_parts(Some(&app))),
     )?;
+    layouts::respell(Some(&mut app), &content);
     let found = mentions::in_dm(&channel, &content, Naming::Identifiers);
     let recipients = recipient_ids(&channel);
     let mut message = DmMessage {
@@ -1661,7 +1670,7 @@ pub(super) async fn deliver_personal(
             state.next_id().await,
             channel.id,
             bot_user_id,
-            found.content,
+            layouts::shown(Some(&app), found.content),
         )
     };
     let draft = NewDmMessage {
@@ -1673,7 +1682,7 @@ pub(super) async fn deliver_personal(
         .interaction
         .as_ref()
         .is_some_and(|interaction| interaction.deferred);
-    message.app = Some(Box::new(app));
+    message.dress(Some(app));
     let stored = attachments::for_dm_messages(&state.db.pool, &[message.id]).await?;
     message.attachments = present_grouped(state, stored, |_| UrlScope::Dm(channel.id))
         .remove(&message.id)
@@ -1822,24 +1831,27 @@ pub(super) async fn rewrite_rich(
     channel: &DmChannel,
     current: DmMessage,
     raw: &str,
-    app: AppMessage,
+    mut app: AppMessage,
     edited: bool,
 ) -> AppResult<DmMessage> {
     let stored = attachments::for_dm_messages(&state.db.pool, &[current.id]).await?;
     let attached = stored.get(&current.id).map_or(0, Vec::len);
     let filled = super::messages::carries_parts(Some(&app));
+    let raw = layouts::raw(Some(&app), raw);
     let spelled = match app.launched_by() {
-        Some(launcher) => launched_content(state, launcher, raw).await?,
-        None => canonical_content(state, current.author_id, raw).await?,
+        Some(launcher) => launched_content(state, launcher, &raw).await?,
+        None => canonical_content(state, current.author_id, &raw).await?,
     };
-    let content = validated_content(&spelled, attached + usize::from(filled))?;
-    let found = mentions::in_dm(channel, &content, Naming::of(app.launched_by()));
+    let content = layouts::bounded(Some(&app), &spelled, attached + usize::from(filled))?;
+    layouts::respell(Some(&mut app), &content);
+    let naming = layouts::naming(Some(&app), app.launched_by());
+    let found = mentions::in_dm(channel, &content, naming);
     let author = current.author_id;
     let next = DmMessage {
         edited: current.edited || edited,
         mention_everyone: found.mention_everyone(),
         mentions: found.users,
-        content: found.content,
+        content: layouts::shown(Some(&app), found.content),
         ..current
     };
     if !dms::rewrite_rich_message(&state.db.pool, &next, &app, &[]).await? {

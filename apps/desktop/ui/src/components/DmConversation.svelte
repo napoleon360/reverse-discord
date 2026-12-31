@@ -5,6 +5,7 @@
   import { openContextMenu, uiIntent } from "../lib/contextMenu";
   import { loadCodeBlockView } from "../lib/codeBlockView";
   import { headerFit } from "../lib/headerFit";
+  import { layoutRoom, visibleAttachments } from "../lib/embeddedFiles";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, compareIds, displayName, formatTime, handleOf } from "../lib/format";
   import { dmScope } from "../lib/interactionTrace";
@@ -17,10 +18,11 @@
   import type { SecretVaultStatus } from "../lib/secretGate";
   import { app, authorBadge, closedDmSearch, editableContent, findUser, hushed, jumpToDmMessage, launcherOf, mentionContext, messageExcerpt, openChannelLink, openProfile, pendingReminder, postPoll, savedKey, editLastMessage, inDmCall, setAttention, settleEditRequest } from "../lib/store";
   import { endCamera, startCamera } from "../lib/voiceSession";
+  import { plainExcerpt } from "../lib/markdown";
   import { hideEmbeds } from "../lib/messageActions";
   import { dmMentionDirectory } from "../lib/deferredActions";
   import { acknowledgeDm, closeDmPins, dismissCallNotice, dmUnreadCount, fetchDmReactors, loadNewerDmMessages, loadOlderDmMessages, notifyDmTyping, openDmPins, postDirectMessage, refreshDmAttachments, reviseDirectMessage } from "../lib/dmActions";
-  import { disconnectVoice, blockFriend, markDmRead, removeDirectMessage, setDmReplyTarget, setReplyPing, showLatestDmMessages, toggleDmPin, toggleDmReaction } from "../lib/sharedActions";
+  import { disconnectVoice, blockFriend, markDmRead, removeDirectMessage, setDmReplyTarget, showLatestDmMessages, toggleDmPin, toggleDmReaction } from "../lib/sharedActions";
   import type { CallEndReason } from "../lib/store";
   import { pushToast } from "../lib/toasts";
   import { chatDecoration, nameLook, profileLook, shownCosmetics } from "../lib/cosmeticIds";
@@ -33,6 +35,7 @@
   import IgnoredMessage from "./IgnoredMessage.svelte";
   import PendingMessages from "./PendingMessages.svelte";
   import InboxButton from "./InboxButton.svelte";
+  import ReplyBanner from "./ReplyBanner.svelte";
   import RichMessage from "./RichMessage.svelte";
   import StreamViewer from "./StreamViewer.svelte";
   import TypingBar from "./TypingBar.svelte";
@@ -541,6 +544,16 @@
   {@const sealed = secret && message.encrypted ? (sealedFiles[message.id] ?? []) : []}
   {@const opaque = secret && (message.attachments ?? []).some((file) => file.encrypted === true)}
   {@const transient = message.app?.ephemeral === true}
+  {@const layout = message.app?.layout ?? []}
+  {@const savedFiles = (message.attachments ?? [])
+    .filter((file) => savedKey($app, message.id, file.id) !== null)
+    .map((file) => file.id)}
+  {@const onsave = interactive
+    ? (attachmentId: string | null) =>
+        void import("../lib/collections").then((loaded) =>
+          loaded.toggleSaved({ dmId: message.dm_id }, message.id, attachmentId),
+        )
+    : undefined}
   {#snippet usedBy()}
     {#await import("./InteractionCaption.svelte") then loaded}
       <loaded.default {message} />
@@ -550,9 +563,24 @@
   {/snippet}
   {#snippet noticeButton()}
     {#if message.app !== undefined}
-      {#await import("./AppMessageParts.svelte") then loaded}
-        <loaded.default message={{ id: message.id, channel_id: message.dm_id, author_id: message.author_id, app: message.app }} />
+      {#await import("./AppMessageParts.svelte")}
+        <div aria-hidden="true" style:height={`${layoutRoom(layout)}px`}></div>
+      {:then loaded}
+        <loaded.default
+          message={{
+            id: message.id,
+            channel_id: message.dm_id,
+            author_id: message.author_id,
+            app: message.app,
+            content: message.content,
+            attachments: layout.length > 0 ? message.attachments : undefined,
+          }}
+          {savedFiles}
+          {onsave}
+          onrefresh={() => refreshDmAttachments(message.id)}
+        />
       {:catch}
+        {#if layout.length > 0}<p>{plainExcerpt(message.content, 4_000)}</p>{/if}
         <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Contenu de l'application indisponible hors ligne : reconnectez-vous puis réessayez.</p>
       {/await}
     {/if}
@@ -583,11 +611,11 @@
   {/snippet}
   <RichMessage
     id={message.id}
-    content={shownContent(message)}
+    content={layout.length > 0 ? "" : shownContent(message)}
     edited={message.edited}
     pinned={message.pinned === true}
     reactions={message.reactions ?? []}
-    attachments={opaque ? [] : (message.attachments ?? [])}
+    attachments={opaque ? [] : visibleAttachments(message.attachments ?? [], undefined, layout)}
     authorId={message.author_id}
     authorName={displayName(author, message.author_id)}
     avatarUrl={author?.avatar_url ?? null}
@@ -650,15 +678,8 @@
         loaded.castVote({ kind: "dm", dmId: message.dm_id }, message.id, answerIds),
       )}
     saved={savedKey($app, message.id, null) !== null}
-    savedFiles={(message.attachments ?? [])
-      .filter((file) => savedKey($app, message.id, file.id) !== null)
-      .map((file) => file.id)}
-    onsave={interactive
-      ? (attachmentId: string | null) =>
-          void import("../lib/collections").then((loaded) =>
-            loaded.toggleSaved({ dmId: message.dm_id }, message.id, attachmentId),
-          )
-      : undefined}
+    {savedFiles}
+    {onsave}
     oneditstart={settleEditRequest}
     silent={message.silent === true}
     expiresAt={message.expires_at ?? null}
@@ -978,38 +999,7 @@
     <TypingBar conversationId={channel.id} />
 
     {#if replyTo}
-      <div class="replying" role="status">
-        <span class="reply-mark" aria-hidden="true"><Icon name="reply" size={14} /></span>
-        <span class="reply-text">
-          Réponse à
-          <strong>{displayName(findUser($app, replyTo.author_id), replyTo.author_id)}</strong>
-          <span class="excerpt">{messageExcerpt($app, replyTo, 90)}</span>
-        </span>
-        {#if replyTo.author_id !== $app.user?.id}
-          <button
-            type="button"
-            class="reply-ping"
-            class:on={$app.replyPing}
-            aria-pressed={$app.replyPing}
-            title={$app.replyPing
-              ? "Mention activée : l'auteur sera notifié. Cliquer pour la désactiver."
-              : "Mention désactivée : l'auteur ne sera pas notifié. Cliquer pour l'activer."}
-            data-testid="reply-ping"
-            onclick={() => setReplyPing(!$app.replyPing)}
-          >
-            @{$app.replyPing ? "ON" : "OFF"}
-          </button>
-        {/if}
-        <button
-          type="button"
-          class="icon-button dismiss"
-          title="Annuler la réponse"
-          aria-label="Annuler la réponse"
-          onclick={() => setDmReplyTarget(null)}
-        >
-          <Icon name="close" size={14} />
-        </button>
-      </div>
+      <ReplyBanner message={replyTo} ondismiss={() => setDmReplyTarget(null)} />
     {/if}
     {#if secretLock !== null}
       <p class="official-readonly secret-locked" role="status" data-testid="secret-send-locked">
@@ -1415,22 +1405,6 @@
   .present:hover {
     filter: brightness(1.08);
   }
-  .reply-ping {
-    flex: none;
-    padding: 2px 8px;
-    border: 1px solid var(--border-muted);
-    border-radius: var(--radius-pill);
-    background-color: transparent;
-    color: var(--text-faint);
-    font: inherit;
-    font-size: 0.6875rem;
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .reply-ping.on {
-    border-color: var(--brand);
-    color: var(--text-accent);
-  }
   .messages {
     flex: 1;
     min-height: 0;
@@ -1571,36 +1545,6 @@
     justify-content: center;
     gap: 8px;
     margin: 10px 16px 4px;
-  }
-  .replying {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0 16px 6px;
-    padding: 4px 6px 4px 10px;
-    border: 1px solid var(--border-subtle);
-    border-left: 3px solid var(--brand);
-    border-radius: var(--radius-md);
-    background-color: var(--bg-secondary);
-    color: var(--text-muted);
-    font-size: 0.75rem;
-  }
-  .reply-mark {
-    display: inline-flex;
-    flex: none;
-    color: var(--text-accent);
-  }
-  .reply-text {
-    display: flex;
-    flex: 1;
-    gap: 6px;
-    min-width: 0;
-  }
-  .excerpt {
-    overflow: hidden;
-    color: var(--text-faint);
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .dismiss {
     width: 1.625rem;
@@ -1754,10 +1698,6 @@
     .unread-bar,
     .call-notice {
       margin: 6px 8px 0;
-    }
-    .replying {
-      margin-right: 8px;
-      margin-left: 8px;
     }
     .start,
     .separator {

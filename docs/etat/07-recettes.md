@@ -1291,3 +1291,16 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - **Une installation tombe par déclencheur SQL**, dans l’écriture qui la rend invalide ; l’appelant annonce ensuite avec `withdrawn`, qui oublie aussi les jetons en cours.
 - Une nouvelle permission se classe dans `Permissions` (proto), `permissionFlags.ts`, `settingsTree.ts`, les deux SDK et Nex (`core/permissions.py`, `locales`) ; l’essai de parité du SDK TypeScript et `test_permissions` de Nex le vérifient.
 - **Exemples du portail** : `SDK_EXAMPLES` (`devDocs.ts`) est exécuté tel quel par `sdk/ts/tests/j66b.test.ts` et `sdk/python/tests/test_j66b.py` (en CI, instance simulée), puis par `j66b.live.test.ts` et `test_j66b_live.py` contre un vrai `rcord-server`.
+
+### Garde-fous de J67a (composants v2)
+
+- **Un seul endroit lit un arbre** : `rcord-proto/src/layout.rs`. `readable` donne le texte rangé dans `messages.content`, `screened_parts` ce que lit l’AutoMod, `medias` et `cited_files` les médias, `control` un bouton par son `custom_id`. Un nouveau composant s’ajoute là, dans `layout_problem`, puis dans les deux SDK et `ComponentsV2.svelte` ; rien d’autre ne parcourt l’arbre.
+- **Un message classique garde ses octets** : `components_json` vaut `[…]` pour lui, `{"components":[…],"flags":32768}` pour un message mis en page. L’essai `an_old_row_keeps_its_bytes_and_a_layout_comes_back_whole` (`j67a_tests.rs`) compare la ligne écrite.
+- **Le compte et la profondeur passent avant l’arbre** : `Components` lit le JSON avec un budget (`Allowance` : profondeur, valeurs, octets), puis `measured` compte, avant de construire quoi que ce soit. Ne jamais remplacer cette lecture par un `Vec` désérialisé directement.
+- **Aucune adresse extérieure n’entre dans un arbre** : `media_problem` (`api/layouts.rs`) n’accepte que `attachment://nom` et le relais. L’écran ne demande que `absoluteUrl` d’un fichier du message ou d’une adresse du relais. Un nouveau champ d’adresse passe par ces deux portes.
+- **Les blocs restent séparés par U+001F** (`TEXT_BREAK`) tant que le texte se transforme (emojis, mentions) : `spots_in` cherche les mentions bloc par bloc, sinon un bloc de code ouvert dans l’un éteindrait les mentions du suivant.
+- **Le drapeau se décide dans `Asked::over`** et se vérifie encore dans l’écriture (`Rewritten::Locked`, `MissingFiles`) : deux modifications en même temps ne mélangent jamais un texte, un arbre et des fichiers.
+- **Un texte de secours cache ce qui est masqué** : quand le morceau de l’écran n’arrive pas, `AppMessageParts` passe par `EmbedMarkdown` et les listes par `plainExcerpt`. Jamais `{message.content}` nu, qui montrerait un spoiler.
+- `AppRow.svelte` dessine toutes les rangées, v1 et v2, et ne laisse partir qu’un clic à la fois par bouton.
+- Nex juge la réponse d’une application personnelle avec `_written` (`core/pipeline.py`), qui lit aussi `app.layout` : un nouveau champ de texte d’un composant s’ajoute à `WRITTEN`.
+- Exemple du portail : `layout` dans `SDK_EXAMPLES`, exécuté par `j67a.test.ts`, `test_j67a.py`, puis contre un vrai serveur par `j67a.live.test.ts` et `test_j67a_live.py`.

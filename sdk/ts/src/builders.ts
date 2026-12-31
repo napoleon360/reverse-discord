@@ -1,4 +1,4 @@
-import { IntegrationTypes, InteractionContexts } from "./constants.ts";
+import { IntegrationTypes, InteractionContexts, MessageFlags } from "./constants.ts";
 import type { IntegrationType, InteractionContext } from "./constants.ts";
 import { BuilderError } from "./errors.ts";
 import type {
@@ -11,15 +11,26 @@ import type {
   CommandOptionType,
   CommandSpec,
   Component,
+  ContainerChild,
+  ContainerComponent,
   EmbedField,
   EntitySelectComponent,
   EntitySelectType,
+  FileComponent,
+  LayoutComponent,
+  MediaGalleryComponent,
+  MediaItem,
   ModalSpec,
   RichEmbed,
+  SectionComponent,
   SelectMenuComponent,
   SelectOption,
+  SeparatorComponent,
+  SeparatorSpacing,
+  TextDisplayComponent,
   TextInput,
   TextInputStyle,
+  ThumbnailComponent,
 } from "./types.ts";
 
 export const Limits = {
@@ -58,6 +69,13 @@ export const Limits = {
   COMMANDS_PER_APPLICATION: 50,
   CONTEXT_MENUS_PER_TYPE: 5,
   MESSAGE_CONTENT: 4_000,
+  LAYOUT_COMPONENTS: 40,
+  LAYOUT_DEPTH: 3,
+  LAYOUT_TEXT: 4_000,
+  LAYOUT_JSON_BYTES: 65_536,
+  SECTION_TEXTS: 3,
+  GALLERY_ITEMS: 10,
+  MEDIA_DESCRIPTION: 1_024,
 } as const;
 
 function chars(text: string): number {
@@ -553,6 +571,255 @@ export function rows(...parts: Array<ActionRow | ActionRowBuilder>): ActionRow[]
     }
   }
   return shaped;
+}
+
+function layoutMedia(url: string): { url: string } {
+  if (!isAttachmentReference(url) && !(url.startsWith("/api/v1/") && !/\s/.test(url) && url.length <= Limits.EMBED_URL)) {
+    throw new BuilderError("a component media must be attachment://name of a file sent with the message, or a media address given by the server");
+  }
+  return { url };
+}
+
+function described(url: string, options: MediaOptions): MediaItem {
+  return {
+    media: layoutMedia(url),
+    ...(options.description === undefined ? {} : { description: bounded("a media description", options.description, Limits.MEDIA_DESCRIPTION) }),
+    ...(options.spoiler === true ? { spoiler: true } : {}),
+  };
+}
+
+function layoutText(content: string): string {
+  bounded("a text_display", content.replaceAll("\t", " "), Limits.LAYOUT_TEXT);
+  return content;
+}
+
+export interface MediaOptions {
+  description?: string;
+  spoiler?: boolean;
+}
+
+export class TextDisplayBuilder {
+  #content: string;
+
+  constructor(content: string) {
+    this.#content = layoutText(content);
+  }
+
+  setContent(content: string): this {
+    this.#content = layoutText(content);
+    return this;
+  }
+
+  toJSON(): TextDisplayComponent {
+    return { type: "text_display", content: this.#content };
+  }
+}
+
+export class SectionBuilder {
+  #texts: TextDisplayComponent[] = [];
+  #accessory: ThumbnailComponent | ButtonComponent | null = null;
+
+  constructor(...texts: Array<string | TextDisplayBuilder>) {
+    this.addText(...texts);
+  }
+
+  addText(...texts: Array<string | TextDisplayBuilder>): this {
+    for (const text of texts) {
+      if (this.#texts.length >= Limits.SECTION_TEXTS) {
+        throw new BuilderError(`a section holds 1 to ${Limits.SECTION_TEXTS} texts`);
+      }
+      this.#texts.push((typeof text === "string" ? new TextDisplayBuilder(text) : text).toJSON());
+    }
+    return this;
+  }
+
+  setThumbnail(url: string, options: MediaOptions = {}): this {
+    this.#accessory = { type: "thumbnail", ...described(url, options) };
+    return this;
+  }
+
+  setButton(button: ButtonComponent | ButtonBuilder): this {
+    this.#accessory = button instanceof ButtonBuilder ? button.toJSON() : structuredClone(button);
+    return this;
+  }
+
+  toJSON(): SectionComponent {
+    if (this.#texts.length === 0) {
+      throw new BuilderError(`a section holds 1 to ${Limits.SECTION_TEXTS} texts`);
+    }
+    if (this.#accessory === null) {
+      throw new BuilderError("a section needs a thumbnail or a button");
+    }
+    return structuredClone({ type: "section", components: this.#texts, accessory: this.#accessory });
+  }
+}
+
+export class MediaGalleryBuilder {
+  #items: MediaItem[] = [];
+
+  addItem(url: string, options: MediaOptions = {}): this {
+    if (this.#items.length >= Limits.GALLERY_ITEMS) {
+      throw new BuilderError(`a gallery holds 1 to ${Limits.GALLERY_ITEMS} media`);
+    }
+    this.#items.push(described(url, options));
+    return this;
+  }
+
+  toJSON(): MediaGalleryComponent {
+    if (this.#items.length === 0) {
+      throw new BuilderError(`a gallery holds 1 to ${Limits.GALLERY_ITEMS} media`);
+    }
+    return structuredClone({ type: "media_gallery", items: this.#items });
+  }
+}
+
+export class FileBuilder {
+  #data: FileComponent;
+
+  constructor(url: string) {
+    if (!isAttachmentReference(url)) {
+      throw new BuilderError("a file component shows a file sent with the message: attachment://name");
+    }
+    this.#data = { type: "file", file: { url } };
+  }
+
+  setSpoiler(spoiler = true): this {
+    this.#data.spoiler = spoiler;
+    return this;
+  }
+
+  toJSON(): FileComponent {
+    const { spoiler, ...rest } = structuredClone(this.#data);
+    return spoiler === true ? { ...rest, spoiler: true } : rest;
+  }
+}
+
+export class SeparatorBuilder {
+  #divider = true;
+  #spacing: SeparatorSpacing = "small";
+
+  setDivider(divider = true): this {
+    this.#divider = divider;
+    return this;
+  }
+
+  setSpacing(spacing: SeparatorSpacing): this {
+    if (spacing !== "small" && spacing !== "large") {
+      throw new BuilderError("a separator spacing is small or large");
+    }
+    this.#spacing = spacing;
+    return this;
+  }
+
+  toJSON(): SeparatorComponent {
+    return { type: "separator", divider: this.#divider, spacing: this.#spacing };
+  }
+}
+
+export type ContainerPart = ContainerChild | { toJSON(): ContainerChild };
+export type LayoutPart = LayoutComponent | { toJSON(): LayoutComponent };
+
+function plainPart<T extends LayoutComponent>(part: T | { toJSON(): T }): T {
+  const shaped = "toJSON" in part ? part.toJSON() : structuredClone(part);
+  return "type" in shaped ? shaped : { type: "action_row", ...shaped };
+}
+
+export class ContainerBuilder {
+  #accent: number | undefined;
+  #spoiler = false;
+  #children: ContainerChild[] = [];
+
+  constructor(...parts: ContainerPart[]) {
+    this.addComponents(...parts);
+  }
+
+  setAccentColor(color: number | string): this {
+    this.#accent = parseColor(color);
+    return this;
+  }
+
+  setSpoiler(spoiler = true): this {
+    this.#spoiler = spoiler;
+    return this;
+  }
+
+  addComponents(...parts: ContainerPart[]): this {
+    this.#children.push(...parts.map((part) => plainPart<ContainerChild>(part)));
+    return this;
+  }
+
+  addText(content: string): this {
+    return this.addComponents(new TextDisplayBuilder(content));
+  }
+
+  toJSON(): ContainerComponent {
+    if (this.#children.length === 0) {
+      throw new BuilderError("a container needs at least one component");
+    }
+    return structuredClone({
+      type: "container",
+      ...(this.#accent === undefined ? {} : { accent_color: this.#accent }),
+      ...(this.#spoiler ? { spoiler: true } : {}),
+      components: this.#children,
+    });
+  }
+}
+
+export function isLayoutPart(part: LayoutPart | ActionRowBuilder): boolean {
+  return !(part instanceof ActionRowBuilder) && ("toJSON" in part || (part.type !== undefined && part.type !== "action_row"));
+}
+
+export function layout(...parts: LayoutPart[]): LayoutComponent[] {
+  const shaped = parts.map((part) => plainPart<LayoutComponent>(part));
+  if (shaped.length === 0) {
+    throw new BuilderError("a message with IS_COMPONENTS_V2 needs at least one component");
+  }
+  const seen = new Set<string>();
+  let count = 0;
+  let text = 0;
+  const visit = (node: LayoutComponent | Component | ThumbnailComponent, depth: number): void => {
+    count += 1;
+    if (depth > Limits.LAYOUT_DEPTH || (depth > 1 && "type" in node && node.type === "container")) {
+      throw new BuilderError(`components nest at most ${Limits.LAYOUT_DEPTH} levels, and a container never holds another one`);
+    }
+    if ("content" in node) {
+      text += chars(node.content);
+    }
+    if ("custom_id" in node && node.custom_id !== undefined) {
+      if (seen.has(node.custom_id)) {
+        throw new BuilderError(`custom_id ${node.custom_id} appears twice in the message`);
+      }
+      seen.add(node.custom_id);
+    }
+    if ("components" in node) {
+      for (const child of node.components) {
+        visit(child, depth + 1);
+      }
+    }
+    if ("accessory" in node) {
+      visit(node.accessory, depth + 1);
+    }
+  };
+  for (const node of shaped) {
+    visit(node, 1);
+  }
+  if (count > Limits.LAYOUT_COMPONENTS) {
+    throw new BuilderError(`a message holds at most ${Limits.LAYOUT_COMPONENTS} components, nested ones included`);
+  }
+  if (text > Limits.LAYOUT_TEXT) {
+    throw new BuilderError(`the texts of a message hold at most ${Limits.LAYOUT_TEXT} characters in all`);
+  }
+  if (new TextEncoder().encode(JSON.stringify(shaped)).length > Limits.LAYOUT_JSON_BYTES) {
+    throw new BuilderError("the components of a message hold at most 64 KiB of JSON");
+  }
+  return shaped;
+}
+
+export function components(parts: Array<LayoutPart | ActionRowBuilder>, flags = 0): { components: LayoutComponent[]; flags?: number } {
+  const laid = (flags & MessageFlags.IS_COMPONENTS_V2) !== 0 || parts.some((part) => isLayoutPart(part));
+  return laid
+    ? { components: layout(...parts), flags: flags | MessageFlags.IS_COMPONENTS_V2 }
+    : { components: rows(...(parts as Array<ActionRow | ActionRowBuilder>)) };
 }
 
 export function embeds(...parts: Array<RichEmbed | EmbedBuilder>): RichEmbed[] {

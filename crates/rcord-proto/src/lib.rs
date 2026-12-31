@@ -34,6 +34,7 @@ pub mod inbox;
 pub mod insights;
 pub mod instance_ai;
 pub mod interaction;
+pub mod layout;
 pub mod lookalike;
 mod lookalike_forms;
 pub mod marketplace;

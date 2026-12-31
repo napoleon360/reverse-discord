@@ -1,6 +1,7 @@
 use super::app_media;
 use super::audit::Audit;
 use super::guilds::require_member;
+use super::layouts;
 use super::messages::post_as_webhook;
 use super::roles::require_channel_permission;
 use crate::auth::{generate_token, Caller};
@@ -13,6 +14,7 @@ use rcord_db::repos::webhooks::{self, NewWebhook, WebhookRecord};
 use rcord_db::repos::{channels, guilds, roles, sessions};
 use rcord_proto::ids::{ChannelId, GuildId, UserId, WebhookId};
 use rcord_proto::interaction::{embeds_problem, AppMessage};
+use rcord_proto::layout::{has_controls, is_laid_out, Components, LAYOUT_CONTROLS_REFUSED};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::Channel;
 use rcord_proto::rest::{ChannelType, Message};
@@ -235,8 +237,11 @@ pub async fn execute(
         .await?
         .filter(|channel| channel.guild_id == record.guild_id)
         .ok_or(AppError::NotFound)?;
-    if let Some(problem) = embeds_problem(&body.embeds) {
-        return Err(AppError::BadRequest(problem));
+    let laid_out = is_laid_out(body.flags);
+    if !laid_out {
+        if let Some(problem) = embeds_problem(&body.embeds) {
+            return Err(AppError::BadRequest(problem));
+        }
     }
     let author_name = match body.username.as_deref() {
         Some(raw) => {
@@ -255,14 +260,26 @@ pub async fn execute(
         Some(raw) => Some(app_media::resolve(&state, raw).await?),
         None => record.avatar_hash.clone(),
     };
-    let mut embeds = body.embeds;
-    app_media::resolve_embeds(&state, &mut embeds, &[]).await?;
+    let ignored = Components::default();
+    let parts = layouts::parts(
+        &state,
+        layouts::Asked {
+            content: &body.content,
+            embeds: &body.embeds,
+            components: if laid_out { &body.components } else { &ignored },
+            flags: body.flags,
+            files: &[],
+        },
+    )
+    .await?;
+    if has_controls(&parts.layout) {
+        return Err(layouts::invalid(LAYOUT_CONTROLS_REFUSED));
+    }
     let app = AppMessage {
         webhook_id: Some(record.id),
         author_name: Some(author_name),
         author_avatar_url,
-        embeds,
-        ..AppMessage::default()
+        ..parts
     };
     Ok(Json(
         post_as_webhook(&state, &channel, record.id, &body.content, app).await?,

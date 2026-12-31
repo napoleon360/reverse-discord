@@ -219,8 +219,60 @@ export interface ModalValue {
 }
 
 export interface ActionRow {
+  type?: "action_row";
   components: Component[];
 }
+
+export interface MediaItem {
+  media: { url: string };
+  description?: string;
+  spoiler?: boolean;
+}
+
+export interface TextDisplayComponent {
+  type: "text_display";
+  content: string;
+}
+
+export interface ThumbnailComponent extends MediaItem {
+  type: "thumbnail";
+}
+
+export interface SectionComponent {
+  type: "section";
+  components: TextDisplayComponent[];
+  accessory: ThumbnailComponent | ButtonComponent;
+}
+
+export interface MediaGalleryComponent {
+  type: "media_gallery";
+  items: MediaItem[];
+}
+
+export interface FileComponent {
+  type: "file";
+  file: { url: string };
+  spoiler?: boolean;
+}
+
+export type SeparatorSpacing = "small" | "large";
+
+export interface SeparatorComponent {
+  type: "separator";
+  divider?: boolean;
+  spacing?: SeparatorSpacing;
+}
+
+export type ContainerChild = ActionRow | TextDisplayComponent | SectionComponent | MediaGalleryComponent | FileComponent | SeparatorComponent;
+
+export interface ContainerComponent {
+  type: "container";
+  accent_color?: number;
+  spoiler?: boolean;
+  components: ContainerChild[];
+}
+
+export type LayoutComponent = ContainerChild | ContainerComponent;
 
 export interface MessageInteraction {
   id: Snowflake;
@@ -239,6 +291,7 @@ export interface AppMessage {
   author_avatar_url?: string;
   embeds?: RichEmbed[];
   components?: ActionRow[];
+  layout?: LayoutComponent[];
   interaction?: MessageInteraction;
   ephemeral?: boolean;
 }
@@ -287,6 +340,7 @@ export interface Message {
   guild_id?: Snowflake;
   author_id: Snowflake;
   content: string;
+  flags?: number;
   edited?: boolean;
   reply_to?: Snowflake | null;
   pinned?: boolean;
@@ -654,7 +708,8 @@ export interface GuildCreatePayload {
 export interface InteractionMessage {
   content?: string;
   embeds?: RichEmbed[];
-  components?: ActionRow[];
+  components?: LayoutComponent[];
+  flags?: number;
   ephemeral?: boolean;
   attachments?: AttachmentRef[];
 }
@@ -662,7 +717,8 @@ export interface InteractionMessage {
 export interface CreateMessage {
   content?: string;
   embeds?: RichEmbed[];
-  components?: ActionRow[];
+  components?: LayoutComponent[];
+  flags?: number;
   reply_to?: Snowflake;
   silent?: boolean;
   ttl_secs?: number;
@@ -674,7 +730,8 @@ export interface CreateMessage {
 export interface EditMessage {
   content?: string;
   embeds?: RichEmbed[];
-  components?: ActionRow[];
+  components?: LayoutComponent[];
+  flags?: number;
   suppress_embeds?: boolean;
   attachments?: AttachmentRef[];
 }
@@ -746,6 +803,7 @@ export interface DmMessage {
   dm_id: Snowflake;
   author_id: Snowflake;
   content: string;
+  flags?: number;
   edited?: boolean;
   reply_to?: Snowflake | null;
   attachments?: Attachment[];

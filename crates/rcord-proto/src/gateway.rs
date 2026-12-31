@@ -431,6 +431,8 @@ pub struct MessageCreate {
     pub forwarded: Option<Box<crate::chat::ForwardedMessage>>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub spoiler: bool,
+    #[serde(default, skip_serializing_if = "crate::layout::no_flags")]
+    pub flags: u32,
 }
 
 impl MessageCreate {
@@ -457,6 +459,7 @@ impl MessageCreate {
             stickers: message.stickers.clone(),
             forwarded: message.forwarded.clone(),
             spoiler: message.spoiler,
+            flags: message.flags,
         }
     }
 
@@ -488,6 +491,7 @@ impl MessageCreate {
             forwarded: self.forwarded,
             crossposted: false,
             spoiler: self.spoiler,
+            flags: self.flags,
         }
     }
 }
@@ -518,6 +522,8 @@ pub struct MessageUpdate {
     pub spoiler: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automod: Option<Box<crate::automod::AutomodAlert>>,
+    #[serde(default, skip_serializing_if = "crate::layout::no_flags")]
+    pub flags: u32,
 }
 
 impl MessageUpdate {
@@ -537,6 +543,7 @@ impl MessageUpdate {
             attachments: None,
             spoiler: message.spoiler,
             automod: message.automod.clone(),
+            flags: message.flags,
         }
     }
 

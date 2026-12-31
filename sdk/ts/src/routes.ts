@@ -30,6 +30,7 @@ import type {
   PermissionOverwrite,
   ReactionSummary,
   ReactionUsers,
+  LayoutComponent,
   RichEmbed,
   Role,
   RoleSpec,
@@ -62,6 +63,8 @@ export interface WebhookMessage {
   username?: string;
   avatar_url?: string;
   embeds?: RichEmbed[];
+  components?: LayoutComponent[];
+  flags?: number;
 }
 
 export interface PermissionOverwriteBody {

@@ -385,6 +385,7 @@ export class RcordBot {
         content: body.content,
         ...(body.embeds.length > 0 ? { embeds: body.embeds } : {}),
         ...(body.components.length > 0 ? { components: body.components } : {}),
+        ...(body.flags === undefined ? {} : { flags: body.flags }),
         ...(extra.replyTo === undefined ? {} : { reply_to: extra.replyTo }),
         ...(extra.silent === true ? { silent: true } : {}),
         ...(parts.attachments === undefined ? {} : { attachments: parts.attachments }),
@@ -398,13 +399,14 @@ export class RcordBot {
       return this.api.editMessage(channelId, messageId, { content: input });
     }
     const parts = await messageParts(input, true);
+    const body = messageBody(input);
     return this.api.editMessage(
       channelId,
       messageId,
       {
         ...(input.content === undefined ? {} : { content: input.content }),
-        ...(input.embeds === undefined ? {} : { embeds: messageBody({ embeds: input.embeds }).embeds }),
-        ...(input.components === undefined ? {} : { components: messageBody({ components: input.components }).components }),
+        ...(input.embeds === undefined ? {} : { embeds: body.embeds }),
+        ...(input.components === undefined ? {} : { components: body.components, ...(body.flags === undefined ? {} : { flags: body.flags }) }),
         ...(parts.attachments === undefined ? {} : { attachments: parts.attachments }),
       },
       parts.files,

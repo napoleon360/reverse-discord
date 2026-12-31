@@ -111,6 +111,27 @@ class PipelineOrder(unittest.TestCase):
         self.assertEqual(asyncio.run(build(Recorder(), block=True).process(answer()))[-1].status, "blocked")
         self.assertEqual(len(asyncio.run(build(Recorder()).process(message(app=None)))), 4)
 
+    def test_the_filters_also_read_the_layout_of_a_personal_application(self) -> None:
+        seen: list[Message] = []
+
+        async def screen(said: Message) -> Verdict:
+            seen.append(said)
+            return Verdict.ALLOW
+
+        texts = [{"type": "text_display", "content": "bonjour"}]
+        gallery = {"type": "media_gallery", "items": [{"media": {"url": "attachment://plan.png"}, "description": "un plan"}]}
+        button = {"type": "button", "style": "link", "label": "ouvrir", "url": "https://bouton.test"}
+        app = {
+            "application_id": "9",
+            "interaction": {"id": "7", "name": "note", "user_id": "5", "personal": True},
+            "layout": [{"type": "container", "components": [gallery, {"type": "section", "components": texts, "accessory": button}]}],
+        }
+        pipeline = build(Recorder())
+        pipeline.add_filter("screen", screen)
+        asyncio.run(pipeline.process(message(author_bot=True, flags=32768, app=app)))
+        self.assertEqual(seen[0]["author_id"], "5")
+        self.assertEqual(seen[0]["content"].split("\n"), ["bonjour", "un plan", "ouvrir", "https://bouton.test"])
+
     def test_an_automod_block_stops_the_chain(self) -> None:
         recorder = Recorder()
         outcomes = asyncio.run(build(recorder, block=True).process(message()))

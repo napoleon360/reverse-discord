@@ -218,6 +218,8 @@ mod j66a_tests;
 #[cfg(test)]
 mod j66b_tests;
 #[cfg(test)]
+mod j67a_tests;
+#[cfg(test)]
 mod lot5_tests;
 #[cfg(test)]
 mod lot6_tests;

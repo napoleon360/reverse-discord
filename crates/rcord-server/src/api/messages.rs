@@ -4,6 +4,7 @@ use super::automod;
 use super::automod_ai;
 use super::embeds::{self, EmbedTarget, LinkRef};
 use super::emojis::{canonical_content, launched_content};
+use super::layouts::{self, Asked};
 use super::mentions::{self, Naming};
 use super::moderation::require_participation;
 use super::polls::validated_poll;
@@ -20,8 +21,9 @@ use axum::extract::{Path, Query, Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use rcord_common::time::{unix_now_ms, unix_now_secs};
+use rcord_db::repos::attachments::FileRevision;
 use rcord_db::repos::channels::SlowmodeClaim;
-use rcord_db::repos::messages::NewMessage;
+use rcord_db::repos::messages::{NewMessage, Rewritten};
 use rcord_db::repos::{
     applications, attachments, automod as automod_alerts, channels, chat, forums,
     mentions as mention_rows, message_apps, messages, polls, reactions, threads,
@@ -35,9 +37,9 @@ use rcord_proto::gateway::{
 };
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, ThreadId, UserId};
 use rcord_proto::interaction::{
-    components_problem, embeds_problem, AppMessage, MessageFile, APP_ONLY, APP_ONLY_CODE,
-    FILES_LIMIT, FILES_LIMIT_CODE,
+    AppMessage, MessageFile, APP_ONLY, APP_ONLY_CODE, FILES_LIMIT, FILES_LIMIT_CODE,
 };
+use rcord_proto::layout::{is_laid_out, screened_parts, LAYOUT_CONTENT};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::poll::Poll;
 use rcord_proto::rest::{
@@ -307,6 +309,7 @@ pub(super) async fn redact_for_bot(
         message.embeds.clear();
         if let Some(app) = message.app.as_mut() {
             app.embeds.clear();
+            app.layout.clear();
         }
         if let Some(alert) = message.automod.as_mut() {
             alert.matched = None;
@@ -399,6 +402,10 @@ pub(super) fn files_refused() -> AppError {
     AppError::Proto(ProtoError::new(FILES_LIMIT_CODE, FILES_LIMIT))
 }
 
+pub(super) fn is_video(content_type: Option<&str>) -> bool {
+    content_type.is_some_and(|kind| kind.starts_with("video/"))
+}
+
 pub(super) async fn kept_files(
     state: &AppState,
     message_id: MessageId,
@@ -408,6 +415,13 @@ pub(super) async fn kept_files(
         .await?
         .remove(&message_id)
         .unwrap_or_default();
+    named_files(held, keep)
+}
+
+pub(super) fn named_files(
+    held: Vec<attachments::StoredAttachment>,
+    keep: Option<&[AttachmentId]>,
+) -> AppResult<Vec<MessageFile>> {
     if let Some(keep) = keep {
         if keep
             .iter()
@@ -424,6 +438,7 @@ pub(super) async fn kept_files(
         .map(|file| MessageFile {
             id: file.id,
             image: file.width.is_some() && !file.encrypted,
+            video: !file.encrypted && is_video(file.content_type.as_deref()),
             filename: file.filename,
         })
         .collect())
@@ -525,7 +540,7 @@ pub(super) async fn compose(
         .map(|interaction| interaction.user_id);
     let speaker = launcher.unwrap_or(user_id);
     require_participation(state, access.channel.guild_id, speaker).await?;
-    let app = app_parts(state, user_id, &body).await?;
+    let mut app = app_parts(state, user_id, &body, 0).await?;
     let attachment_ids = validated_attachments(&body.attachment_ids)?;
     if !attachment_ids.is_empty() {
         access.require(Permissions::ATTACH_FILES)?;
@@ -536,11 +551,13 @@ pub(super) async fn compose(
         return Err(AppError::BadRequest(THREAD_EPHEMERAL.into()));
     }
     let sending = delivery(&body.content, body.silent, body.ttl_secs, now_secs())?;
+    let raw = layouts::raw(app.as_ref(), &sending.content);
     let spelled = match launcher {
-        Some(launcher) => launched_content(state, launcher, &sending.content).await?,
-        None => canonical_content(state, user_id, &sending.content).await?,
+        Some(launcher) => launched_content(state, launcher, &raw).await?,
+        None => canonical_content(state, user_id, &raw).await?,
     };
-    let content = validated_content(
+    let content = layouts::bounded(
+        app.as_ref(),
         &spelled,
         attachment_ids.len()
             + usize::from(poll.is_some())
@@ -548,6 +565,7 @@ pub(super) async fn compose(
             + stickers.len()
             + usize::from(body.forwarded.is_some()),
     )?;
+    layouts::respell(app.as_mut(), &content);
     let mut access = access;
     let channel_id = access.channel.id;
     let mut replied = None;
@@ -568,10 +586,17 @@ pub(super) async fn compose(
         }
     }
     let pinged = replied.filter(|author| body.mention_replied_user && *author != speaker);
-    let naming = Naming::of(launcher);
+    let naming = layouts::naming(app.as_ref(), launcher);
     let mut found = found_mentions(state, &access, &content, pinged, naming).await?;
     let titled = title.map(|title| format!("{title}\n{content}"));
-    let card = title.is_none() && poll.is_none() && is_activity_card(&content);
+    let headed = |text: String| match title.filter(|_| layouts::is_laid(app.as_ref())) {
+        Some(title) => format!("{title}\n{text}"),
+        None => text,
+    };
+    let card = title.is_none()
+        && poll.is_none()
+        && !layouts::is_laid(app.as_ref())
+        && is_activity_card(&content);
     let launched = launcher.map(|_| screened_text(&found.content, app.as_ref()));
     let screened = automod::screen(
         state,
@@ -581,7 +606,10 @@ pub(super) async fn compose(
             granted: access.granted,
             content: &polled_text(
                 forwarded_text(
-                    &screened_text(titled.as_deref().unwrap_or(&content), app.as_ref()),
+                    &headed(screened_text(
+                        titled.as_deref().unwrap_or(&content),
+                        app.as_ref(),
+                    )),
                     body.forwarded.as_ref(),
                 ),
                 poll.as_ref(),
@@ -634,9 +662,14 @@ pub(super) async fn compose(
         silent: sending.silent,
         expires_at: sending.expires_at,
         author_bot,
-        app: app.clone().map(Box::new),
-        ..Message::plain(state.next_id().await, channel.id, user_id, found.content)
+        ..Message::plain(
+            state.next_id().await,
+            channel.id,
+            user_id,
+            layouts::shown(app.as_ref(), found.content),
+        )
     };
+    msg.dress(app.clone());
     let draft = NewMessage {
         message: &msg,
         attachment_ids: &attachment_ids,
@@ -729,6 +762,7 @@ pub(super) fn carries_parts(app: Option<&AppMessage>) -> bool {
     app.is_some_and(|app| {
         !app.embeds.is_empty()
             || !app.components.is_empty()
+            || !app.layout.is_empty()
             || app
                 .interaction
                 .as_ref()
@@ -737,6 +771,9 @@ pub(super) fn carries_parts(app: Option<&AppMessage>) -> bool {
 }
 
 fn screened_text(content: &str, app: Option<&AppMessage>) -> String {
+    if let Some(app) = app.filter(|app| app.flags() != 0) {
+        return screened_parts(&app.layout);
+    }
     let mut text = content.to_string();
     for embed in app.map(|app| app.embeds.as_slice()).unwrap_or_default() {
         for part in embed.texts() {
@@ -789,6 +826,7 @@ pub(super) async fn app_parts(
     state: &AppState,
     author: UserId,
     body: &CreateMessageRequest,
+    kept: u32,
 ) -> AppResult<Option<AppMessage>> {
     if !body.carries_app_parts() && body.interaction.is_none() {
         return Ok(None);
@@ -796,19 +834,21 @@ pub(super) async fn app_parts(
     let application = applications::by_bot_user(&state.db.pool, author)
         .await?
         .ok_or_else(app_only)?;
-    if let Some(problem) =
-        embeds_problem(&body.embeds).or_else(|| components_problem(&body.components))
-    {
-        return Err(AppError::BadRequest(problem));
+    let asked = Asked {
+        content: &body.content,
+        embeds: &body.embeds,
+        components: &body.components,
+        flags: body.flags,
+        files: &body.files,
     }
-    let mut embeds = body.embeds.clone();
-    app_media::resolve_embeds(state, &mut embeds, &body.files).await?;
+    .over(kept)?;
+    if is_laid_out(asked.flags) && (body.poll.is_some() || !body.sticker_ids.is_empty()) {
+        return Err(layouts::invalid(LAYOUT_CONTENT));
+    }
     Ok(Some(AppMessage {
         application_id: Some(application.id),
-        embeds,
-        components: body.components.clone(),
         interaction: body.interaction.clone(),
-        ..AppMessage::default()
+        ..layouts::parts(state, asked).await?
     }))
 }
 
@@ -828,15 +868,14 @@ pub(super) async fn post_as_webhook(
     raw: &str,
     app: AppMessage,
 ) -> AppResult<Message> {
-    let content = validated_content(raw, usize::from(carries_parts(Some(&app))))?;
-    let found = mentions::in_channel(
-        state,
-        channel,
-        Permissions::empty(),
-        &content,
-        Naming::Names,
-    )
-    .await?;
+    let content = layouts::bounded(
+        Some(&app),
+        &layouts::raw(Some(&app), raw),
+        usize::from(carries_parts(Some(&app))),
+    )?;
+    let naming = layouts::naming(Some(&app), None);
+    let found =
+        mentions::in_channel(state, channel, Permissions::empty(), &content, naming).await?;
     automod::screen(
         state,
         automod::Screening {
@@ -844,7 +883,10 @@ pub(super) async fn post_as_webhook(
             author,
             granted: Permissions::empty(),
             content: &screened_text(&content, Some(&app)),
-            mentions: found.users.len() + found.role_ids.len(),
+            mentions: match naming {
+                Naming::Names => found.users.len() + found.role_ids.len(),
+                Naming::Identifiers => found.counted(naming),
+            },
             posted: false,
             spoiler: false,
             written: None,
@@ -857,10 +899,15 @@ pub(super) async fn post_as_webhook(
         mentions: found.users,
         mention_roles: found.role_ids,
         author_bot: true,
-        app: Some(Box::new(app.clone())),
         spoiler: channel.default_spoiler,
-        ..Message::plain(state.next_id().await, channel.id, author, found.content)
+        ..Message::plain(
+            state.next_id().await,
+            channel.id,
+            author,
+            layouts::shown(Some(&app), found.content),
+        )
     };
+    msg.dress(Some(app.clone()));
     let draft = NewMessage {
         message: &msg,
         attachment_ids: &[],
@@ -895,7 +942,7 @@ pub(super) async fn revise_from_app(
     access: &ChannelAccess,
     current: Message,
     raw: &str,
-    app: AppMessage,
+    mut app: AppMessage,
     edited: bool,
     files: FileEdit,
 ) -> AppResult<Message> {
@@ -907,15 +954,21 @@ pub(super) async fn revise_from_app(
     let launcher = app.launched_by();
     let speaker = launcher.unwrap_or(current.author_id);
     require_participation(state, channel.guild_id, speaker).await?;
+    let raw = layouts::raw(Some(&app), raw);
     let raw = match launcher {
-        Some(launcher) => launched_content(state, launcher, raw).await?,
+        Some(launcher) => launched_content(state, launcher, &raw).await?,
+        None if layouts::is_laid(Some(&app)) => {
+            canonical_content(state, current.author_id, &raw).await?
+        }
         None => raw.to_string(),
     };
-    let content = validated_content(
+    let content = layouts::bounded(
+        Some(&app),
         &raw,
         usize::from(carries_parts(Some(&app))) + files.add.len(),
     )?;
-    let naming = Naming::of(launcher);
+    layouts::respell(Some(&mut app), &content);
+    let naming = layouts::naming(Some(&app), launcher);
     let mut found = mentions::in_channel(state, channel, access.granted, &content, naming).await?;
     let launched = launcher.map(|_| screened_text(&found.content, Some(&app)));
     let screened = automod::screen(
@@ -945,31 +998,27 @@ pub(super) async fn revise_from_app(
         found = mentions::in_channel(state, channel, again.granted, &content, naming).await?;
     }
     let files_changed = files.touches();
-    if files_changed {
-        let removed = attachments::revise_files(
-            &state.db.pool,
-            current.id,
-            current.author_id,
-            files.keep.as_deref(),
-            &files.add,
-            MAX_ATTACHMENTS_PER_MESSAGE,
-        )
-        .await?
-        .ok_or_else(files_refused)?;
-        local_fs::remove_all(&state.config.attachment_dir, &removed).await;
-    }
     let next = Message {
         edited,
         mention_everyone: found.mention_everyone(),
         mentions: found.users,
         mention_roles: found.role_ids,
-        content: found.content,
+        content: layouts::shown(Some(&app), found.content),
         ..current
     };
-    if !messages::edit(&state.db.pool, &next).await? {
-        return Err(AppError::NotFound);
-    }
-    message_apps::insert(&state.db.pool, next.id, &app).await?;
+    let revision = FileRevision {
+        kept: files.keep.as_deref(),
+        added: &files.add,
+        max: MAX_ATTACHMENTS_PER_MESSAGE,
+    };
+    let removed = match messages::rewrite_from_app(&state.db.pool, &next, &app, revision).await? {
+        Rewritten::Done(removed) => removed,
+        Rewritten::Gone => return Err(AppError::NotFound),
+        Rewritten::Locked => return Err(layouts::locked()),
+        Rewritten::ForeignFiles => return Err(files_refused()),
+        Rewritten::MissingFiles => return Err(layouts::missing_file()),
+    };
+    local_fs::remove_all(&state.config.attachment_dir, &removed).await;
     let viewer = next.author_id;
     let mut edited = vec![next];
     hydrate(state, &mut edited, viewer).await?;
@@ -1028,6 +1077,13 @@ pub async fn edit(
     }
 }
 
+async fn message_carries(state: &AppState, msg: &Message, viewer: UserId) -> AppResult<bool> {
+    let polled = polls::get(&state.db.pool, msg.id, viewer).await?.is_some();
+    let mut shown = [msg.clone()];
+    chat::attach(&state.db.pool, &mut shown).await?;
+    Ok(polled || !shown[0].stickers.is_empty())
+}
+
 async fn revise(
     state: &AppState,
     user: &Caller,
@@ -1060,22 +1116,41 @@ async fn revise(
         }
         let mut files = kept_files(&state, msg.id, keep.as_deref()).await?;
         files.extend(body.files.iter().cloned());
+        let asks_layout = body.asks_layout() || kept.flags() != 0;
+        if asks_layout {
+            let carried = message_carries(&state, &msg, user.id).await?;
+            if carried {
+                return Err(layouts::invalid(LAYOUT_CONTENT));
+            }
+        }
         let request = CreateMessageRequest {
-            embeds: body.embeds.clone().unwrap_or_else(|| kept.embeds.clone()),
-            components: body
-                .components
+            content: body
+                .content
                 .clone()
-                .unwrap_or_else(|| kept.components.clone()),
+                .filter(|_| asks_layout)
+                .unwrap_or_default(),
+            embeds: match &body.embeds {
+                Some(embeds) => embeds.clone(),
+                None if asks_layout => Vec::new(),
+                None => kept.embeds.clone(),
+            },
+            components: match &body.components {
+                Some(components) => components.clone(),
+                None if kept.layout.is_empty() => kept.components.clone().into(),
+                None => kept.layout.clone().into(),
+            },
+            flags: body.flags.unwrap_or_default(),
             files,
             ..CreateMessageRequest::default()
         };
-        let parts = app_parts(&state, user.id, &request)
+        let parts = app_parts(&state, user.id, &request, kept.flags())
             .await?
             .unwrap_or_default();
         let content = body.content.clone().unwrap_or_else(|| msg.content.clone());
         let app = AppMessage {
             embeds: parts.embeds,
             components: parts.components,
+            layout: parts.layout,
             application_id: kept.application_id.or(parts.application_id),
             ..kept
         };
@@ -1097,6 +1172,10 @@ async fn revise(
     let mut changed = false;
     let mut later = None;
     if let Some(raw) = &body.content {
+        let written = message_apps::get(&state.db.pool, next.id).await?;
+        if layouts::is_laid(written.as_ref()) {
+            return Err(layouts::locked());
+        }
         let files = attachments::for_messages(&state.db.pool, &[next.id]).await?;
         let polled = polls::get(&state.db.pool, next.id, user.id)
             .await?

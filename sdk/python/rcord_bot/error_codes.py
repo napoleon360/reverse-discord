@@ -175,6 +175,9 @@ class ErrorCodes:
     PERSONAL_INSTALL_REFUSED = 40197
     PERSONAL_APPS_FULL = 40198
     PERSONAL_CONTROLS = 40199
+    LAYOUT_INVALID = 40200
+    LAYOUT_MEDIA_REFUSED = 40201
+    LAYOUT_LOCKED = 40202
     INTERNAL = 50000
     UNAVAILABLE = 50003
     HASHING_BUSY = 50004
@@ -355,6 +358,9 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     40197: "this application cannot be installed for a person right now",
     40198: "this account already installed 50 applications",
     40199: "only the person who ran this command can use the buttons and menus of its answer",
+    40200: "these IS_COMPONENTS_V2 components are not valid: the message says which limit is passed",
+    40201: "a component media must be attachment://name of a file of this message, or a media address given by this server",
+    40202: "a message sent with IS_COMPONENTS_V2 keeps this flag: edit it with components only",
     50000: "the server failed: see its logs",
     50003: "the service is unavailable: retry later",
     50004: "authentication is busy: retry in a few seconds",

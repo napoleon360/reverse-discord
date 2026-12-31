@@ -247,9 +247,18 @@ pub struct DmMessage {
     pub app: Option<Box<crate::interaction::AppMessage>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_event: Option<crate::summaries::GroupEvent>,
+    #[serde(default, skip_serializing_if = "crate::layout::no_flags")]
+    pub flags: u32,
 }
 
 impl DmMessage {
+    pub fn dress(&mut self, app: Option<crate::interaction::AppMessage>) {
+        self.flags = app
+            .as_ref()
+            .map_or(0, crate::interaction::AppMessage::flags);
+        self.app = app.map(Box::new);
+    }
+
     pub fn plain(
         id: MessageId,
         dm_id: ChannelId,
@@ -281,6 +290,7 @@ impl DmMessage {
             forwarded: None,
             app: None,
             group_event: None,
+            flags: 0,
         }
     }
 }
@@ -309,8 +319,14 @@ pub struct CreateDmMessageRequest {
     pub forwarded: Option<crate::chat::ForwardedMessage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub embeds: Vec<crate::interaction::RichEmbed>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub components: Vec<crate::interaction::ActionRow>,
+    #[serde(default, skip_serializing_if = "crate::layout::Components::is_empty")]
+    pub components: crate::layout::Components,
+    #[serde(
+        default,
+        deserialize_with = "crate::layout::any_flags",
+        skip_serializing_if = "crate::layout::no_flags"
+    )]
+    pub flags: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<crate::interaction::AttachmentRef>,
     #[serde(skip)]
@@ -319,7 +335,10 @@ pub struct CreateDmMessageRequest {
 
 impl CreateDmMessageRequest {
     pub fn carries_app_parts(&self) -> bool {
-        !self.embeds.is_empty() || !self.components.is_empty() || !self.files.is_empty()
+        !self.embeds.is_empty()
+            || !self.components.is_empty()
+            || !self.files.is_empty()
+            || crate::layout::is_laid_out(self.flags)
     }
 }
 
@@ -346,6 +365,8 @@ pub struct DmMessageUpdateEvent {
     pub embeds_suppressed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<Box<crate::interaction::AppMessage>>,
+    #[serde(default, skip_serializing_if = "crate::layout::no_flags")]
+    pub flags: u32,
 }
 
 impl DmMessageUpdateEvent {
@@ -360,6 +381,7 @@ impl DmMessageUpdateEvent {
             embeds: message.embeds.clone(),
             embeds_suppressed: message.embeds_suppressed,
             app: message.app.clone(),
+            flags: message.flags,
         }
     }
 }
@@ -1161,6 +1183,7 @@ mod tests {
             embeds: Vec::new(),
             embeds_suppressed: true,
             app: None,
+            flags: 0,
         };
         let wire = serde_json::to_value(&update).expect("update json");
         assert!(wire.get("app").is_none());

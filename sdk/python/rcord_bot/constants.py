@@ -20,6 +20,10 @@ class Intents:
 DEFAULT_INTENTS = Intents.GUILDS | Intents.GUILD_MESSAGES
 
 
+class MessageFlags:
+    IS_COMPONENTS_V2 = 1 << 15
+
+
 class Opcode:
     DISPATCH = 0
     HEARTBEAT = 1

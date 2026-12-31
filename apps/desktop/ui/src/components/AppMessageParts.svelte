@@ -1,44 +1,32 @@
 <script lang="ts">
   import { absoluteUrl } from "../lib/api";
-  import type { Message } from "../lib/api";
-  import type {
-    AppComponent,
-    ButtonComponent,
-    EntitySelectComponent,
-    RichEmbed,
-    SelectComponent,
-  } from "../lib/appTypes";
-  import {
-    channelChoices,
-    deferredStale,
-    embedColor,
-    embedMentionIds,
-    embedTexts,
-    embedTimestamp,
-    selectDefaults,
-  } from "../lib/botKit";
+  import type { Id, Message } from "../lib/api";
+  import type { RichEmbed } from "../lib/appTypes";
+  import { deferredStale, embedColor, embedTexts, embedTimestamp } from "../lib/botKit";
   import { guardMaskedLink } from "../lib/chatOverlay";
+  import { layoutRoom } from "../lib/embeddedFiles";
   import { displayName, snowflakeDate } from "../lib/format";
   import { inviteCover } from "../lib/inviteCover";
   import { mediaVeil, stranger } from "../lib/mediaVeil";
-  import type { MarkdownContext, MentionLabel } from "../lib/markdown";
-  import { rolePaint } from "../lib/permissions";
-  import { pendingInteractions, press } from "../lib/slashCommands";
-  import { app, findUser, isEveryoneRole, launcherOf, lookupUser, memberColor } from "../lib/store";
+  import { layoutControls } from "../lib/layout";
+  import { textContext } from "../lib/robotText";
+  import { app, findUser, launcherOf, lookupUser } from "../lib/store";
   import { streamer } from "../lib/streamerMode";
   import { dismissEphemeral } from "../lib/accountActions";
+  import AppRow from "./AppRow.svelte";
   import EmbedMarkdown from "./EmbedMarkdown.svelte";
-  import Icon from "./Icon.svelte";
   import InteractionCaption from "./InteractionCaption.svelte";
-  import RcordSelect from "./RcordSelect.svelte";
   import SensitiveTile from "./SensitiveTile.svelte";
 
   type Props = {
-    message: Pick<Message, "id" | "channel_id" | "author_id" | "app" | "attachments">;
+    message: Pick<Message, "id" | "channel_id" | "author_id" | "app" | "attachments" | "content">;
     adult?: boolean;
+    savedFiles?: readonly Id[];
+    onsave?: (attachmentId: Id | null) => void;
+    onrefresh?: () => Promise<boolean>;
   };
 
-  let { message, adult = false }: Props = $props();
+  let { message, adult = false, savedFiles = [], onsave, onrefresh }: Props = $props();
 
   let uncovered = $state(false);
   const veil = $derived(
@@ -52,24 +40,21 @@
   );
 
   let notice = $state<string | null>(null);
-  let chosen = $state<Record<string, string[]>>({});
 
   const parts = $derived(message.app ?? {});
   const embeds = $derived(parts.embeds ?? []);
   const rows = $derived(parts.components ?? []);
+  const layout = $derived(parts.layout ?? []);
   const label = $derived(parts.author_name ?? displayName(findUser($app, message.author_id), message.author_id));
-  const busy = $derived(
-    new Set(
-      $pendingInteractions
-        .filter((entry) => entry.messageId === message.id && entry.customId !== null)
-        .map((entry) => entry.customId as string),
-    ),
-  );
-
-  const context = $derived(embedContext(embeds));
+  const context = $derived(textContext($app, embeds.flatMap((embed) => embedTexts(embed))));
   const launcher = $derived(launcherOf(message));
   const reserved = $derived(launcher !== null && launcher !== $app.user?.id);
-  const reservedNote = $derived(reserved && rows.some((row) => row.components.some((entry) => entry.type !== "button" || entry.style !== "link")));
+  const reservedNote = $derived(
+    reserved &&
+      [...rows.flatMap((row) => row.components), ...layoutControls(layout)].some(
+        (entry) => entry.type !== "button" || entry.style !== "link",
+      ),
+  );
 
   $effect(() => {
     if (launcher !== null) {
@@ -79,116 +64,6 @@
 
   const deferred = $derived(parts.interaction?.deferred === true);
   const stale = $derived(deferred && deferredStale(snowflakeDate(message.id)?.getTime() ?? null, Date.now()));
-
-  function selectOf(component: AppComponent): SelectComponent | null {
-    return component.type === "select" ? component : null;
-  }
-
-  function entityOf(component: AppComponent): EntitySelectComponent | null {
-    return component.type === "user_select" ||
-      component.type === "role_select" ||
-      component.type === "mentionable_select" ||
-      component.type === "channel_select"
-      ? component
-      : null;
-  }
-
-  function embedContext(list: readonly RichEmbed[]): MarkdownContext {
-    const ids = embedMentionIds(list.flatMap((embed) => embedTexts(embed)));
-    const users = new Map<string, MentionLabel>();
-    for (const id of ids.users) {
-      const user = findUser($app, id);
-      users.set(id, {
-        label: user === null ? "utilisateur inconnu" : displayName(user, id),
-        color: memberColor($app, id),
-      });
-    }
-    const roles = new Map<string, MentionLabel>();
-    for (const id of ids.roles) {
-      const role = $app.roles.find((entry) => entry.id === id);
-      roles.set(id, {
-        label: role === undefined ? "rôle supprimé" : isEveryoneRole(role) ? "everyone" : role.name,
-        color: role === undefined ? null : rolePaint(role),
-      });
-    }
-    const channels = new Map(
-      $app.channels.filter((channel) => channel.kind !== "category").map((channel) => [channel.id, channel.name]),
-    );
-    return { users, roles, channels, everyone: false, selfId: null, selfRoleIds: new Set() };
-  }
-
-  function picked(select: SelectComponent | EntitySelectComponent): string[] {
-    return chosen[select.custom_id] ?? selectDefaults(select);
-  }
-
-  function entityChoices(select: EntitySelectComponent): { value: string; label: string; hint?: string }[] {
-    if (select.type === "user_select") {
-      return $app.members.map((member) => ({
-        value: member.id,
-        label: displayName(member, member.id),
-        hint: member.bot === true ? "Robot" : undefined,
-      }));
-    }
-    if (select.type === "role_select") {
-      return $app.roles
-        .filter((role) => role.id !== $app.activeGuildId)
-        .map((role) => ({ value: role.id, label: role.name }));
-    }
-    if (select.type === "mentionable_select") {
-      return [
-        ...$app.roles
-          .filter((role) => role.id !== $app.activeGuildId)
-          .map((role) => ({ value: role.id, label: `@${role.name}`, hint: "Rôle" })),
-        ...$app.members.map((member) => ({
-          value: member.id,
-          label: displayName(member, member.id),
-          hint: member.bot === true ? "Robot" : "Membre",
-        })),
-      ];
-    }
-    return channelChoices($app.channels, select).map((channel) => ({
-      value: channel.id,
-      label: channel.kind === "category" ? channel.name : `#${channel.name}`,
-      hint: channel.kind === "voice" || channel.kind === "stage" ? "Vocal" : undefined,
-    }));
-  }
-
-  function entityPlaceholder(select: EntitySelectComponent): string {
-    if (select.placeholder) {
-      return select.placeholder;
-    }
-    if (select.type === "user_select") {
-      return "Choisir un membre…";
-    }
-    if (select.type === "mentionable_select") {
-      return "Choisir un membre ou un rôle…";
-    }
-    return select.type === "role_select" ? "Choisir un rôle…" : "Choisir un salon…";
-  }
-
-  function toggleEntity(select: EntitySelectComponent, value: string, on: boolean): void {
-    const current = picked(select);
-    const next = on ? [...current.filter((entry) => entry !== value), value] : current.filter((entry) => entry !== value);
-    chosen = { ...chosen, [select.custom_id]: next.slice(0, select.max_values ?? 1) };
-  }
-
-  function buttonOf(component: AppComponent): ButtonComponent | null {
-    return component.type === "button" ? component : null;
-  }
-
-  async function trigger(customId: string, values: string[] = []): Promise<void> {
-    notice = null;
-    const failed = await press(message.channel_id, message.id, customId, values, label);
-    if (failed !== null) {
-      notice = failed;
-    }
-  }
-
-  function toggleChoice(select: SelectComponent, value: string, on: boolean): void {
-    const current = picked(select);
-    const next = on ? [...current.filter((entry) => entry !== value), value] : current.filter((entry) => entry !== value);
-    chosen = { ...chosen, [select.custom_id]: next.slice(0, select.max_values ?? 1) };
-  }
 
   function dismiss(): void {
     dismissEphemeral(message.id);
@@ -306,131 +181,19 @@
 {/each}
 
 {#each rows as row, rowIndex (rowIndex)}
-  <div class="row" data-testid="component-row">
-    {#each row.components as component, componentIndex (componentIndex)}
-      {@const button = buttonOf(component)}
-      {@const select = selectOf(component)}
-      {@const entity = entityOf(component)}
-      {#if button !== null}
-        {#if button.style === "link" && button.url}
-          {@const buttonUrl = button.url}
-          {@const cover = inviteCover(buttonUrl, button.label ?? "", $streamer.hideInvites)}
-          <a
-            class="button link"
-            href={cover.href ?? buttonUrl}
-            data-rcord-sensitive={cover.mark}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="component-link"
-            onauxclick={cover.follow}
-            onclick={cover.follow ?? ((event) => guardMaskedLink(event, buttonUrl, button.label ?? buttonUrl))}
-          >
-            {#if button.emoji}<span aria-hidden="true">{button.emoji}</span>{/if}{button.label ?? ""}
-            <span class="external" aria-hidden="true"><Icon name="external" size={14} /></span>
-            <span class="sr-only">(ouvre un site externe)</span>
-          </a>
-        {:else}
-          <button
-            type="button"
-            class={`button ${button.style}`}
-            disabled={reserved || button.disabled === true || busy.has(button.custom_id ?? "")}
-            aria-busy={busy.has(button.custom_id ?? "")}
-            data-testid={`component-button-${button.custom_id ?? ""}`}
-            onclick={() => void trigger(button.custom_id ?? "")}
-          >
-            {#if button.emoji}<span aria-hidden="true">{button.emoji}</span>{/if}{button.label ?? ""}
-          </button>
-        {/if}
-      {:else if select !== null}
-        {#if (select.max_values ?? 1) <= 1}
-          <div class="select">
-            <RcordSelect
-              value={selectDefaults(select)[0] ?? ""}
-              options={select.options.map((option) => ({
-                value: option.value,
-                label: option.label,
-                hint: option.description,
-                emoji: option.emoji,
-              }))}
-              placeholder={select.placeholder ?? "Choisir…"}
-              label={select.placeholder ?? "Menu de l'application"}
-              testid={`component-select-${select.custom_id}`}
-              disabled={reserved || select.disabled === true || busy.has(select.custom_id)}
-              compact
-              onchange={(value: string) => void trigger(select.custom_id, [value])}
-            />
-          </div>
-        {:else}
-          <fieldset class="multi" disabled={reserved || select.disabled === true || busy.has(select.custom_id)}>
-            <legend>{select.placeholder ?? "Choisir"}</legend>
-            {#each select.options as option (option.value)}
-              <label class="choice">
-                <input
-                  type="checkbox"
-                  checked={picked(select).includes(option.value)}
-                  onchange={(event) => toggleChoice(select, option.value, event.currentTarget.checked)}
-                />
-                {#if option.emoji}<span class="choice-emoji" aria-hidden="true">{option.emoji}</span>{/if}
-                <span class="choice-text">
-                  <span>{option.label}</span>
-                  {#if option.description}<span class="choice-hint">{option.description}</span>{/if}
-                </span>
-              </label>
-            {/each}
-            <button
-              type="button"
-              class="button primary"
-              disabled={picked(select).length < (select.min_values ?? 1)}
-              onclick={() => void trigger(select.custom_id, picked(select))}
-            >
-              Valider
-            </button>
-          </fieldset>
-        {/if}
-      {:else if entity !== null}
-        {#if (entity.max_values ?? 1) <= 1}
-          <div class="select">
-            <RcordSelect
-              value={selectDefaults(entity)[0] ?? ""}
-              options={entityChoices(entity)}
-              placeholder={entityPlaceholder(entity)}
-              label={entityPlaceholder(entity)}
-              testid={`component-select-${entity.custom_id}`}
-              disabled={reserved || entity.disabled === true || busy.has(entity.custom_id)}
-              compact
-              onchange={(value: string) => void trigger(entity.custom_id, [value])}
-            />
-          </div>
-        {:else}
-          <fieldset class="multi entities" disabled={reserved || entity.disabled === true || busy.has(entity.custom_id)}>
-            <legend>{entityPlaceholder(entity)}</legend>
-            {#each entityChoices(entity) as option (option.value)}
-              <label class="choice">
-                <input
-                  type="checkbox"
-                  checked={picked(entity).includes(option.value)}
-                  onchange={(event) => toggleEntity(entity, option.value, event.currentTarget.checked)}
-                />
-                <span class="choice-text">
-                  <span>{option.label}</span>
-                  {#if option.hint}<span class="choice-hint">{option.hint}</span>{/if}
-                </span>
-              </label>
-            {/each}
-            <button
-              type="button"
-              class="button primary"
-              disabled={picked(entity).length < (entity.min_values ?? 1)}
-              onclick={() => void trigger(entity.custom_id, picked(entity))}
-            >
-              Valider
-            </button>
-          </fieldset>
-        {/if}
-      {/if}
-    {/each}
-  </div>
+  <AppRow {message} components={row.components} {label} onnotice={(next) => (notice = next)} />
 {/each}
+
+{#if layout.length > 0}
+  {#await import("./ComponentsV2.svelte")}
+    <div aria-hidden="true" style:height={`${layoutRoom(layout)}px`}></div>
+  {:then loaded}
+    <loaded.default {message} {layout} {adult} {label} {savedFiles} {onsave} {onrefresh} onnotice={(next: string | null) => (notice = next)} />
+  {:catch}
+    <div class="plain" data-testid="layout-text"><EmbedMarkdown text={message.content} context={textContext($app, [message.content])} /></div>
+    <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Mise en page indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+  {/await}
+{/if}
 
 {#if reservedNote}
   <p class="ephemeral" data-testid="components-reserved">Seule la personne qui a lancé la commande peut utiliser ces boutons.</p>
@@ -594,10 +357,6 @@
       animation: none;
     }
   }
-  .entities {
-    max-height: 220px;
-    overflow-y: auto;
-  }
   .thumbnail {
     flex: none;
     width: 80px;
@@ -605,92 +364,9 @@
     border-radius: 6px;
     object-fit: cover;
   }
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin: 6px 0;
-  }
-  .button {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 32px;
-    padding: 4px 14px;
-    border: 0;
-    border-radius: 6px;
-    background-color: var(--bg-selected);
-    color: var(--text-strong);
-    font-size: 0.875rem;
-    font-weight: 600;
-    text-decoration: none;
-    cursor: pointer;
-  }
-  .button:hover:not(:disabled) {
-    filter: brightness(1.08);
-  }
-  .button:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-  }
-  .button.primary {
-    background-color: var(--rcord-accent, var(--accent));
-    color: var(--text-on-accent);
-  }
-  .button.success {
-    background-color: var(--success);
-    color: var(--text-on-accent);
-  }
-  .button.danger {
-    background-color: var(--danger);
-    color: var(--text-on-accent);
-  }
-  .button.link {
-    border: 1px solid var(--border-muted);
-    background-color: transparent;
-  }
-  .external {
-    display: inline-flex;
-    color: var(--text-muted);
-  }
-  .choice {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-  .choice-emoji {
-    flex: none;
-  }
-  .choice-text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-  .choice-hint {
-    color: var(--text-muted);
-    font-size: 0.75rem;
-  }
-  .select {
-    flex: 1 1 100%;
-    width: 100%;
-    max-width: 25rem;
-    min-width: 0;
-  }
-  .multi {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin: 0;
-    padding: 6px 10px;
-    border: 1px solid var(--border-muted);
-    border-radius: 8px;
-  }
-  .multi legend {
-    padding: 0 4px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
+  .plain {
+    margin: 2px 0;
+    overflow-wrap: anywhere;
   }
   .notice {
     margin: 4px 0;

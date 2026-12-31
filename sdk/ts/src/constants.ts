@@ -12,6 +12,10 @@ export const Intents = {
 
 export const DEFAULT_INTENTS = Intents.GUILDS | Intents.GUILD_MESSAGES;
 
+export const MessageFlags = {
+  IS_COMPONENTS_V2: 1 << 15,
+} as const;
+
 export const Opcode = {
   DISPATCH: 0,
   HEARTBEAT: 1,

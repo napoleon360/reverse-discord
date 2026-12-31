@@ -20,6 +20,7 @@ use rcord_proto::embed::{
     MAX_EMBEDS_PER_MESSAGE,
 };
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, UserId};
+use rcord_proto::layout::is_laid_out;
 use rcord_proto::rest::Message;
 use rcord_proto::social::DmMessage;
 use rcord_proto::voice::{constant_time_eq, hmac_sha256};
@@ -82,7 +83,7 @@ impl Embeddable for Message {
     }
 
     fn hides_embeds(&self) -> bool {
-        self.embeds_suppressed
+        self.embeds_suppressed || is_laid_out(self.flags)
     }
 
     fn show(&mut self, embeds: Vec<Embed>) {
@@ -96,7 +97,7 @@ impl Embeddable for DmMessage {
     }
 
     fn hides_embeds(&self) -> bool {
-        self.embeds_suppressed
+        self.embeds_suppressed || is_laid_out(self.flags)
     }
 
     fn show(&mut self, embeds: Vec<Embed>) {

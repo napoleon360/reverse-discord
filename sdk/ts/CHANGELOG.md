@@ -1,5 +1,20 @@
 # Journal des versions de rcord-bot (TypeScript)
 
+## 0.5.0 — 31 décembre 2026 (jalon J67a)
+
+Composants v2 : un message de robot entièrement mis en page. Même API conceptuelle que le SDK Python 0.5.0, aux conventions de nommage près. Toujours aucune dépendance d’exécution. La version change dans le dépôt ; le paquet n’est pas publié sur npm.
+
+### Ajouts
+
+- `ContainerBuilder`, `SectionBuilder`, `TextDisplayBuilder`, `MediaGalleryBuilder`, `FileBuilder`, `SeparatorBuilder` et `layout(...)`. Dès qu’un de ces composants est présent, le SDK pose `flags: 32768` (`MessageFlags.IS_COMPONENTS_V2`). Limites vérifiées avant l’envoi, les mêmes que le serveur : 40 composants imbriqués compris, 3 niveaux, 4 000 caractères de texte cumulés, 1 à 3 textes par section, 1 à 10 médias par galerie, description de 1 024 caractères, `custom_id` uniques dans tout le message, 64 Kio de JSON.
+- Médias : `attachment://nom` d’un fichier envoyé avec le message, ou une adresse `/api/v1/…` déjà rendue par le serveur. Une adresse `https://` extérieure est refusée : joignez l’image, l’adresse IP des personnes qui lisent ne part ainsi vers aucun autre site.
+- Lecture : `message.flags` et `message.app.layout` (l’arbre). `message.content` porte le texte lisible du message, celui des recherches, des notifications et des anciens clients ; `message.app.components` garde les rangées de la première version.
+- Modification : le drapeau reste. Un message mis en page se modifie avec `components` seulement ; `attachments: []` retire les fichiers, et retirer un fichier encore cité est refusé.
+- Webhooks : `flags` et `components` dans `executeWebhook`, avec des boutons de lien seulement.
+- `ErrorCodes.LAYOUT_INVALID` (`40200`), `LAYOUT_MEDIA_REFUSED` (`40201`) et `LAYOUT_LOCKED` (`40202`).
+
+Rien à changer dans un robot 0.4 : `ActionRowBuilder`, les embeds et `content` gardent leur forme et leurs limites.
+
 ## 0.4.0 — 31 décembre 2026 (jalon J66b)
 
 Applications installables par une personne et aide OAuth 2.0. Même API conceptuelle que le SDK Python 0.4.0, aux conventions de nommage près. Toujours aucune dépendance d’exécution. La version change dans le dépôt ; le paquet n’est pas publié sur npm.

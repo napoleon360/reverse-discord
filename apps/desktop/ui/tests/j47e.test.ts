@@ -119,8 +119,8 @@ test("global custom keybinds need Ctrl, Alt or Win except on function and keypad
 });
 
 test("embed links go through the masked-link guard", () => {
-  const parts = source("../src/components/AppMessageParts.svelte");
-  for (const testid of ["embed-author-link", "embed-title-link", "component-link"]) {
+  for (const [screen, testid] of [["AppMessageParts", "embed-author-link"], ["AppMessageParts", "embed-title-link"], ["AppRow", "component-link"]]) {
+    const parts = source(`../src/components/${screen}.svelte`);
     const at = parts.indexOf(`data-testid="${testid}"`);
     assert.ok(at > 0, testid);
     assert.ok(parts.slice(at, at + 400).includes("guardMaskedLink(event"), `${testid} is guarded`);

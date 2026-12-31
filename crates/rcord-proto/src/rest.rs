@@ -418,8 +418,14 @@ pub struct CreateMessageRequest {
     pub ttl_secs: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub embeds: Vec<crate::interaction::RichEmbed>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub components: Vec<crate::interaction::ActionRow>,
+    #[serde(default, skip_serializing_if = "crate::layout::Components::is_empty")]
+    pub components: crate::layout::Components,
+    #[serde(
+        default,
+        deserialize_with = "crate::layout::any_flags",
+        skip_serializing_if = "crate::layout::no_flags"
+    )]
+    pub flags: u32,
     #[serde(skip)]
     pub interaction: Option<crate::interaction::MessageInteraction>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -438,7 +444,9 @@ pub struct CreateMessageRequest {
 
 impl CreateMessageRequest {
     pub fn carries_app_parts(&self) -> bool {
-        !self.embeds.is_empty() || !self.components.is_empty()
+        !self.embeds.is_empty()
+            || !self.components.is_empty()
+            || crate::layout::is_laid_out(self.flags)
     }
 }
 
@@ -476,7 +484,9 @@ pub struct EditMessageRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub embeds: Option<Vec<crate::interaction::RichEmbed>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub components: Option<Vec<crate::interaction::ActionRow>>,
+    pub components: Option<crate::layout::Components>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flags: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<crate::interaction::AttachmentRef>>,
     #[serde(skip)]
@@ -489,13 +499,19 @@ impl EditMessageRequest {
             && self.suppress_embeds.is_none()
             && self.embeds.is_none()
             && self.components.is_none()
+            && !self.asks_layout()
             && self.attachments.is_none()
             && self.files.is_empty()
+    }
+
+    pub fn asks_layout(&self) -> bool {
+        self.flags.is_some_and(crate::layout::is_laid_out)
     }
 
     pub fn touches_app_parts(&self) -> bool {
         self.embeds.is_some()
             || self.components.is_some()
+            || self.asks_layout()
             || self.attachments.is_some()
             || !self.files.is_empty()
     }
@@ -550,9 +566,18 @@ pub struct Message {
     pub crossposted: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub spoiler: bool,
+    #[serde(default, skip_serializing_if = "crate::layout::no_flags")]
+    pub flags: u32,
 }
 
 impl Message {
+    pub fn dress(&mut self, app: Option<crate::interaction::AppMessage>) {
+        self.flags = app
+            .as_ref()
+            .map_or(0, crate::interaction::AppMessage::flags);
+        self.app = app.map(Box::new);
+    }
+
     pub fn plain(
         id: MessageId,
         channel_id: ChannelId,
@@ -586,6 +611,7 @@ impl Message {
             forwarded: None,
             crossposted: false,
             spoiler: false,
+            flags: 0,
         }
     }
 }

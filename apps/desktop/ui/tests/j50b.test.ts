@@ -5,13 +5,13 @@ import { MIGRATION_04_STEPS, MIGRATION_STEPS, REST_ROUTES, SDK_EXAMPLES, SDK_FEA
 test("every SDK 0.3 function has a short example in TypeScript and in Python", () => {
   assert.deepEqual(
     SDK_EXAMPLES.map((example) => example.id),
-    ["context-menu", "defer", "expired", "files", "reply-files", "dm", "permissions", "timeout", "audit-log", "voice-guilds", "bulk-delete", "voice-channels", "errors", "helpers", "personal-app", "sign-in"],
+    ["context-menu", "defer", "expired", "files", "reply-files", "dm", "permissions", "timeout", "audit-log", "voice-guilds", "bulk-delete", "voice-channels", "errors", "helpers", "personal-app", "sign-in", "layout"],
   );
   for (const example of SDK_EXAMPLES) {
     assert.ok(example.title !== "" && example.hint !== "", example.id);
     assert.ok(example.ts.trim() !== "" && example.python.trim() !== "", example.id);
     for (const code of [example.ts, example.python]) {
-      assert.doesNotMatch(code, /\\$\{|undefined|\/\/|^\s*#/m, example.id);
+      assert.doesNotMatch(code, /\\$\{|undefined|(?<!attachment:)\/\/|^\s*#/m, example.id);
       assert.ok(code.split("\n").length <= 12, `${example.id} stays short`);
     }
     assert.equal(sdkExample(example.id, "ts"), example.ts);

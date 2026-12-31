@@ -6,6 +6,7 @@ use super::users::map_user;
 use super::{attachments, begin_immediate, bookmarks, id_list, polls, read_states, reminders};
 use rcord_proto::e2ee::EncryptedPayload;
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
+use rcord_proto::layout;
 use rcord_proto::rest::{HistoryWindow, User};
 use rcord_proto::social::{DmChannel, DmMessage};
 use rcord_proto::summaries::GroupEvent;
@@ -812,6 +813,7 @@ pub async fn post_message(
     }
     if let Some(app) = app {
         super::dm_apps::save(&mut *tx, message.id, app).await?;
+        veil_cited(&mut tx, message.id, app).await?;
     }
     read_states::advance_dm_author(&mut tx, message.dm_id, message.author_id, message.id).await?;
     read_states::bump_dm_unread(
@@ -936,6 +938,15 @@ pub async fn edit_message(pool: &SqlitePool, message: &DmMessage) -> sqlx::Resul
     tx.commit().await
 }
 
+async fn veil_cited(
+    tx: &mut Transaction<'static, Sqlite>,
+    message_id: MessageId,
+    app: &rcord_proto::interaction::AppMessage,
+) -> sqlx::Result<()> {
+    let hidden = layout::cited_files(&app.layout, true);
+    attachments::veil_named(tx, "dm_message_id", message_id, &hidden).await
+}
+
 pub async fn rewrite_rich_message(
     pool: &SqlitePool,
     message: &DmMessage,
@@ -943,6 +954,10 @@ pub async fn rewrite_rich_message(
     added: &[AttachmentId],
 ) -> sqlx::Result<bool> {
     let mut tx = begin_immediate(pool).await?;
+    if app.layout.is_empty() && super::dm_apps::is_laid_out(&mut tx, message.id).await? {
+        tx.rollback().await?;
+        return Ok(false);
+    }
     sqlx::query(
         "UPDATE dm_messages SET content = ?, edited = ?, mention_everyone = ? WHERE id = ? AND deleted = 0",
     )
@@ -957,10 +972,12 @@ pub async fn rewrite_rich_message(
     let linked =
         attachments::link_to_dm_message(&mut tx, added, message.author_id, message.id, false)
             .await?;
-    if !linked {
+    let cited = layout::cited_files(&app.layout, false);
+    if !linked || !attachments::holds_all(&mut tx, "dm_message_id", message.id, &cited).await? {
         tx.rollback().await?;
         return Ok(false);
     }
+    veil_cited(&mut tx, message.id, app).await?;
     tx.commit().await?;
     Ok(true)
 }

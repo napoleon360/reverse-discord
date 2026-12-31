@@ -1,6 +1,6 @@
 use super::id_list;
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, UserId};
-use sqlx::{Sqlite, SqlitePool, Transaction};
+use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
 use std::collections::HashMap;
 
 const COLUMNS: &str = "id, message_id, dm_message_id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform, spoiler | (encrypted << 1) | (animated << 2)
@@ -383,6 +383,13 @@ pub(crate) async fn link_to_message(
     link(tx, "message_id", ids, uploader_id, message_id, false).await
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct FileRevision<'a> {
+    pub kept: Option<&'a [AttachmentId]>,
+    pub added: &'a [AttachmentId],
+    pub max: usize,
+}
+
 pub async fn revise_files(
     pool: &SqlitePool,
     message_id: MessageId,
@@ -391,7 +398,23 @@ pub async fn revise_files(
     added: &[AttachmentId],
     max: usize,
 ) -> sqlx::Result<Option<Vec<String>>> {
+    let revision = FileRevision { kept, added, max };
     let mut tx = super::begin_immediate(pool).await?;
+    let removed = revise_within(&mut tx, message_id, uploader_id, revision).await?;
+    if removed.is_some() {
+        tx.commit().await?;
+    } else {
+        tx.rollback().await?;
+    }
+    Ok(removed)
+}
+
+pub(crate) async fn revise_within(
+    tx: &mut Transaction<'static, Sqlite>,
+    message_id: MessageId,
+    uploader_id: UserId,
+    FileRevision { kept, added, max }: FileRevision<'_>,
+) -> sqlx::Result<Option<Vec<String>>> {
     let removed = match kept {
         Some(kept) => {
             let rows = sqlx::query_as::<_, (String, Option<String>)>(
@@ -401,27 +424,65 @@ pub async fn revise_files(
             )
             .bind(message_id.as_u64() as i64)
             .bind(id_list(kept))
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut **tx)
             .await?;
             flatten_names(rows)
         }
         None => Vec::new(),
     };
-    if !link(&mut tx, "message_id", added, uploader_id, message_id, false).await? {
-        tx.rollback().await?;
+    if !link(tx, "message_id", added, uploader_id, message_id, false).await? {
         return Ok(None);
     }
-    follow_message_spoiler(&mut tx, message_id).await?;
+    follow_message_spoiler(tx, message_id).await?;
     let held: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM attachments WHERE message_id = ?")
         .bind(message_id.as_u64() as i64)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?;
-    if usize::try_from(held).unwrap_or(usize::MAX) > max {
-        tx.rollback().await?;
-        return Ok(None);
+    Ok((usize::try_from(held).unwrap_or(usize::MAX) <= max).then_some(removed))
+}
+
+pub(crate) async fn veil_named(
+    connection: &mut SqliteConnection,
+    column: &str,
+    message_id: MessageId,
+    names: &[String],
+) -> sqlx::Result<()> {
+    if names.is_empty() {
+        return Ok(());
     }
-    tx.commit().await?;
-    Ok(Some(removed))
+    sqlx::query(&format!(
+        "UPDATE attachments SET spoiler = 1
+         WHERE {column} = ? AND filename IN (SELECT value FROM json_each(?))"
+    ))
+    .bind(message_id.as_u64() as i64)
+    .bind(name_list(names))
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn holds_all(
+    connection: &mut SqliteConnection,
+    column: &str,
+    message_id: MessageId,
+    names: &[String],
+) -> sqlx::Result<bool> {
+    if names.is_empty() {
+        return Ok(true);
+    }
+    let held: i64 = sqlx::query_scalar(&format!(
+        "SELECT COUNT(DISTINCT filename) FROM attachments
+         WHERE {column} = ? AND filename IN (SELECT value FROM json_each(?))"
+    ))
+    .bind(message_id.as_u64() as i64)
+    .bind(name_list(names))
+    .fetch_one(connection)
+    .await?;
+    Ok(usize::try_from(held).is_ok_and(|held| held == names.len()))
+}
+
+fn name_list(names: &[String]) -> String {
+    serde_json::Value::from(names.to_vec()).to_string()
 }
 
 pub(crate) async fn link_to_dm_message(

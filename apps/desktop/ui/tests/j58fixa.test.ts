@@ -618,12 +618,13 @@ test("a secret conversation loads the code block view when it opens, never becau
   const branch = rich.slice(sealed, open);
   assert.match(branch, /\{@const View = \$codeBlockView\}/, "a secret code block only uses a view already loaded");
   assert.doesNotMatch(branch, /import\(/, "a secret code block never starts a download");
+  const reactions = component("../src/components/MessageReactions.svelte");
+  assert.deepEqual([...reactions.matchAll(/import\("(\.[^"]+)"\)/g)].map((found) => found[1]), ["../lib/superColor"], "the reactions only bring their colours");
   const lazy = [...rich.matchAll(/import\("(\.[^"]+)"\)/g)].map((found) => found[1]).sort();
   assert.deepEqual(
     lazy,
     [
       "../lib/linkNav",
-      "../lib/superColor",
       "./ActivityInviteCard.svelte",
       "./CodeBlock.svelte",
       "./EmbedList.svelte",
@@ -631,6 +632,7 @@ test("a secret conversation loads the code block view when it opens, never becau
       "./InviteCard.svelte",
       "./MessageAttachments.svelte",
       "./MessageEditor.svelte",
+      "./MessageReactions.svelte",
       "./MessageToolbar.svelte",
       "./PollView.svelte",
       "./activities/GameResultCard.svelte",

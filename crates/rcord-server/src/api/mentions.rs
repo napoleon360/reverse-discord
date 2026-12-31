@@ -4,6 +4,7 @@ use crate::gateway::presence;
 use crate::state::AppState;
 use rcord_db::repos::{mentions, roles};
 use rcord_proto::ids::{RoleId, UserId};
+use rcord_proto::layout::TEXT_BREAK;
 use rcord_proto::rest::{Channel, Role, User};
 use rcord_proto::social::DmChannel;
 use rcord_proto::Permissions;
@@ -88,11 +89,28 @@ impl Mentions {
     }
 }
 
+fn spots_in(content: &str) -> Vec<Spot> {
+    let mut start = 0;
+    let mut found = Vec::new();
+    for block in content.split(TEXT_BREAK) {
+        found.extend(
+            mention_scan::live_spots(block)
+                .into_iter()
+                .map(|spot| Spot {
+                    bytes: spot.bytes.start + start..spot.bytes.end + start,
+                    ..spot
+                }),
+        );
+        start += block.len() + TEXT_BREAK.len_utf8();
+    }
+    found
+}
+
 fn written(content: &str) -> usize {
     let mut people: Vec<UserId> = Vec::new();
     let mut roles: Vec<RoleId> = Vec::new();
     let mut everyone = false;
-    for spot in mention_scan::live_spots(content) {
+    for spot in spots_in(content) {
         let text = &content[spot.bytes];
         match spot.kind {
             SpotKind::User => {
@@ -243,11 +261,9 @@ fn push_unique<T: PartialEq + Copy>(list: &mut Vec<T>, value: T) {
 }
 
 fn opening_ats(content: &str) -> impl Iterator<Item = Spot> + '_ {
-    mention_scan::live_spots(content)
-        .into_iter()
-        .filter(|spot| {
-            spot.kind != SpotKind::At || !mention_scan::previous_is_word(content, spot.bytes.start)
-        })
+    spots_in(content).into_iter().filter(|spot| {
+        spot.kind != SpotKind::At || !mention_scan::previous_is_word(content, spot.bytes.start)
+    })
 }
 
 pub(super) fn candidates(content: &str) -> Candidates {
@@ -313,7 +329,7 @@ pub(super) fn resolve(content: &str, directory: &Directory) -> Resolved {
         },
         ..Resolved::default()
     };
-    for spot in mention_scan::live_spots(&resolved.content) {
+    for spot in spots_in(&resolved.content) {
         let text = &resolved.content[spot.bytes];
         match spot.kind {
             SpotKind::User => {

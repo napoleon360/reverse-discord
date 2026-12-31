@@ -1,4 +1,5 @@
-import { ActionRowBuilder, EmbedBuilder, ModalBuilder, embeds, rows } from "./builders.ts";
+import { ActionRowBuilder, EmbedBuilder, ModalBuilder, components, embeds } from "./builders.ts";
+import type { LayoutPart } from "./builders.ts";
 import { RateLimits } from "./constants.ts";
 import type { IntegrationType, InteractionContext } from "./constants.ts";
 import { BuilderError, InteractionExpiredError, NotFoundError, ephemeralFilesRefusal } from "./errors.ts";
@@ -6,7 +7,6 @@ import { attachmentRefs, prepareFiles } from "./files.ts";
 import type { FileInput, PreparedFile } from "./files.ts";
 import type { RestClient } from "./rest.ts";
 import type {
-  ActionRow,
   Attachment,
   AttachmentRef,
   CommandChoice,
@@ -14,6 +14,7 @@ import type {
   InteractionKind,
   InteractionMessage,
   InteractionPayload,
+  LayoutComponent,
   Message,
   ModalSpec,
   ResolvedData,
@@ -27,20 +28,32 @@ import type {
 export interface MessageInput {
   content?: string;
   embeds?: Array<RichEmbed | EmbedBuilder>;
-  components?: Array<ActionRow | ActionRowBuilder>;
+  components?: Array<LayoutPart | ActionRowBuilder>;
+  flags?: number;
   files?: FileInput[];
   attachments?: Array<Snowflake | Attachment>;
 }
 
-export function messageBody(input: string | MessageInput): { content: string; embeds: RichEmbed[]; components: ActionRow[] } {
+export interface MessageBody {
+  content: string;
+  embeds: RichEmbed[];
+  components: LayoutComponent[];
+  flags?: number;
+}
+
+export function messageBody(input: string | MessageInput): MessageBody {
   if (typeof input === "string") {
     return { content: input, embeds: [], components: [] };
   }
-  return {
+  const body = {
     content: input.content ?? "",
     embeds: embeds(...(input.embeds ?? [])),
-    components: rows(...(input.components ?? [])),
+    ...components(input.components ?? [], input.flags),
   };
+  if (body.flags !== undefined && (body.content !== "" || body.embeds.length > 0)) {
+    throw new BuilderError("content and embeds stay empty with IS_COMPONENTS_V2: write the text in a TextDisplayBuilder");
+  }
+  return body;
 }
 
 export interface MessageParts {

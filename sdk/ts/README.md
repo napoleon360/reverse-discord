@@ -1,6 +1,6 @@
 # rcord-bot (TypeScript)
 
-SDK officiel pour écrire un robot rcord en TypeScript ou JavaScript, typé strictement et **sans aucune dépendance d'exécution** : `fetch` et `WebSocket` natifs. Il couvre toute l'API des robots (J31, J32, J45, J50a) : REST complet avec erreurs typées, gateway robuste, commandes slash et sous-commandes, menus contextuels `USER` et `MESSAGE`, boutons, menus, modales, réponses différées (automatiques si besoin) et suivis, fichiers et `attachment://`, messages privés, surcharges de salon, exclusions et journal d'audit paginé, cache local borné, routeur d'interactions et cogs, voix sur plusieurs serveurs (paquets Opus de 20 ms, fichiers Ogg Opus, pont ffmpeg facultatif). Version 0.4.0 : nouveautés et migration depuis la 0.3 dans [CHANGELOG.md](CHANGELOG.md).
+SDK officiel pour écrire un robot rcord en TypeScript ou JavaScript, typé strictement et **sans aucune dépendance d'exécution** : `fetch` et `WebSocket` natifs. Il couvre toute l'API des robots (J31, J32, J45, J50a) : REST complet avec erreurs typées, gateway robuste, commandes slash et sous-commandes, menus contextuels `USER` et `MESSAGE`, boutons, menus, modales, réponses différées (automatiques si besoin) et suivis, fichiers et `attachment://`, messages privés, surcharges de salon, exclusions et journal d'audit paginé, cache local borné, routeur d'interactions et cogs, voix sur plusieurs serveurs (paquets Opus de 20 ms, fichiers Ogg Opus, pont ffmpeg facultatif). Version 0.5.0 : nouveautés et passage depuis les versions précédentes dans [CHANGELOG.md](CHANGELOG.md).
 
 ## Environnement
 
@@ -48,6 +48,8 @@ RCORD_URL="https://pi.local" RCORD_BOT_TOKEN="votre-jeton" node examples/communi
 ## Builders
 
 `EmbedBuilder`, `ButtonBuilder`, `SelectMenuBuilder`, `EntitySelectBuilder`, `ActionRowBuilder`, `ModalBuilder`, `TextInputBuilder`, `SlashCommandBuilder` (avec `addSubcommand`, `addSubcommandGroup`, `addStringOption`, `addIntegerOption`, `addNumberOption`, `addBooleanOption`, `addUserOption`, `addChannelOption`, `addRoleOption`, `addMentionableOption`). Chaque setter valide localement les règles du serveur et lève `BuilderError` (une `RangeError`) avant tout envoi : longueurs (titre 256, description 4 096, 25 champs de 256 et 1 024, 6 000 caractères et 10 embeds par message), liens `https://` ou médias `/api/v1/…`, 5 rangées de 5 boutons ou un menu seul, `custom_id` uniques, menus de 1 à 25 options aux valeurs distinctes, modales de 1 à 5 champs, noms de commande `a-z0-9_-`, options obligatoires d'abord, choix du bon type, `choices` exclusif de `autocomplete`, sous-commandes sans options ordinaires mêlées, 16 384 octets d'options. `commandProblem(spec)` et `validateCommands(specs)` rendent le même diagnostic que le serveur.
+
+Composants v2 (0.5) : `ContainerBuilder`, `SectionBuilder`, `TextDisplayBuilder`, `MediaGalleryBuilder`, `FileBuilder`, `SeparatorBuilder` mettent en page un message entier (`IS_COMPONENTS_V2`). `content` et les embeds restent alors vides ; les images et les fichiers accompagnent le message et se citent par `attachment://nom`. 40 composants, 3 niveaux et 4 000 caractères au plus. Exemple exécuté par les tests : « Composants v2 » dans la documentation du portail des développeurs.
 
 ## Routeur et cogs
 

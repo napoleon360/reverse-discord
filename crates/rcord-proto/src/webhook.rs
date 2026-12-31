@@ -45,6 +45,18 @@ pub struct ExecuteWebhookRequest {
     pub avatar_url: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub embeds: Vec<RichEmbed>,
+    #[serde(
+        default,
+        deserialize_with = "crate::layout::any_components",
+        skip_serializing_if = "crate::layout::Components::is_empty"
+    )]
+    pub components: crate::layout::Components,
+    #[serde(
+        default,
+        deserialize_with = "crate::layout::any_flags",
+        skip_serializing_if = "crate::layout::no_flags"
+    )]
+    pub flags: u32,
 }
 
 pub fn execute_path(id: WebhookId, token: &str) -> String {

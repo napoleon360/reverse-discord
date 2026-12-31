@@ -323,6 +323,7 @@ pub async fn commit(
                     id: attachment.id,
                     filename: attachment.filename,
                     image,
+                    video: super::messages::is_video(attachment.content_type.as_deref()),
                 });
             }
             Err(error) => {

@@ -475,6 +475,12 @@ pub struct AppMessage {
     pub embeds: Vec<RichEmbed>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<ActionRow>,
+    #[serde(
+        default,
+        deserialize_with = "crate::layout::known_components",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub layout: Vec<crate::layout::LayoutComponent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interaction: Option<MessageInteraction>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -482,6 +488,20 @@ pub struct AppMessage {
 }
 
 impl AppMessage {
+    pub fn flags(&self) -> u32 {
+        if self.layout.is_empty() {
+            0
+        } else {
+            crate::layout::IS_COMPONENTS_V2
+        }
+    }
+
+    pub fn control(&self, custom_id: &str) -> Option<Component> {
+        find_component(&self.components, custom_id)
+            .cloned()
+            .or_else(|| crate::layout::control(&self.layout, custom_id))
+    }
+
     pub fn launched_by(&self) -> Option<UserId> {
         self.interaction
             .as_ref()
@@ -691,6 +711,7 @@ pub struct MessageFile {
     pub id: AttachmentId,
     pub filename: String,
     pub image: bool,
+    pub video: bool,
 }
 
 pub fn attachment_name(url: &str) -> Option<&str> {
@@ -718,15 +739,31 @@ pub struct InteractionMessage {
     #[serde(default)]
     pub embeds: Vec<RichEmbed>,
     #[serde(default)]
-    pub components: Vec<ActionRow>,
+    pub components: crate::layout::Components,
+    #[serde(
+        default,
+        deserialize_with = "crate::layout::any_flags",
+        skip_serializing_if = "crate::layout::no_flags"
+    )]
+    pub flags: u32,
     #[serde(default, skip_serializing_if = "is_false")]
     pub ephemeral: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub attachments: Vec<AttachmentRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<AttachmentRef>>,
     #[serde(skip)]
     pub files: Vec<MessageFile>,
     #[serde(skip)]
     pub kept: Vec<AttachmentId>,
+}
+
+impl InteractionMessage {
+    pub fn listed(&self) -> &[AttachmentRef] {
+        self.attachments.as_deref().unwrap_or_default()
+    }
+
+    pub fn carries_files(&self) -> bool {
+        !self.files.is_empty() || !self.listed().is_empty()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -766,7 +803,7 @@ fn filled(text: &str, max: usize) -> bool {
     !text.trim().is_empty() && within(text, max)
 }
 
-fn optional(text: &Option<String>, max: usize) -> bool {
+pub(crate) fn optional(text: &Option<String>, max: usize) -> bool {
     text.as_deref().is_none_or(|text| filled(text, max))
 }
 
@@ -909,46 +946,48 @@ fn entity_select_problem(select: &EntitySelect, channels: bool) -> Option<&'stat
     (!defaults).then_some("default_values holds at most max_values distinct identifiers")
 }
 
+pub(crate) fn row_problem(row: &ActionRow, seen: &mut Vec<String>) -> Option<String> {
+    if row.components.is_empty() || row.components.len() > MAX_ROW_COMPONENTS {
+        return Some(format!("a row holds 1 to {MAX_ROW_COMPONENTS} components"));
+    }
+    let menus = row
+        .components
+        .iter()
+        .filter(|component| component.is_menu())
+        .count();
+    if menus > 0 && row.components.len() > 1 {
+        return Some("a select menu fills its row alone".into());
+    }
+    for component in &row.components {
+        let problem = match component {
+            Component::Button(button) => button_problem(button),
+            Component::Select(select) => select_problem(select),
+            Component::UserSelect(select)
+            | Component::RoleSelect(select)
+            | Component::MentionableSelect(select) => entity_select_problem(select, false),
+            Component::ChannelSelect(select) => entity_select_problem(select, true),
+        };
+        if let Some(problem) = problem {
+            return Some(problem.into());
+        }
+        if let Some(custom_id) = component.custom_id() {
+            if seen.iter().any(|earlier| earlier == custom_id) {
+                return Some(format!("custom_id {custom_id} appears twice"));
+            }
+            seen.push(custom_id.to_string());
+        }
+    }
+    None
+}
+
 pub fn components_problem(rows: &[ActionRow]) -> Option<String> {
     if rows.len() > MAX_ACTION_ROWS {
         return Some(format!(
             "a message holds at most {MAX_ACTION_ROWS} rows of components"
         ));
     }
-    let mut seen: Vec<&str> = Vec::new();
-    for row in rows {
-        if row.components.is_empty() || row.components.len() > MAX_ROW_COMPONENTS {
-            return Some(format!("a row holds 1 to {MAX_ROW_COMPONENTS} components"));
-        }
-        let menus = row
-            .components
-            .iter()
-            .filter(|component| component.is_menu())
-            .count();
-        if menus > 0 && row.components.len() > 1 {
-            return Some("a select menu fills its row alone".into());
-        }
-        for component in &row.components {
-            let problem = match component {
-                Component::Button(button) => button_problem(button),
-                Component::Select(select) => select_problem(select),
-                Component::UserSelect(select)
-                | Component::RoleSelect(select)
-                | Component::MentionableSelect(select) => entity_select_problem(select, false),
-                Component::ChannelSelect(select) => entity_select_problem(select, true),
-            };
-            if let Some(problem) = problem {
-                return Some(problem.into());
-            }
-            if let Some(custom_id) = component.custom_id() {
-                if seen.contains(&custom_id) {
-                    return Some(format!("custom_id {custom_id} appears twice"));
-                }
-                seen.push(custom_id);
-            }
-        }
-    }
-    None
+    let mut seen = Vec::new();
+    rows.iter().find_map(|row| row_problem(row, &mut seen))
 }
 
 pub fn select_values_problem(select: &SelectMenu, values: &[String]) -> Option<&'static str> {
