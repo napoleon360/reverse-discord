@@ -2762,6 +2762,28 @@ async fn resumed(state: &AppState, interaction_id: u64, token: &str) -> AppResul
     Ok(peeked)
 }
 
+async fn still_open(
+    state: &AppState,
+    id: InteractionId,
+    pending: &Pending,
+    files: &[rcord_proto::interaction::MessageFile],
+) -> AppResult<()> {
+    if !pending.personal {
+        return Ok(());
+    }
+    let standing = match state
+        .interactions
+        .answered(id, &pending.token, Instant::now())
+    {
+        Ok(_) => personal_apps::still_standing(state, id, pending).await,
+        Err(refusal) => Err(claim_error(refusal)),
+    };
+    if standing.is_err() {
+        super::bot_files::forget(state, pending.bot_user_id, files).await;
+    }
+    standing
+}
+
 pub async fn followup(
     State(state): State<AppState>,
     Path((interaction_id, token)): Path<(u64, String)>,
@@ -2774,6 +2796,7 @@ pub async fn followup(
     };
     let files = data.files.clone();
     let id = InteractionId::from_u64(interaction_id);
+    still_open(&state, id, &pending, &files).await?;
     if !state.interactions.reserve_followup(id) {
         super::bot_files::forget(&state, pending.bot_user_id, &files).await;
         return Err(AppError::Proto(ProtoError::new(
@@ -2823,6 +2846,7 @@ pub async fn edit_response(
     };
     let files = data.files.clone();
     let id = InteractionId::from_u64(interaction_id);
+    still_open(&state, id, &pending, &files).await?;
     match rewrite(&state, id, &pending, message_id, data).await {
         Ok(message) => Ok(Json(message).into_response()),
         Err(error) => {

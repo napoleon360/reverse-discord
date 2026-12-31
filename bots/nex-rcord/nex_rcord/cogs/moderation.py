@@ -15,6 +15,7 @@ from ..core.i18n import format_date
 from ..core.parsers import SLOWMODE_MAX, TIMEOUT_DEFAULT, fmt_dur, member_id, parse_dur, truncate
 from ..core.sanctions import Outcome
 from ..core.locks import ChannelLocker
+from ..core.pipeline import launcher_of
 from ..core.sanctions import PURGE_CHOICES, purge_seconds
 from ..core.store import Case
 from ..ui import (
@@ -456,7 +457,7 @@ class ClearSweep:
 
 
 def clear_matches(entry: Message, author: str | None, kind: str | None, needle: str) -> bool:
-    if author is not None and entry["author_id"] != author:
+    if author is not None and author not in (entry["author_id"], launcher_of(entry)):
         return False
     robot = bool(entry.get("author_bot"))
     content = entry.get("content", "")

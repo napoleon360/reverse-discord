@@ -1,6 +1,8 @@
 use super::j61a_tests::{opened, scratch, up_to};
 use super::user_apps::{self, Installation};
-use super::{applications, dms, export, ignores, message_apps, read_states, roles};
+use super::{
+    applications, dms, export, ignores, inbox, message_apps, messages, read_states, roles,
+};
 use crate::Db;
 use rcord_proto::application::{CommandSpec, CommandType, IntegrationType, InteractionContext};
 use rcord_proto::ids::{
@@ -49,7 +51,11 @@ const LAYOUT: &str = "
         (205, 100, 'personne', 'text', 5, NULL),
         (206, 100, 'dans-la-categorie', 'text', 6, 300),
         (207, 100, 'deja-reglee', 'text', 7, NULL),
-        (208, 100, 'robot-sans-reactions', 'text', 8, NULL);
+        (208, 100, 'robot-sans-reactions', 'text', 8, NULL),
+        (209, 100, 'vocal-ferme', 'voice', 9, NULL),
+        (210, 100, 'sans-reactions', 'text', 10, NULL),
+        (211, 100, 'dans-l-equipe', 'text', 11, 301),
+        (301, 100, 'equipe', 'category', 1, NULL);
     INSERT INTO channel_overwrites (channel_id, target_id, target_kind, allow_bits, deny_bits) VALUES
         (201, 3, 'member', 0, 1),
         (202, 110, 'role', 0, 2),
@@ -58,7 +64,25 @@ const LAYOUT: &str = "
         (205, 100, 'role', 0, 2),
         (300, 110, 'role', 0, 1),
         (207, 4, 'member', 0, 2), (207, 100, 'role', 32768, 8192),
-        (208, 3, 'member', 0, 8192);";
+        (208, 3, 'member', 0, 8192),
+        (209, 100, 'role', 0, 1),
+        (210, 100, 'role', 0, 8192), (210, 1, 'member', 0, 1),
+        (301, 100, 'role', 32768, 3), (301, 112, 'role', 3, 0);";
+
+const CLOSED: &str = "SELECT channel_id FROM channel_overwrites
+    WHERE target_id = 100 AND target_kind = 'role' AND deny_bits & 16777216 <> 0 ORDER BY channel_id";
+const OVERWRITES: &str = "SELECT channel_id, target_id, target_kind, allow_bits, deny_bits
+    FROM channel_overwrites ORDER BY channel_id, target_id";
+
+async fn remove_scratch(folder: &std::path::Path) {
+    for _ in 0..50 {
+        if std::fs::remove_dir_all(folder).is_ok() || !folder.exists() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("{} is still held", folder.display());
+}
 
 async fn run(pool: &SqlitePool, sql: &str) {
     sqlx::raw_sql(sql).execute(pool).await.expect(sql);
@@ -124,7 +148,7 @@ async fn the_migration_keeps_every_channel_a_team_closed_to_robots_closed_to_per
     let db = Db::connect(&format!("sqlite:{}", file.display()))
         .await
         .expect("migrated");
-    assert_eq!(crate::pool::latest_migration(), 87);
+    assert_eq!(crate::pool::latest_migration(), 88);
     let pool = &db.pool;
     let everyone = |guild: i64| {
         format!("SELECT permissions & {APPS} FROM roles WHERE id = {guild} AND guild_id = {guild}")
@@ -141,14 +165,11 @@ async fn the_migration_keeps_every_channel_a_team_closed_to_robots_closed_to_per
         .await,
         0
     );
-    let closed: Vec<i64> = sqlx::query_scalar(&format!(
-        "SELECT channel_id FROM channel_overwrites
-         WHERE target_id = 100 AND target_kind = 'role' AND deny_bits & {APPS} <> 0 ORDER BY channel_id"
-    ))
-    .fetch_all(pool)
-    .await
-    .expect("closed channels");
-    assert_eq!(closed, [201, 202, 203, 207, 300]);
+    let closed: Vec<i64> = sqlx::query_scalar(CLOSED)
+        .fetch_all(pool)
+        .await
+        .expect("closed channels");
+    assert_eq!(closed, [201, 202, 203, 205, 207, 209, 300, 301]);
     let kept: (i64, i64) = sqlx::query_as(
         "SELECT allow_bits, deny_bits FROM channel_overwrites WHERE channel_id = 207 AND target_id = 100",
     )
@@ -160,8 +181,12 @@ async fn the_migration_keeps_every_channel_a_team_closed_to_robots_closed_to_per
         (200, true),
         (201, false),
         (204, true),
+        (205, false),
         (206, false),
         (208, true),
+        (209, false),
+        (210, true),
+        (211, false),
     ] {
         let granted = roles::channel_permissions(pool, GUILD, ChannelId::from_u64(channel), BOB)
             .await
@@ -185,7 +210,60 @@ async fn the_migration_keeps_every_channel_a_team_closed_to_robots_closed_to_per
         .iter()
         .all(|command| command.integration_types.is_none()));
     db.pool.close().await;
-    std::fs::remove_dir_all(folder).expect("scratch folder");
+    remove_scratch(&folder).await;
+}
+
+#[tokio::test]
+async fn a_database_that_already_met_the_permission_closes_the_rooms_it_had_left_open() {
+    let folder = scratch("j66b-salons-fermes");
+    let file = folder.join("rcord.db");
+    let pool = opened(&file).await;
+    up_to(86).run(&pool).await.expect("0086");
+    run(&pool, PEOPLE).await;
+    run(&pool, LAYOUT).await;
+    up_to(87).run(&pool).await.expect("0087");
+    let closed: Vec<i64> = sqlx::query_scalar(CLOSED)
+        .fetch_all(&pool)
+        .await
+        .expect("closed channels");
+    assert_eq!(closed, [201, 202, 203, 207, 300]);
+    run(
+        &pool,
+        "UPDATE channel_overwrites SET allow_bits = allow_bits | 16777216 WHERE channel_id = 209",
+    )
+    .await;
+    let mut expected: Vec<(i64, i64, String, i64, i64)> = sqlx::query_as(OVERWRITES)
+        .fetch_all(&pool)
+        .await
+        .expect("overwrites");
+    pool.close().await;
+    let db = Db::connect(&format!("sqlite:{}", file.display()))
+        .await
+        .expect("migrated");
+    for row in &mut expected {
+        if row.1 == 100 && [205, 301].contains(&row.0) {
+            row.4 |= APPS;
+        }
+    }
+    let after: Vec<(i64, i64, String, i64, i64)> = sqlx::query_as(OVERWRITES)
+        .fetch_all(&db.pool)
+        .await
+        .expect("overwrites");
+    assert_eq!(after, expected);
+    for (channel, open) in [(205, false), (209, false), (210, true), (211, false)] {
+        let granted =
+            roles::channel_permissions(&db.pool, GUILD, ChannelId::from_u64(channel), BOB)
+                .await
+                .expect("permissions")
+                .expect("member");
+        assert_eq!(
+            granted.contains(Permissions::USE_EXTERNAL_APPS),
+            open,
+            "{channel}"
+        );
+    }
+    db.pool.close().await;
+    remove_scratch(&folder).await;
 }
 
 #[tokio::test]
@@ -407,6 +485,168 @@ async fn personal_commands_are_global_offered_to_people_and_say_where_they_run()
         user_apps::list(pool, ALICE).await.expect("list")[0].command_count,
         3
     );
+}
+
+fn launched_by(person: UserId) -> AppMessage {
+    AppMessage {
+        application_id: Some(APP),
+        interaction: Some(MessageInteraction {
+            id: rcord_proto::ids::InteractionId::from_u64(5),
+            name: "note".into(),
+            user_id: person,
+            deferred: false,
+            context_menu: false,
+            personal: true,
+        }),
+        ..AppMessage::default()
+    }
+}
+
+async fn published(pool: &SqlitePool, id: u64, launcher: Option<UserId>) -> MessageId {
+    run(
+        pool,
+        &format!("INSERT INTO messages (id, channel_id, author_id, content) VALUES ({id}, 200, 3, 'réponse {id}')"),
+    )
+    .await;
+    let message = MessageId::from_u64(id);
+    if let Some(person) = launcher {
+        message_apps::insert(pool, message, &launched_by(person))
+            .await
+            .expect("app data");
+    }
+    message
+}
+
+const PLACE: &str = "
+    INSERT INTO guilds (id, owner_id, name) VALUES (100, 1, 'G');
+    INSERT INTO roles (id, guild_id, name, permissions, position) VALUES (100, 100, '@everyone', 8401939, 0);
+    INSERT INTO channels (id, guild_id, name, kind, position) VALUES (200, 100, 'salon', 'text', 0);
+    INSERT INTO guild_members (guild_id, user_id) VALUES (100, 1), (100, 2), (100, 3);
+    INSERT INTO dm_channels (id, is_group, owner_id) VALUES (700, 1, 1);
+    INSERT INTO dm_recipients (dm_id, user_id) VALUES (700, 1), (700, 2), (700, 9);";
+
+#[tokio::test]
+async fn a_ban_takes_away_what_the_applications_wrote_for_the_person() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    run(pool, PLACE).await;
+    published(pool, 900, Some(BOB)).await;
+    published(pool, 901, Some(ALICE)).await;
+    published(pool, 902, None).await;
+    run(
+        pool,
+        "INSERT INTO messages (id, channel_id, author_id, content) VALUES (903, 200, 2, 'de sa main');
+         INSERT INTO messages (id, channel_id, author_id, content, created_at)
+             VALUES (904, 200, 3, 'ancien', datetime('now', '-2 days'));",
+    )
+    .await;
+    message_apps::insert(pool, MessageId::from_u64(904), &launched_by(BOB))
+        .await
+        .expect("app data");
+    let purged = messages::purge_author(pool, GUILD, BOB, 3_600)
+        .await
+        .expect("purge");
+    let gone: Vec<u64> = purged
+        .channels
+        .iter()
+        .flat_map(|(_, ids)| ids.iter().map(|id| id.as_u64()))
+        .collect();
+    assert_eq!(gone, [900, 903]);
+    let left: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM messages WHERE deleted = 0 ORDER BY id")
+            .fetch_all(pool)
+            .await
+            .expect("messages");
+    assert_eq!(left, [901, 902, 904]);
+}
+
+#[tokio::test]
+async fn the_mentions_of_an_ignored_launcher_leave_the_inbox_and_the_counters() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    run(pool, PLACE).await;
+    published(pool, 900, Some(ALICE)).await;
+    published(pool, 901, None).await;
+    run(
+        pool,
+        "INSERT INTO message_mentions (message_id, user_id) VALUES (900, 2), (901, 2);
+         INSERT INTO channel_read_states (user_id, channel_id, last_read_message_id, mention_count)
+             VALUES (2, 200, 0, 2);
+         INSERT INTO dm_messages (id, dm_id, author_id, content) VALUES (950, 700, 3, 'réponse');
+         INSERT INTO dm_message_mentions (message_id, user_id) VALUES (950, 2);",
+    )
+    .await;
+    super::dm_apps::save(pool, MessageId::from_u64(950), &launched_by(ALICE))
+        .await
+        .expect("app data");
+    let listed = || async {
+        let rooms: Vec<u64> = inbox::channel_mentions(pool, BOB, None, 10)
+            .await
+            .expect("mentions")
+            .iter()
+            .map(|hit| hit.message.id.as_u64())
+            .collect();
+        let direct = inbox::dm_mentions(pool, BOB, None, 10)
+            .await
+            .expect("mentions")
+            .len();
+        let counted = number(
+            pool,
+            "SELECT mention_count FROM channel_read_states WHERE user_id = 2 AND channel_id = 200",
+        )
+        .await;
+        (rooms, direct, counted)
+    };
+    assert_eq!(listed().await, (vec![901, 900], 1, 2));
+    ignores::add(pool, BOB, ALICE, NOW).await.expect("ignored");
+    assert_eq!(listed().await, (vec![901], 0, 1));
+    assert!(ignores::remove(pool, BOB, ALICE).await.expect("heard"));
+    assert_eq!(listed().await, (vec![901, 900], 1, 2));
+}
+
+#[tokio::test]
+async fn the_export_of_a_person_holds_what_their_applications_wrote() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    run(pool, PLACE).await;
+    published(pool, 900, Some(BOB)).await;
+    published(pool, 901, Some(ALICE)).await;
+    run(
+        pool,
+        "INSERT INTO messages (id, channel_id, author_id, content) VALUES (899, 200, 2, 'avant'), (902, 200, 2, 'après');
+         INSERT INTO dm_messages (id, dm_id, author_id, content) VALUES (950, 700, 3, 'réponse'), (951, 700, 2, 'merci');",
+    )
+    .await;
+    super::dm_apps::save(pool, MessageId::from_u64(950), &launched_by(BOB))
+        .await
+        .expect("app data");
+    let mut after = export::FIRST_PAGE;
+    let mut found = Vec::new();
+    loop {
+        let page = export::messages_page(pool, BOB, after, 2)
+            .await
+            .expect("page");
+        let Some(last) = page.last() else { break };
+        after = export::message_cursor(last);
+        found.extend(page);
+    }
+    let told: Vec<(u64, bool)> = found
+        .iter()
+        .map(|message| (message.id.as_u64(), message.app.is_some()))
+        .collect();
+    assert_eq!(told, [(899, false), (900, true), (902, false)]);
+    let direct = export::dm_messages_page(pool, BOB, export::FIRST_PAGE, 10)
+        .await
+        .expect("page");
+    let told: Vec<(u64, bool)> = direct
+        .iter()
+        .map(|message| (message.id.as_u64(), message.app.is_some()))
+        .collect();
+    assert_eq!(told, [(950, true), (951, false)]);
+    let others = export::dm_messages_page(pool, ALICE, export::FIRST_PAGE, 10)
+        .await
+        .expect("page");
+    assert!(others.is_empty());
 }
 
 #[tokio::test]

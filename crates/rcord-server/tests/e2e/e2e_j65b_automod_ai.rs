@@ -3020,3 +3020,122 @@ async fn the_answer_of_a_personal_application_is_read_and_punished_as_if_the_per
         .await;
     place.done();
 }
+
+#[tokio::test]
+async fn an_answer_that_waits_for_the_ai_never_arrives_after_the_uninstall() {
+    let place = Place::new("retrait").await;
+    place.rule("Arnaques", &[block()], json!({})).await;
+    let created = place
+        .post("/applications", &place.owner, json!({ "name": "Carnet" }))
+        .await;
+    let application = id_of(&created["application"]["id"]);
+    let robot = Account {
+        token: format!("Bot {}", created["token"].as_str().expect("bot token")),
+        id: id_of(&created["application"]["bot"]["id"]),
+    };
+    place
+        .ok(
+            Method::PATCH,
+            &format!("/applications/{application}"),
+            &place.owner,
+            Some(json!({ "integration_types": ["user_install"] })),
+        )
+        .await;
+    let commands = place
+        .ok(
+            Method::PUT,
+            &format!("/applications/{application}/commands"),
+            &robot,
+            Some(json!([{ "name": "note", "description": "Note personnelle" }])),
+        )
+        .await;
+    let (mut socket, _) = connect_async(&place.gateway).await.expect("gateway");
+    let identify = json!({ "op": OP_IDENTIFY, "d": { "token": robot.token, "intents": 1 } });
+    socket
+        .send(Message::Text(identify.to_string().into()))
+        .await
+        .expect("identify");
+    until(&mut socket, "READY").await;
+    place.ai.think(Brain::Waiting);
+    for (method, route) in [
+        (Method::POST, "callback"),
+        (Method::POST, "followups"),
+        (Method::PATCH, "messages/@original"),
+    ] {
+        place
+            .post(
+                "/users/@me/applications",
+                &place.member,
+                json!({
+                    "application_id": application,
+                    "account_id": place.member.id,
+                    "shown": { "name": "Carnet", "icon_url": null, "verified": false },
+                }),
+            )
+            .await;
+        let (status, accepted) = place
+            .call(
+                Method::POST,
+                "/interactions",
+                &place.member,
+                Some(json!({
+                    "type": "command",
+                    "channel_id": place.room,
+                    "command_id": commands[0]["id"],
+                    "options": [],
+                })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
+        let received = until(&mut socket, "INTERACTION_CREATE").await;
+        let path = format!(
+            "/interactions/{}/{}",
+            received["id"].as_str().expect("interaction"),
+            received["token"].as_str().expect("token")
+        );
+        let late = format!("Réponse tardive {route}");
+        let content = json!({ "content": late });
+        let body = if route == "callback" {
+            json!({ "type": "channel_message", "data": content })
+        } else {
+            let first = json!({ "type": "channel_message", "data": { "content": "Première" } });
+            place.ai.think(Brain::ByWord);
+            place.post(&format!("{path}/callback"), &robot, first).await;
+            place.ai.think(Brain::Waiting);
+            content
+        };
+        let target = format!("{path}/{route}");
+        let answer = place.call(method, &target, &robot, Some(body));
+        let removal = async {
+            place.ai.reads(&late).await;
+            place
+                .ok(
+                    Method::DELETE,
+                    &format!("/users/@me/applications/{application}"),
+                    &place.member,
+                    None,
+                )
+                .await;
+            place.ai.release.add_permits(1);
+        };
+        let ((status, refused), ()) = tokio::join!(answer, removal);
+        assert!(status.is_client_error(), "{route}: {refused}");
+        let more = json!({ "content": "Encore" });
+        let (status, dead) = place
+            .call(
+                Method::POST,
+                &format!("{path}/followups"),
+                &robot,
+                Some(more),
+            )
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{route}: {dead}");
+        let written = place.contents(place.room).await;
+        assert!(
+            written.iter().all(|content| content == "Première"),
+            "{written:?}"
+        );
+    }
+    assert_eq!(place.contents(place.room).await.len(), 2);
+    place.done();
+}

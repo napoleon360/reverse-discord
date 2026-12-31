@@ -224,7 +224,7 @@
     canPin={canModerate}
     canEdit={interactive && own}
     canDelete={interactive && (mayErase || canModerate)}
-    canReport={interactive && !own && $app.activeGuildId !== null}
+    canReport={interactive && !mayErase && $app.activeGuildId !== null}
     canSelect={interactive && canModerate}
     {selecting}
     {selected}

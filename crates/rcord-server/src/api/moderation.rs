@@ -654,6 +654,7 @@ struct ReportedMessage {
     channel_id: ChannelId,
     message_id: MessageId,
     author_id: UserId,
+    answerable: UserId,
     excerpt: String,
     spoiler: bool,
 }
@@ -686,6 +687,7 @@ async fn reported_message(
         channel_id: channel.id,
         message_id: found.id,
         author_id: found.author_id,
+        answerable: super::messages::answerable_for(state, &found).await?,
         excerpt: found.content.chars().take(EXCERPT_MAX_CHARS).collect(),
         spoiler: found.spoiler,
     })
@@ -712,13 +714,15 @@ pub async fn report(
         None => None,
     };
     let target_user_id = match (body.target_user_id, &message) {
-        (Some(target), Some(message)) if target != message.author_id => {
+        (Some(target), Some(message))
+            if ![message.author_id, message.answerable].contains(&target) =>
+        {
             return Err(AppError::BadRequest(
                 "target_user_id must be the author of the reported message".into(),
             ))
         }
-        (Some(target), _) => Some(known_user(&state, target).await?.id),
-        (None, Some(message)) => Some(message.author_id),
+        (_, Some(message)) => Some(message.answerable),
+        (Some(target), None) => Some(known_user(&state, target).await?.id),
         (None, None) => None,
     };
     if target_user_id == Some(user.id) {

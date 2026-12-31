@@ -142,7 +142,11 @@ impl Narrowing {
     fn clause(&self, board: Board) -> String {
         let mut clause = String::new();
         if self.author_id.is_some() {
-            clause.push_str(" AND m.author_id = ?");
+            let said = match board {
+                Board::Channel => super::message_apps::said_by("?"),
+                Board::Dm => super::dm_apps::said_by("?"),
+            };
+            clause.push_str(&format!(" AND m.id IN ({said})"));
         }
         if self.before.is_some() {
             clause.push_str(" AND m.id < ?");
@@ -160,7 +164,7 @@ impl Narrowing {
         &self,
         query: QueryAs<'q, Sqlite, O, SqliteArguments<'q>>,
     ) -> QueryAs<'q, Sqlite, O, SqliteArguments<'q>> {
-        [self.author_id, self.before, self.after]
+        [self.author_id, self.author_id, self.before, self.after]
             .into_iter()
             .flatten()
             .fold(query, |query, value| query.bind(value))
@@ -514,12 +518,19 @@ mod tests {
         };
         assert!(!narrowed.is_empty());
         let clause = narrowed.clause(Board::Channel);
-        assert!(clause.starts_with(" AND m.author_id = ? AND m.id < ? AND m.id > ? AND EXISTS"));
+        assert!(clause.starts_with(" AND m.id IN (SELECT id FROM messages WHERE author_id = ? "));
+        assert!(
+            clause.contains(" WHERE personal_user_id = ?) AND m.id < ? AND m.id > ? AND EXISTS")
+        );
         assert!(clause.contains("a.message_id = m.id"));
-        assert!(narrowed
-            .clause(Board::Dm)
-            .contains("a.dm_message_id = m.id"));
-        assert_eq!(clause.matches('?').count(), 3);
+        let direct = narrowed.clause(Board::Dm);
+        assert!(direct.starts_with(" AND m.id IN (SELECT id FROM dm_messages WHERE author_id = ? "));
+        assert!(
+            direct.contains("FROM dm_message_app_data WHERE personal_user_id = ?) AND m.id < ?")
+        );
+        assert!(direct.contains("a.dm_message_id = m.id"));
+        assert_eq!(clause.matches('?').count(), 4);
+        assert_eq!(direct.matches('?').count(), 4);
         for has in SearchHas::ALL {
             for board in [Board::Channel, Board::Dm] {
                 assert!(has_clause(has, board).starts_with(" AND "));

@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import enum
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
 from rcord_bot.models import Message
 
@@ -29,6 +29,36 @@ class StageOutcome:
     stage: str
     name: str
     status: Status
+
+
+TYPED_BY_HAND = frozenset({"captcha"})
+WRITTEN = frozenset({"title", "description", "name", "value", "text", "url", "label", "placeholder"})
+
+
+def launcher_of(message: Message) -> str | None:
+    app = message.get("app")
+    launched = None if app is None else app.get("interaction")
+    return launched["user_id"] if launched is not None and launched.get("personal") is True else None
+
+
+def _written(node: object) -> Iterator[str]:
+    if isinstance(node, dict):
+        for key, value in cast("dict[str, object]", node).items():
+            if isinstance(value, str):
+                if key in WRITTEN:
+                    yield value
+            else:
+                yield from _written(value)
+    elif isinstance(node, list):
+        for value in cast("list[object]", node):
+            yield from _written(value)
+
+
+def as_the_launcher_said_it(message: Message, launcher: str) -> Message:
+    app = message.get("app", {})
+    parts = [message.get("content") or "", *_written(app.get("embeds", [])), *_written(app.get("components", []))]
+    kept = {key: value for key, value in message.items() if key not in ("app", "author_bot")}
+    return cast("Message", {**kept, "author_id": launcher, "content": "\n".join(part for part in parts if part)})
 
 
 def is_ignored(message: Message) -> bool:
@@ -88,10 +118,15 @@ class MessagePipeline:
         return StageOutcome(stage, name, "error")
 
     async def process(self, message: Message) -> list[StageOutcome]:
-        if is_ignored(message):
+        launcher = launcher_of(message)
+        if launcher is not None and message.get("guild_id"):
+            message = as_the_launcher_said_it(message, launcher)
+        elif is_ignored(message):
             return [StageOutcome("ignore", "bots_and_dms", "ignored")]
         outcomes: list[StageOutcome] = []
         for name, stage in self._filters:
+            if launcher is not None and name in TYPED_BY_HAND:
+                continue
             try:
                 verdict = await stage(message)
             except Exception:
@@ -101,6 +136,8 @@ class MessagePipeline:
                 outcomes.append(StageOutcome("automod", name, "blocked"))
                 return outcomes
             outcomes.append(StageOutcome("automod", name, "ok"))
+        if launcher is not None:
+            return outcomes
         for name, stage in self._observers:
             try:
                 await stage(message)

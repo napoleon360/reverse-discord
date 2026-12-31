@@ -20,7 +20,9 @@ use rcord_proto::application::{
 };
 use rcord_proto::automod::{AUTOMOD_BLOCKED_CODE, NEWCOMER_HOLD_CODE};
 use rcord_proto::ids::{ApplicationId, ChannelId, GuildId, InteractionId, UserId};
-use rcord_proto::interaction::{AppMessage, InteractionMessage, MessageInteraction};
+use rcord_proto::interaction::{
+    AppMessage, InteractionMessage, MessageInteraction, RichEmbed, ATTACHMENT_SCHEME,
+};
 use rcord_proto::oauth::{OAUTH_ACCOUNT_CHANGED, OAUTH_ACCOUNT_CHANGED_CODE};
 use rcord_proto::personal_apps::{
     AnswerRefusal, InstallForSelfRequest, InteractionRefused, PersonalApplication,
@@ -276,6 +278,18 @@ async fn standing(state: &AppState, pending: &Pending) -> AppResult<()> {
     require_welcome(state, &access, pending.bot_user_id).await
 }
 
+pub(super) async fn require_installed(state: &AppState, app: Option<&AppMessage>) -> AppResult<()> {
+    let carried = app.and_then(|app| Some((app.launched_by()?, app.application_id?)));
+    let Some((launcher, application_id)) = carried else {
+        return Err(AppError::NotFound);
+    };
+    if user_apps::is_installed(&state.db.pool, launcher, application_id).await? {
+        Ok(())
+    } else {
+        Err(AppError::NotFound)
+    }
+}
+
 pub(super) async fn who_hears(
     state: &AppState,
     people: Vec<UserId>,
@@ -332,9 +346,19 @@ fn without_address(file: &Attachment) -> Attachment {
     }
 }
 
+fn named_again(embeds: &mut [RichEmbed], files: &[Attachment]) {
+    for url in embeds.iter_mut().flat_map(RichEmbed::media_urls_mut) {
+        if let Some(file) = files.iter().find(|file| file.url == *url) {
+            *url = format!("{ATTACHMENT_SCHEME}{}", file.filename);
+        }
+    }
+}
+
 pub(super) fn as_the_app_wrote_it(message: &Message) -> Message {
-    let app = message.app.as_deref().cloned().unwrap_or_default();
+    let mut app = message.app.as_deref().cloned().unwrap_or_default();
+    named_again(&mut app.embeds, &message.attachments);
     Message {
+        content: super::emojis::as_shortcodes(&message.content),
         attachments: message.attachments.iter().map(without_address).collect(),
         app: Some(Box::new(AppMessage {
             ephemeral: false,

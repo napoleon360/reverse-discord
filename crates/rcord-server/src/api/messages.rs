@@ -4,7 +4,7 @@ use super::automod;
 use super::automod_ai;
 use super::embeds::{self, EmbedTarget, LinkRef};
 use super::emojis::canonical_content;
-use super::mentions;
+use super::mentions::{self, Naming};
 use super::moderation::require_participation;
 use super::polls::validated_poll;
 use super::roles::{channel_access, ChannelAccess};
@@ -475,8 +475,10 @@ async fn found_mentions(
     access: &ChannelAccess,
     content: &str,
     pinged: Option<UserId>,
+    naming: Naming,
 ) -> AppResult<mentions::Mentions> {
-    let mut found = mentions::in_channel(state, &access.channel, access.granted, content).await?;
+    let mut found =
+        mentions::in_channel(state, &access.channel, access.granted, content, naming).await?;
     if let Some(author) = pinged {
         mentions::add_replied(state, access.channel.guild_id, &mut found, author).await?;
     }
@@ -562,7 +564,8 @@ pub(super) async fn compose(
         }
     }
     let pinged = replied.filter(|author| body.mention_replied_user && *author != speaker);
-    let mut found = found_mentions(state, &access, &content, pinged).await?;
+    let naming = Naming::of(launcher);
+    let mut found = found_mentions(state, &access, &content, pinged, naming).await?;
     let titled = title.map(|title| format!("{title}\n{content}"));
     let card = title.is_none() && poll.is_none() && is_activity_card(&content);
     let launched = launcher.map(|_| screened_text(&found.content, app.as_ref()));
@@ -600,8 +603,9 @@ pub(super) async fn compose(
         access = allowed_again(state, channel_id, speaker, thread_id, attaches).await?;
         if launcher.is_some() {
             access.require(Permissions::USE_EXTERNAL_APPS)?;
+            super::personal_apps::require_installed(state, app.as_ref()).await?;
         }
-        found = found_mentions(state, &access, &content, pinged).await?;
+        found = found_mentions(state, &access, &content, pinged, naming).await?;
     }
     let ChannelAccess {
         channel, granted, ..
@@ -739,7 +743,15 @@ fn screened_text(content: &str, app: Option<&AppMessage>) -> String {
         }
     }
     if let Some(app) = app.filter(|app| app.launched_by().is_some()) {
-        for part in rcord_proto::interaction::component_texts(&app.components) {
+        let links = app.embeds.iter().flat_map(|embed| {
+            let author = embed.author.as_ref();
+            [
+                embed.url.as_deref(),
+                author.and_then(|author| author.url.as_deref()),
+            ]
+        });
+        let parts = rcord_proto::interaction::component_texts(&app.components);
+        for part in links.flatten().chain(parts) {
             text.push('\n');
             text.push_str(part);
         }
@@ -815,7 +827,14 @@ pub(super) async fn post_as_webhook(
     app: AppMessage,
 ) -> AppResult<Message> {
     let content = validated_content(raw, usize::from(carries_parts(Some(&app))))?;
-    let found = mentions::in_channel(state, channel, Permissions::empty(), &content).await?;
+    let found = mentions::in_channel(
+        state,
+        channel,
+        Permissions::empty(),
+        &content,
+        Naming::Names,
+    )
+    .await?;
     automod::screen(
         state,
         automod::Screening {
@@ -894,7 +913,8 @@ pub(super) async fn revise_from_app(
         &raw,
         usize::from(carries_parts(Some(&app))) + files.add.len(),
     )?;
-    let mut found = mentions::in_channel(state, channel, access.granted, &content).await?;
+    let naming = Naming::of(launcher);
+    let mut found = mentions::in_channel(state, channel, access.granted, &content, naming).await?;
     let launched = launcher.map(|_| screened_text(&found.content, Some(&app)));
     let screened = automod::screen(
         state,
@@ -920,8 +940,9 @@ pub(super) async fn revise_from_app(
         let again = allowed_again(state, channel.id, speaker, None, attaches).await?;
         if launcher.is_some() {
             again.require(Permissions::USE_EXTERNAL_APPS)?;
+            super::personal_apps::require_installed(state, Some(&app)).await?;
         }
-        found = mentions::in_channel(state, channel, again.granted, &content).await?;
+        found = mentions::in_channel(state, channel, again.granted, &content, naming).await?;
     }
     let files_changed = files.touches();
     if files_changed {
@@ -1084,7 +1105,7 @@ async fn revise(
         let content = validated_content(&canonical_content(&state, user.id, raw).await?, attached)?;
         state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
         let pinged = pinged_reply(&state, &next).await?;
-        let mut found = found_mentions(&state, &access, &content, pinged).await?;
+        let mut found = found_mentions(&state, &access, &content, pinged, Naming::Names).await?;
         let screened = automod::screen(
             &state,
             automod::Screening {
@@ -1108,7 +1129,7 @@ async fn revise(
             access =
                 allowed_again(&state, access.channel.id, user.id, next.thread_id, false).await?;
             next = channel_message(&state, &access.channel, message_id).await?;
-            found = found_mentions(&state, &access, &content, pinged).await?;
+            found = found_mentions(&state, &access, &content, pinged, Naming::Names).await?;
         }
         later = screened.later;
         next = Message {
@@ -1166,10 +1187,19 @@ async fn revise(
     Ok(shown.remove(0))
 }
 
-async fn launched_by(state: &AppState, message_id: MessageId) -> AppResult<Option<UserId>> {
+pub(super) async fn launched_by(
+    state: &AppState,
+    message_id: MessageId,
+) -> AppResult<Option<UserId>> {
     Ok(message_apps::get(&state.db.pool, message_id)
         .await?
         .and_then(|app| app.launched_by()))
+}
+
+pub(super) async fn answerable_for(state: &AppState, message: &Message) -> AppResult<UserId> {
+    Ok(launched_by(state, message.id)
+        .await?
+        .unwrap_or(message.author_id))
 }
 
 pub async fn delete(
@@ -1179,7 +1209,8 @@ pub async fn delete(
 ) -> AppResult<&'static str> {
     let access = channel_access(&state, channel_id, user.id).await?;
     let msg = channel_message(&state, &access.channel, message_id).await?;
-    let mine = msg.author_id == user.id || launched_by(&state, msg.id).await? == Some(user.id);
+    let answerable = answerable_for(&state, &msg).await?;
+    let mine = msg.author_id == user.id || answerable == user.id;
     let moderated = !mine || automod_alerts::is_alert(&state.db.pool, msg.id).await?;
     if moderated {
         access.require(Permissions::MANAGE_MESSAGES)?;
@@ -1188,7 +1219,7 @@ pub async fn delete(
     erase(&state, &channel, &msg).await?;
     if moderated {
         Audit::new(channel.guild_id, user.id, AuditActionType::MessageDelete)
-            .target(msg.author_id)
+            .target(answerable)
             .changes(serde_json::json!({
                 "channel_id": channel.id,
                 "message_id": msg.id,
@@ -1216,7 +1247,7 @@ pub async fn mark_sensitive(
         ));
     }
     let marked = attachments::mark_sensitive(&state.db.pool, message.id, body.sensitive).await?;
-    let author_id = message.author_id;
+    let answerable = answerable_for(&state, &message).await?;
     let mut shown = vec![message];
     hydrate(&state, &mut shown, user.id).await?;
     let updated = shown.remove(0);
@@ -1234,7 +1265,7 @@ pub async fn mark_sensitive(
             user.id,
             AuditActionType::MessageSensitiveUpdate,
         )
-        .target(author_id)
+        .target(answerable)
         .changes(serde_json::json!({
             "channel_id": channel.id,
             "message_id": updated.id,
@@ -1328,6 +1359,46 @@ mod tests {
         assert_eq!(loud.expires_at, Some(86_410));
         assert!(rejected(delivery("x", false, Some(60), 0)));
         assert!(rejected(delivery("x", false, Some(0), 0)));
+    }
+
+    #[test]
+    fn the_filters_read_the_links_and_the_buttons_of_a_launched_answer() {
+        let answer = |personal: bool| -> AppMessage {
+            serde_json::from_value(serde_json::json!({
+                "embeds": [{
+                    "title": "titre",
+                    "url": "https://titre.example",
+                    "author": { "name": "auteur", "url": "https://auteur.example" },
+                }],
+                "components": [{ "components": [{
+                    "type": "button",
+                    "style": "link",
+                    "label": "ouvrir",
+                    "url": "https://bouton.example",
+                }] }],
+                "interaction": {
+                    "id": "9", "name": "note", "user_id": "7", "personal": personal,
+                },
+            }))
+            .expect("application message")
+        };
+        let launched = screened_text("texte", Some(&answer(true)));
+        for part in [
+            "texte",
+            "titre",
+            "auteur",
+            "ouvrir",
+            "https://titre.example",
+            "https://auteur.example",
+            "https://bouton.example",
+        ] {
+            assert!(launched.lines().any(|line| line == part), "{part}");
+        }
+        assert_eq!(
+            screened_text("texte", Some(&answer(false))),
+            "texte\ntitre\nauteur"
+        );
+        assert_eq!(screened_text("texte", None), "texte");
     }
 
     #[test]

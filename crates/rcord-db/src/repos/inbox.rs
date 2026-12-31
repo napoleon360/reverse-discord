@@ -1,4 +1,5 @@
 use super::dms;
+use super::ignores::{heard_dm_message, heard_message};
 use super::messages::map_message;
 use rcord_proto::ids::{GuildId, MessageId, UserId};
 use rcord_proto::inbox::MentionReason;
@@ -44,14 +45,12 @@ const CHANNEL_FIELDS: &str = "m.id, m.channel_id, m.author_id, m.content, m.edit
 const CHANNEL_LIVE: &str =
     "m.deleted = 0 AND m.thread_id IS NULL AND m.author_id <> ?1 AND m.id < ?2
      AND (?4 IS NULL OR c.guild_id = ?4)
-     AND EXISTS (SELECT 1 FROM guild_members g WHERE g.guild_id = c.guild_id AND g.user_id = ?1)
-     AND NOT EXISTS (SELECT 1 FROM user_ignores ig WHERE ig.user_id = ?1 AND ig.target_user_id = m.author_id)";
+     AND EXISTS (SELECT 1 FROM guild_members g WHERE g.guild_id = c.guild_id AND g.user_id = ?1)";
 const DM_FIELDS: &str = "m.id, m.dm_id, m.author_id, m.content, m.edited, m.reply_to_id, m.pinned,
      m.mention_everyone, m.embeds_suppressed, m.silent, m.expires_at";
 const DM_LIVE: &str = "m.deleted = 0 AND m.author_id <> ?1 AND m.id < ?2
      AND EXISTS (SELECT 1 FROM dm_recipients r
-                 WHERE r.dm_id = m.dm_id AND r.user_id = ?1 AND r.request_status IS NULL)
-     AND NOT EXISTS (SELECT 1 FROM user_ignores ig WHERE ig.user_id = ?1 AND ig.target_user_id = m.author_id)";
+                 WHERE r.dm_id = m.dm_id AND r.user_id = ?1 AND r.request_status IS NULL)";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChannelMention {
@@ -89,6 +88,7 @@ pub async fn channel_mentions_in(
     let user = MentionReason::User.code();
     let role = MentionReason::Role.code();
     let everyone = MentionReason::Everyone.code();
+    let heard = heard_message("?1");
     let rows = sqlx::query_as::<_, ChannelHitRow>(&format!(
         "SELECT id, channel_id, author_id, content, edited, reply_to, pinned, mention_everyone,
                 embeds_suppressed, thread_id, silent, expires_at, spoiler, guild_id, MIN(reason)
@@ -98,7 +98,7 @@ pub async fn channel_mentions_in(
                  FROM message_mentions mm
                  JOIN messages m ON m.id = mm.message_id
                  JOIN channels c ON c.id = m.channel_id
-                 WHERE mm.user_id = ?1 AND {CHANNEL_LIVE}
+                 WHERE mm.user_id = ?1 AND {CHANNEL_LIVE} AND {heard}
                  ORDER BY m.id DESC LIMIT ?3)
              UNION ALL
              SELECT * FROM (
@@ -107,7 +107,7 @@ pub async fn channel_mentions_in(
                  JOIN message_role_mentions mrm ON mrm.role_id = mr.role_id
                  JOIN messages m ON m.id = mrm.message_id
                  JOIN channels c ON c.id = m.channel_id AND c.guild_id = mr.guild_id
-                 WHERE mr.user_id = ?1 AND {CHANNEL_LIVE}
+                 WHERE mr.user_id = ?1 AND {CHANNEL_LIVE} AND {heard}
                  ORDER BY m.id DESC LIMIT ?3)
              UNION ALL
              SELECT * FROM (
@@ -115,7 +115,7 @@ pub async fn channel_mentions_in(
                  FROM guild_members gm
                  JOIN channels c ON c.guild_id = gm.guild_id
                  JOIN messages m ON m.channel_id = c.id AND m.mention_everyone = 1
-                 WHERE gm.user_id = ?1 AND {CHANNEL_LIVE}
+                 WHERE gm.user_id = ?1 AND {CHANNEL_LIVE} AND {heard}
                  ORDER BY m.id DESC LIMIT ?3)
          )
          GROUP BY id
@@ -167,6 +167,7 @@ pub async fn dm_mentions(
 ) -> sqlx::Result<Vec<DmMention>> {
     let user = MentionReason::User.code();
     let close_friend = MentionReason::CloseFriend.code();
+    let heard = heard_dm_message("?1");
     let rows = sqlx::query_as::<_, DmHitRow>(&format!(
         "SELECT id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone,
                 embeds_suppressed, silent, expires_at, MIN(reason)
@@ -175,7 +176,7 @@ pub async fn dm_mentions(
                  SELECT {DM_FIELDS}, {user} AS reason
                  FROM dm_message_mentions dmm
                  JOIN dm_messages m ON m.id = dmm.message_id
-                 WHERE dmm.user_id = ?1 AND {DM_LIVE}
+                 WHERE dmm.user_id = ?1 AND {DM_LIVE} AND {heard}
                  ORDER BY m.id DESC LIMIT ?3)
              UNION ALL
              SELECT * FROM (
@@ -183,7 +184,7 @@ pub async fn dm_mentions(
                  FROM dm_recipients own
                  JOIN dm_messages m ON m.dm_id = own.dm_id
                  JOIN user_close_friends cf ON cf.user_id = ?1 AND cf.friend_id = m.author_id
-                 WHERE own.user_id = ?1 AND {DM_LIVE}
+                 WHERE own.user_id = ?1 AND {DM_LIVE} AND {heard}
                  ORDER BY m.id DESC LIMIT ?3)
          )
          GROUP BY id

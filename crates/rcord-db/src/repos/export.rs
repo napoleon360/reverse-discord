@@ -4,6 +4,7 @@ use super::{
 };
 use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, SessionId, UserId};
+use rcord_proto::interaction::AppMessage;
 use rcord_proto::safety::FamilyRole;
 use rcord_proto::security::{
     describe_device, DataExport, ExportedAccount, ExportedAttachment, ExportedBookmark,
@@ -184,14 +185,27 @@ pub async fn messages_page(
     let rows = sqlx::query_as::<_, MessageRow>(
         "SELECT m.id, c.guild_id, m.channel_id, c.name, m.content, m.reply_to,
                 m.edited, m.pinned, m.spoiler, m.created_at
-         FROM messages m JOIN channels c ON c.id = m.channel_id
-         WHERE m.author_id = ? AND m.deleted = 0 AND m.id > ? ORDER BY m.id LIMIT ?",
+         FROM (
+             SELECT id FROM (
+                 SELECT id FROM messages
+                 WHERE author_id = ?1 AND deleted = 0 AND id > ?2 ORDER BY id LIMIT ?3)
+             UNION
+             SELECT id FROM (
+                 SELECT own.id FROM message_app_data a JOIN messages own ON own.id = a.message_id
+                 WHERE a.personal_user_id = ?1 AND own.deleted = 0 AND a.message_id > ?2
+                 ORDER BY a.message_id LIMIT ?3)
+         ) said
+         JOIN messages m ON m.id = said.id
+         JOIN channels c ON c.id = m.channel_id
+         ORDER BY m.id LIMIT ?3",
     )
     .bind(user_id.as_u64() as i64)
     .bind(after)
     .bind(limit)
     .fetch_all(pool)
     .await?;
+    let ids: Vec<MessageId> = rows.iter().map(|row| snowflake(row.0)).collect();
+    let mut apps = super::message_apps::among(pool, &ids).await?;
     let mut seen: HashMap<i64, Vec<ChannelId>> = HashMap::new();
     for row in &rows {
         if let Entry::Vacant(guild) = seen.entry(row.1) {
@@ -237,10 +251,16 @@ pub async fn messages_page(
                     pinned: pinned != 0,
                     spoiler: spoiler != 0,
                     created_at,
+                    app: launched(apps.remove(&snowflake(message)), user_id),
                 }
             },
         )
         .collect())
+}
+
+fn launched(app: Option<AppMessage>, user_id: UserId) -> Option<Box<AppMessage>> {
+    app.filter(|app| app.launched_by() == Some(user_id))
+        .map(Box::new)
 }
 
 pub async fn dm_messages_page(
@@ -250,14 +270,29 @@ pub async fn dm_messages_page(
     limit: i64,
 ) -> sqlx::Result<Vec<ExportedDmMessage>> {
     let rows = sqlx::query_as::<_, DmMessageRow>(
-        "SELECT id, dm_id, content, reply_to_id, edited, pinned, created_at
-         FROM dm_messages WHERE author_id = ? AND deleted = 0 AND group_event IS NULL AND id > ? ORDER BY id LIMIT ?",
+        "SELECT m.id, m.dm_id, m.content, m.reply_to_id, m.edited, m.pinned, m.created_at
+         FROM (
+             SELECT id FROM (
+                 SELECT id FROM dm_messages
+                 WHERE author_id = ?1 AND deleted = 0 AND group_event IS NULL AND id > ?2
+                 ORDER BY id LIMIT ?3)
+             UNION
+             SELECT id FROM (
+                 SELECT own.id FROM dm_message_app_data a
+                 JOIN dm_messages own ON own.id = a.message_id
+                 WHERE a.personal_user_id = ?1 AND own.deleted = 0 AND a.message_id > ?2
+                 ORDER BY a.message_id LIMIT ?3)
+         ) said
+         JOIN dm_messages m ON m.id = said.id
+         ORDER BY m.id LIMIT ?3",
     )
     .bind(user_id.as_u64() as i64)
     .bind(after)
     .bind(limit)
     .fetch_all(pool)
     .await?;
+    let ids: Vec<MessageId> = rows.iter().map(|row| snowflake(row.0)).collect();
+    let mut apps = super::dm_apps::among(pool, &ids).await?;
     Ok(rows
         .into_iter()
         .map(
@@ -269,6 +304,7 @@ pub async fn dm_messages_page(
                 edited: edited != 0,
                 pinned: pinned != 0,
                 created_at,
+                app: launched(apps.remove(&snowflake(message)), user_id),
             },
         )
         .collect())

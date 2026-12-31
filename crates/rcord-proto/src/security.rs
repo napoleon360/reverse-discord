@@ -1,6 +1,7 @@
 use crate::bookmark::BookmarkId;
 use crate::gateway::PresenceStatus;
 use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, SessionId, UserId};
+use crate::interaction::AppMessage;
 use crate::poll::AnswerId;
 use crate::preferences::UserSettings;
 use crate::reminder::ReminderId;
@@ -204,6 +205,8 @@ pub struct ExportedMessage {
     #[serde(default, skip_serializing_if = "crate::embed::is_false")]
     pub spoiler: bool,
     pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<Box<AppMessage>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,6 +218,8 @@ pub struct ExportedDmMessage {
     pub edited: bool,
     pub pinned: bool,
     pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<Box<AppMessage>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -577,12 +582,14 @@ mod tests {
             pinned: true,
             spoiler: false,
             created_at: "2026-11-12 03:00:00".into(),
+            app: None,
         };
         let value = serde_json::to_value(&message).expect("message");
         assert_eq!(value["id"], "7");
         assert_eq!(value["guild_id"], "1");
         assert_eq!(value["reply_to"], serde_json::Value::Null);
         assert!(value.get("spoiler").is_none());
+        assert!(value.get("app").is_none());
         assert_eq!(
             serde_json::to_value(ExportedMessage {
                 spoiler: true,

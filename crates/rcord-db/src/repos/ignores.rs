@@ -1,3 +1,4 @@
+use super::message_apps::said_by;
 use super::{begin_immediate, id_list, read_states};
 use rcord_proto::ids::{ChannelId, UserId};
 use rcord_proto::ignores::{IgnoredUser, IGNORES_MAX};
@@ -165,18 +166,21 @@ async fn recount(
         "INSERT OR IGNORE INTO channel_read_states (user_id, channel_id, last_read_message_id, mention_count)
          SELECT DISTINCT ?1, m.channel_id, 0, 0
          FROM message_mentions mm JOIN messages m ON m.id = mm.message_id
-         WHERE mm.user_id = ?1 AND m.author_id = ?2 AND m.deleted = 0 AND m.thread_id IS NULL",
+         LEFT JOIN message_app_data pa ON pa.message_id = m.id
+         WHERE mm.user_id = ?1 AND m.deleted = 0 AND m.thread_id IS NULL
+           AND ?2 IN (m.author_id, pa.personal_user_id)",
     )
     .bind(user_id.as_u64() as i64)
     .bind(target.as_u64() as i64)
     .execute(&mut **tx)
     .await?;
-    let channels = sqlx::query_as::<_, (i64,)>(
-        "SELECT DISTINCT m.channel_id
-         FROM channel_read_states r
-         JOIN messages m ON m.channel_id = r.channel_id AND m.id > r.last_read_message_id
-         WHERE r.user_id = ?1 AND m.author_id = ?2 AND m.deleted = 0 AND m.thread_id IS NULL",
-    )
+    let channels = sqlx::query_as::<_, (i64,)>(&format!(
+        "SELECT DISTINCT m.channel_id FROM ({}) said
+         CROSS JOIN messages m ON m.id = said.id
+         JOIN channel_read_states r ON r.channel_id = m.channel_id AND r.user_id = ?1
+         WHERE m.id > r.last_read_message_id AND m.deleted = 0 AND m.thread_id IS NULL",
+        said_by("?2")
+    ))
     .bind(user_id.as_u64() as i64)
     .bind(target.as_u64() as i64)
     .fetch_all(&mut **tx)

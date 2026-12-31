@@ -72,6 +72,27 @@ Non lues en entier : les articles de support « Moderating Apps on Discord », �
 | 4.7 | L'application sait pourquoi sa réponse est refusée | Un seul refus, `40196`, sans raison ; la raison est montrée à la personne | adapté à rcord : une raison dirait à l'application une sanction, un droit ou une règle du serveur |
 | 4.8 | La personne peut supprimer la réponse de l'application qu'elle a lancée (non sourcé) | Même règle | adapté à rcord : elle répond de ce message |
 | 4.9 | — | La réponse refusée d'une commande déjà annoncée par « réfléchit… » disparaît du salon | adapté à rcord |
+| 4.10 | Un nom écrit avec `@` ne mentionne personne, seul un identifiant compte (non sourcé) | Même règle pour une application personnelle : `@nom` et `@Rôle` restent du texte, `<@id>`, `<@&id>` et `@everyone` comptent selon les droits de la personne | identique ; un message ordinaire, lui, reconnaît encore les noms |
+| 4.11 | Un clic sur un bouton renvoie le message à l'application | Le texte qu'elle a écrit, un emoji de serveur ramené à `:nom:`, un fichier désigné par son nom | adapté à rcord : ni l'identifiant d'un membre, ni les emojis auxquels la personne a droit ne se déduisent |
+
+## À qui revient une réponse publique
+
+Le message a pour auteur le robot et pour responsable la personne qui a lancé la commande. Non sourcé chez Discord, sauf mention contraire : ces lignes disent ce que fait rcord.
+
+| N° | Geste | rcord | Marque |
+|---|---|---|---|
+| 6.1 | Bannir une personne en supprimant ses messages récents | Les réponses qu'elle a lancées partent aussi ; l'exclusion temporaire et l'expulsion ne suppriment aucun message, comme avant | adapté à rcord |
+| 6.2 | Suppression par un modérateur, à l'unité ou en nombre, et marque « sensible » | Le journal d'audit nomme la personne pour un message ; une suppression en nombre ne donne que le salon et le nombre de messages, comme avant | adapté à rcord |
+| 6.3 | Signaler la réponse | La personne est signalée, avec le texte et le salon ; elle ne peut pas signaler sa propre réponse, elle peut la supprimer | adapté à rcord |
+| 6.4 | Recherche « de : » | La réponse sort pour la personne et pour le robot | adapté à rcord |
+| 6.5 | Export des données | `messages` et `dm_messages` contiennent la réponse et, dans `app`, la commande, les fiches et les boutons ; les fichiers joints par l'application n'y sont pas | adapté à rcord |
+| 6.6 | Ignorer la personne | La réponse sort des non-lus, des mentions et de la boîte de réception | adapté à rcord |
+| 6.7 | Suppression du compte | Le message reste et porte « utilisateur supprimé », comme un message ordinaire ; un résumé qui le citait n'est pas refait, car il ne nomme que le robot | adapté à rcord, exception voulue |
+| 6.8 | Transfert, annonce relayée, rappel, message enregistré, épingle, réponse citée | Le nom affiché est celui du robot, auteur du message (une annonce relayée porte le nom du serveur et du salon, comme toute annonce) ; les boutons ne suivent pas. Publier une réponse dans un salon d'annonces demande « Gérer les messages » | adapté à rcord, exception voulue |
+| 6.9 | Répondre à la réponse en mentionnant l'auteur | Le robot est mentionné, pas la personne | adapté à rcord, exception voulue |
+| 6.10 | Statistiques du serveur, guide d'accueil, automatisations, page publique | La réponse n'y compte pas : elle ne fait avancer ni ne déclenche rien | adapté à rcord, exception voulue |
+| 6.11 | Filtres et `/clear membre:` du robot officiel Nex | Nex juge la réponse comme un message de la personne (textes, fiches, boutons) et `/clear` la prend avec les messages de la personne ; ni niveaux, ni commandes personnalisées | adapté à rcord |
+| 6.12 | Résumé montré aux parents | Aucun message n'y figure ; un compte protégé n'a pas d'application personnelle | adapté à rcord |
 
 ## Administration
 
@@ -80,6 +101,6 @@ Non lues en entier : les articles de support « Moderating Apps on Discord », �
 | 5.1 | Permission `USE_EXTERNAL_APPS`, serveur et salon, accordée au départ | Même permission, même départ ; le journal d’audit la nomme quand elle change | identique |
 | 5.2 | Permission `USE_APPLICATION_COMMANDS` | Absente : elle n'existait pas avant et ce jalon ne l'ajoute pas | non fait : hors du jalon |
 | 5.3 | Réglage de chaque commande par rôle et par salon (Intégrations) | `default_member_permissions` seulement, comme avant | non fait : hors du jalon |
-| 5.4 | — | Serveurs existants : un salon dont un robot était écarté refuse aussi les applications personnelles en public | adapté à rcord : l'interdiction de l'équipe reste valable |
+| 5.4 | — | Serveurs existants : un salon ou une catégorie dont un robot était écarté (`0087`), ou que « Tout le monde » ne pouvait pas voir ou écrire (`0088`), refuse aussi les applications personnelles en public. Un salon privé créé après la mise à jour suit les réglages habituels | adapté à rcord : l'interdiction de l'équipe reste valable, l'équipe peut rouvrir |
 | 5.5 | Robot banni du serveur (non sourcé) | L'application ne s'y utilise pas non plus pour soi ; membre du serveur, son robot doit voir le salon | adapté à rcord : décision de l'équipe respectée |
 | 5.6 | — | Un modèle de serveur plus ancien que cette permission ne la donne à personne | adapté à rcord : le plus prudent |

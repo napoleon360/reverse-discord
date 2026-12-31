@@ -442,6 +442,16 @@ class ClearSweeps(unittest.IsolatedAsyncioTestCase):
         mine = await collect_for_clear(history.page, 10, MEMBER, None, "")
         self.assertEqual((mine.ids, mine.pinned), (["3", "1"], 1))
 
+    async def test_a_member_filter_also_takes_what_a_personal_application_wrote_for_that_member(self) -> None:
+        def answer(number: int, launcher: str, personal: bool) -> Message:
+            interaction = {"id": "7", "name": "note", "user_id": launcher, **({"personal": True} if personal else {})}
+            return message(number, "31", author_bot=True, app={"interaction": interaction})
+
+        entries = [message(1), answer(2, MEMBER, True), answer(3, MEMBER, False), answer(4, OTHER, True), message(5, OTHER)]
+        self.assertEqual((await collect_for_clear(History(entries).page, 10, MEMBER, None, "")).ids, ["2", "1"])
+        self.assertEqual((await collect_for_clear(History(entries).page, 10, OTHER, None, "")).ids, ["5", "4"])
+        self.assertEqual((await collect_for_clear(History(entries).page, 10, "31", None, "")).ids, ["4", "3", "2"])
+
     async def test_filters_pick_bots_humans_links_files_and_text(self) -> None:
         entries = [
             message(1, content="voir https://exemple.test/page"),

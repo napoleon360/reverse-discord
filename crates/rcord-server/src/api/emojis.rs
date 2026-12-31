@@ -101,9 +101,17 @@ pub(super) async fn canonical_content(
         .into_iter()
         .map(|emoji| (emoji.id, emoji))
         .collect();
+    Ok(respelled(content, &usable))
+}
+
+pub(super) fn as_shortcodes(content: &str) -> String {
+    respelled(content, &HashMap::new())
+}
+
+fn respelled(content: &str, usable: &HashMap<EmojiId, CustomEmoji>) -> String {
     let mut rewritten = String::with_capacity(content.len());
     let mut cursor = 0usize;
-    for span in spans {
+    for span in find_tokens(content) {
         rewritten.push_str(&content[cursor..span.start]);
         match usable.get(&span.token.id) {
             Some(emoji) => rewritten.push_str(&emoji.token().canonical()),
@@ -112,7 +120,7 @@ pub(super) async fn canonical_content(
         cursor = span.end;
     }
     rewritten.push_str(&content[cursor..]);
-    Ok(rewritten)
+    rewritten
 }
 
 pub(super) enum ReactionEmoji {
@@ -379,6 +387,15 @@ mod tests {
         for refused in ["123.jpg", "abc.png", ".png", "123", "1.2.png", "../1.png"] {
             assert_eq!(parse_file_name(refused), None, "{refused}");
         }
+    }
+
+    #[test]
+    fn a_custom_emoji_returns_to_its_name() {
+        assert_eq!(
+            as_shortcodes("bravo <:party:42> et <a:danse:43> 👍"),
+            "bravo :party: et :danse: 👍"
+        );
+        assert_eq!(as_shortcodes("rien"), "rien");
     }
 
     #[test]

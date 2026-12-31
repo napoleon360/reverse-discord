@@ -44,6 +44,7 @@ Un robot qui ne propose rien aux personnes fonctionne sans changement. Les point
 | `interaction.targetMember` rempli pour un menu sur une personne | absent pour une commande personnelle | Lire `interaction.targetMember?.role_ids ?? []`. |
 | `ContextMenuCommandBuilder.toJSON()` ne vérifiait que le nom | vérifie toute la commande et lève `BuilderError` | Corriger la commande signalée ; le serveur la refusait déjà. |
 | 10 messages de suivi | 5 pour une commande personnelle, 10 sinon | Regrouper les suivis, ou modifier la réponse. |
+| `@nom` et `@Rôle` deviennent des mentions | ils restent du texte pour une commande personnelle | Écrire `<@id>` ou `<@&id>`. |
 | `ErrorCodes.RECAP_ENCRYPTED` | retiré | Supprimer la comparaison : le serveur ne renvoie plus ce code. |
 | `ffmpegOpus` ouvrait toute adresse | fichiers locaux, ou `http` et `https` | Donner `protocols` pour une autre source. |
 | Agent HTTP `rcord-bot-ts/0.3` | `rcord-bot-ts/0.4` | Rien à changer. |

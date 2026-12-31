@@ -2318,6 +2318,9 @@ Routes et délais habituels (`/interactions/{id}/{token}/…`), avec cinq messag
 
 - **Une réponse publique est jugée comme un message de la personne**, au moment où elle part : écrire dans le salon, fichiers, mentions générales, mode lent, exclusion temporaire, règlement, retenue anti-raid, AutoMod et ses sanctions.
 - Sans `USE_EXTERNAL_APPS` dans le salon, la réponse n’est visible que par la personne. L’application reçoit le même reçu : rien ne le lui dit. Avec un fichier, elle est refusée.
+- Une mention se fait par identifiant (`<@id>`, `<@&id>`) ou par `@everyone` et `@here`. Un nom écrit avec `@` reste du texte : le transformer donnerait à l’application l’identifiant d’un membre ou d’un rôle.
+- Un clic sur un bouton de la réponse lui renvoie son texte, un emoji de serveur ramené à `:nom:`, un fichier désigné par `attachment://nom`.
+- La réponse revient à la personne partout où un auteur compte : bannissement avec suppression, signalement (`target_user_id` rend la personne, même si le corps nomme le robot), journal d’audit, `author_id` de la recherche, export (`app` décrit la commande).
 - Le reçu ne rend que ce que l’application a écrit : le texte corrigé, les adresses des fichiers et l’état du message n’y sont pas.
 - Un refus vaut toujours 403 `40196`, sans raison. La personne la reçoit par `INTERACTION_REFUSED` (`docs/protocol/gateway.md`).
 - Le jeton meurt (404) dès que la personne quitte le serveur, perd le salon, retire l’application, est exclue du serveur ou supprime son compte.
@@ -2326,6 +2329,6 @@ Routes et délais habituels (`/interactions/{id}/{token}/…`), avec cinq messag
 
 ### Droit « Utiliser des applications externes »
 
-`USE_EXTERNAL_APPS` (`1 << 24`), propre aux salons, dans les permissions de départ de `@everyone`. `ALL` vaut désormais `(1 << 25) - 1`. Un modèle de serveur plus ancien ne la donne à personne.
+`USE_EXTERNAL_APPS` (`1 << 24`), propre aux salons, dans les permissions de départ de `@everyone`. Refusée à la mise à jour dans les salons déjà fermés aux robots ou à `@everyone` (guide d’administration, section 13). `ALL` vaut désormais `(1 << 25) - 1`. Un modèle de serveur plus ancien ne la donne à personne.
 
-Codes : `40196` réponse non remise, `40197` installation impossible, `40198` 50 applications, `40199` boutons réservés. Migration `0087_j66b_user_apps.sql`. Export du compte : `personal_applications` (application, nom, date).
+Codes : `40196` réponse non remise, `40197` installation impossible, `40198` 50 applications, `40199` boutons réservés. Migrations `0087_j66b_user_apps.sql` et `0088_j66b_closed_rooms.sql`. Export du compte : `personal_applications` (application, nom, date).

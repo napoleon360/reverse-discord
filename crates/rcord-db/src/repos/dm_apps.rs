@@ -55,6 +55,28 @@ where
     Ok(())
 }
 
+pub(crate) fn said_by(person: &str) -> String {
+    format!(
+        "SELECT id FROM dm_messages WHERE author_id = {person} AND deleted = 0
+         UNION ALL
+         SELECT message_id FROM dm_message_app_data WHERE personal_user_id = {person}"
+    )
+}
+
+pub(crate) async fn among(
+    pool: &SqlitePool,
+    ids: &[MessageId],
+) -> sqlx::Result<HashMap<MessageId, AppMessage>> {
+    let rows = sqlx::query_as::<_, DmAppRow>(
+        "SELECT message_id, application_id, embeds_json, components_json, interaction_json
+         FROM dm_message_app_data WHERE message_id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(id_list(ids))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(map_app).collect())
+}
+
 pub async fn get(pool: &SqlitePool, message_id: MessageId) -> sqlx::Result<Option<AppMessage>> {
     let row = sqlx::query_as::<_, DmAppRow>(
         "SELECT message_id, application_id, embeds_json, components_json, interaction_json
@@ -71,14 +93,7 @@ pub async fn attach(pool: &SqlitePool, listed: &mut [DmMessage]) -> sqlx::Result
         return Ok(());
     }
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
-    let rows = sqlx::query_as::<_, DmAppRow>(
-        "SELECT message_id, application_id, embeds_json, components_json, interaction_json
-         FROM dm_message_app_data WHERE message_id IN (SELECT value FROM json_each(?))",
-    )
-    .bind(id_list(&ids))
-    .fetch_all(pool)
-    .await?;
-    let mut found: HashMap<MessageId, AppMessage> = rows.into_iter().map(map_app).collect();
+    let mut found = among(pool, &ids).await?;
     for message in listed.iter_mut() {
         message.app = found.remove(&message.id).map(Box::new);
     }

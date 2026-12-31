@@ -1,3 +1,4 @@
+use super::message_apps::said_by;
 use super::reactions::Board;
 use super::{attachments, begin_immediate, bookmarks, id_list, polls, read_states, reminders};
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, RoleId, ThreadId, UserId};
@@ -397,14 +398,16 @@ pub async fn purge_author(
         return Ok(Purged::default());
     }
     let mut tx = begin_immediate(pool).await?;
-    let rows = sqlx::query_as::<_, (i64, i64)>(
-        "SELECT m.id, m.channel_id FROM messages m
-         JOIN channels c ON c.id = m.channel_id
-         WHERE c.guild_id = ? AND m.author_id = ? AND m.deleted = 0
-           AND m.created_at >= datetime('now', ?)
-           AND NOT EXISTS (SELECT 1 FROM automod_alerts a WHERE a.message_id = m.id)
-         ORDER BY m.channel_id, m.id",
-    )
+    let rows = sqlx::query_as::<_, (i64, i64)>(&format!(
+        "SELECT m.id, m.channel_id FROM ({}) said
+             CROSS JOIN messages m ON m.id = said.id
+             JOIN channels c ON c.id = m.channel_id
+             WHERE c.guild_id = ?1 AND m.deleted = 0
+               AND m.created_at >= datetime('now', ?3)
+               AND NOT EXISTS (SELECT 1 FROM automod_alerts a WHERE a.message_id = m.id)
+             ORDER BY m.channel_id, m.id",
+        said_by("?2")
+    ))
     .bind(guild_id.as_u64() as i64)
     .bind(author_id.as_u64() as i64)
     .bind(format!("-{window_secs} seconds"))

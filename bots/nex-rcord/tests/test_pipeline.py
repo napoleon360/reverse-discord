@@ -81,6 +81,36 @@ class PipelineOrder(unittest.TestCase):
             self.assertEqual(outcomes[0].status, "ignored")
         self.assertFalse(is_ignored(message()))
 
+    def test_what_a_personal_application_wrote_goes_through_the_filters_as_its_launcher_and_nowhere_else(self) -> None:
+        seen: list[Message] = []
+
+        async def screen(said: Message) -> Verdict:
+            seen.append(said)
+            return Verdict.ALLOW
+
+        def answer(**changes: object) -> Message:
+            app = {
+                "application_id": "9",
+                "interaction": {"id": "7", "name": "note", "user_id": "5", "personal": True},
+                "embeds": [{"title": "titre", "url": "https://fiche.test", "fields": [{"name": "nom", "value": "valeur"}], "footer": {"text": "pied"}}],
+                "components": [{"components": [{"type": "button", "label": "ouvrir", "url": "https://bouton.test", "custom_id": "secret"}]}],
+            }
+            return message(author_bot=True, app=app, **changes)
+
+        recorder = Recorder()
+        pipeline = build(recorder)
+        pipeline.add_filter("captcha", recorder.filter("captcha", Verdict.BLOCK))
+        pipeline.add_filter("screen", screen)
+        outcomes = asyncio.run(pipeline.process(answer()))
+        self.assertEqual(recorder.calls, ["automod"])
+        self.assertEqual([outcome.stage for outcome in outcomes], ["automod", "automod"])
+        self.assertEqual(seen[0]["author_id"], "5")
+        self.assertNotIn("author_bot", seen[0])
+        self.assertEqual(seen[0]["content"].split("\n"), ["bonjour", "titre", "https://fiche.test", "nom", "valeur", "pied", "ouvrir", "https://bouton.test"])
+        self.assertEqual(asyncio.run(pipeline.process(answer(guild_id=None)))[0].status, "ignored")
+        self.assertEqual(asyncio.run(build(Recorder(), block=True).process(answer()))[-1].status, "blocked")
+        self.assertEqual(len(asyncio.run(build(Recorder()).process(message(app=None)))), 4)
+
     def test_an_automod_block_stops_the_chain(self) -> None:
         recorder = Recorder()
         outcomes = asyncio.run(build(recorder, block=True).process(message()))

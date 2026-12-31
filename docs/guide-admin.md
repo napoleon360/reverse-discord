@@ -424,6 +424,8 @@ La migration `0087` (J66b) ajoute la permission « Utiliser des applications ext
 
 - `@everyone` la reçoit dans chaque serveur où il peut écrire, comme sur Discord. Un serveur où `@everyone` n’écrit pas ne la reçoit pas.
 - **Un salon déjà fermé aux robots le reste.** Quand un réglage de salon refusait « Voir le salon » ou « Envoyer des messages » à un robot, ou à un rôle porté par un robot, la migration y refuse aussi cette permission à `@everyone`.
+- **Un salon fermé à « Tout le monde » l’est aussi aux applications personnelles.** La migration `0088` (J66b) refuse cette permission à `@everyone` dans chaque salon et chaque catégorie, quel qu’en soit le genre, où le réglage de `@everyone` refuse déjà « Voir le salon » ou « Envoyer des messages » : salons privés, salons d’équipe, salons en lecture seule. Les membres qui y ont accès s’y servent de leurs applications, mais sont seuls à voir la réponse (un administrateur garde tous les droits). Une équipe rouvre un salon dans *Modifier le salon → Permissions* : autorisez la permission à « Tout le monde » ou à un rôle. Si elle l’avait déjà autorisée depuis `0087`, ce choix est gardé.
+- Ces deux migrations ne regardent que les salons présents le jour de la mise à jour. **Un salon privé créé ensuite suit les réglages habituels** : la permission y est ouverte à ceux qui la tiennent de leur rôle, tant que personne ne la refuse dans ce salon.
 - Aucune application existante ne devient personnelle : son auteur doit le choisir dans le portail.
 - Pour la couper partout sur un serveur : *Paramètres du serveur → Rôles → Tout le monde* (le rôle `@everyone`), puis désactiver « Utiliser des applications externes ». Pour un seul salon : *Modifier le salon → Permissions*. Le journal d’audit nomme les permissions ajoutées et retirées.
 
@@ -973,6 +975,7 @@ Les membres partagent leurs thèmes, packs de sons et plugins JavaScript isolés
 
 - **Rien à activer.** L’auteur d’une application choisit dans *Paramètres → Développeurs*, « Installations possibles », si une personne peut l’installer pour elle. Chacun installe et retire les siennes dans *Paramètres → Connexions*, « Applications personnelles » (50 au plus).
 - **Ce que l’application reçoit** : la commande qu’on lui envoie, l’identité publique de la personne, les identifiants du salon et du serveur. Ni historique, ni membres, ni noms de salon ou de serveur, ni conversation secrète.
-- **Ce qu’elle écrit est jugé comme un message de la personne** : droits, mode lent, exclusion, règlement, AutoMod et ses sanctions.
+- **Ce qu’elle écrit est jugé comme un message de la personne** : droits, mode lent, exclusion, règlement, AutoMod et ses sanctions, filtres de Nex.
+- **Modérer une réponse revient à modérer la personne** : bannir en supprimant les messages récents efface aussi ses réponses, un signalement et le journal d’audit la nomment, la recherche « de : » les trouve. Le message, lui, garde le nom du robot.
 - **Couper une application** : suspendre le compte de son propriétaire la retire à toutes les personnes. La bannir d’un serveur empêche aussi de s’y servir d’elle.
 - **Sauvegarde restaurée.** `rcord-cli admin restore` et `restore.sh` effacent les applications installées par les personnes et affichent leur nombre : une ancienne sauvegarde ne ramène pas une application retirée depuis. Chacun réinstalle les siennes.

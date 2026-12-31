@@ -30,6 +30,22 @@ pub(super) struct Directory {
     role_ids: HashSet<RoleId>,
     everyone_role: Option<RoleId>,
     allow_everyone: bool,
+    identifiers_only: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Naming {
+    Names,
+    Identifiers,
+}
+
+impl Naming {
+    pub fn of(launcher: Option<UserId>) -> Self {
+        match launcher {
+            Some(_) => Self::Identifiers,
+            None => Self::Names,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -93,6 +109,14 @@ impl Directory {
                 .find(|role| role.is_everyone())
                 .map(|role| role.id),
             allow_everyone,
+            identifiers_only: false,
+        }
+    }
+
+    pub fn read_as(self, naming: Naming) -> Self {
+        Self {
+            identifiers_only: naming == Naming::Identifiers,
+            ..self
         }
     }
 
@@ -249,7 +273,11 @@ fn rewritten(content: &str, directory: &Directory) -> String {
 
 pub(super) fn resolve(content: &str, directory: &Directory) -> Resolved {
     let mut resolved = Resolved {
-        content: rewritten(content, directory),
+        content: if directory.identifiers_only {
+            content.to_string()
+        } else {
+            rewritten(content, directory)
+        },
         ..Resolved::default()
     };
     for spot in mention_scan::live_spots(&resolved.content) {
@@ -298,13 +326,17 @@ pub(super) async fn in_channel(
     channel: &Channel,
     granted: Permissions,
     content: &str,
+    naming: Naming,
 ) -> AppResult<Mentions> {
     let found = candidates(content);
     if !found.possible {
         return Ok(Mentions::plain(content));
     }
     let pool = &state.db.pool;
-    let mut known = mentions::members_named(pool, channel.guild_id, &found.names).await?;
+    let mut known = match naming {
+        Naming::Names => mentions::members_named(pool, channel.guild_id, &found.names).await?,
+        Naming::Identifiers => Vec::new(),
+    };
     for member in mentions::members_among(pool, channel.guild_id, &found.user_ids).await? {
         if !known.iter().any(|existing| existing.id == member.id) {
             known.push(member);
@@ -312,7 +344,7 @@ pub(super) async fn in_channel(
     }
     let listed = roles::list(pool, channel.guild_id).await?;
     let allow_everyone = granted.contains(Permissions::MENTION_EVERYONE);
-    let directory = Directory::new(&known, &listed, allow_everyone);
+    let directory = Directory::new(&known, &listed, allow_everyone).read_as(naming);
     Ok(mentioned(resolve(content, &directory), known))
 }
 
@@ -339,11 +371,11 @@ pub(super) fn add_dm_replied(channel: &DmChannel, found: &mut Mentions, author: 
     }
 }
 
-pub(super) fn in_dm(channel: &DmChannel, content: &str) -> Mentions {
+pub(super) fn in_dm(channel: &DmChannel, content: &str, naming: Naming) -> Mentions {
     if !candidates(content).possible {
         return Mentions::plain(content);
     }
-    let directory = Directory::new(&channel.recipients, &[], true);
+    let directory = Directory::new(&channel.recipients, &[], true).read_as(naming);
     mentioned(resolve(content, &directory), channel.recipients.clone())
 }
 
@@ -424,6 +456,18 @@ mod tests {
         let shorter = resolve("@Chefs seulement, @chefs de rien", &directory(false));
         assert_eq!(shorter.content, "<@&22> seulement, <@&22> de rien");
         assert_eq!(shorter.role_ids, [CHEFS]);
+    }
+
+    #[test]
+    fn the_answer_of_a_personal_application_never_turns_a_name_into_an_identifier() {
+        let content = "@alice @Chefs <@11> <@99> <@&22> @everyone";
+        let resolved = resolve(content, &directory(true).read_as(Naming::Identifiers));
+        assert_eq!(resolved.content, content);
+        assert_eq!(resolved.user_ids, [BOB]);
+        assert_eq!(resolved.role_ids, [CHEFS]);
+        assert!(resolved.everyone);
+        assert_eq!(Naming::of(Some(ALICE)), Naming::Identifiers);
+        assert_eq!(Naming::of(None), Naming::Names);
     }
 
     #[test]
@@ -573,7 +617,11 @@ mod tests {
             is_system_dm: false,
             call_encrypted: false,
         };
-        let found = in_dm(&channel, "@alice @jean-luc.p @everyone <@11> <@12>");
+        let found = in_dm(
+            &channel,
+            "@alice @jean-luc.p @everyone <@11> <@12>",
+            Naming::Names,
+        );
         assert_eq!(found.content, "<@10> @jean-luc.p @everyone <@11> <@12>");
         assert_eq!(
             found.users.iter().map(|user| user.id).collect::<Vec<_>>(),
@@ -582,7 +630,15 @@ mod tests {
         assert!(found.role_ids.is_empty());
         assert!(found.everyone);
         assert!(found.mention_everyone());
-        let plain = in_dm(&channel, "bonjour");
+        let untold = in_dm(
+            &channel,
+            "@alice @everyone <@11> <@12>",
+            Naming::Identifiers,
+        );
+        assert_eq!(untold.content, "@alice @everyone <@11> <@12>");
+        assert_eq!(untold.users[0].id, BOB);
+        assert_eq!((untold.users.len(), untold.everyone), (1, true));
+        let plain = in_dm(&channel, "bonjour", Naming::Names);
         assert_eq!(plain, Mentions::plain("bonjour"));
         assert!(!plain.mention_everyone());
     }

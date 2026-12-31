@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::net::TcpListener;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 
 const PASSWORD: &str = "j66b applications personnelles";
@@ -393,6 +394,47 @@ impl TestServer {
             status,
             serde_json::from_str(&text).unwrap_or(Value::String(text)),
         )
+    }
+}
+
+struct Held {
+    stream: TcpStream,
+    rest: Vec<u8>,
+}
+
+impl Held {
+    async fn finish(mut self) -> String {
+        self.stream
+            .write_all(&self.rest)
+            .await
+            .expect("end of body");
+        let mut answer = Vec::new();
+        self.stream.read_to_end(&mut answer).await.expect("answer");
+        String::from_utf8_lossy(&answer)
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    }
+}
+
+async fn held(server: &TestServer, method: &str, received: &Value, route: &str) -> Held {
+    let host = server.http.trim_start_matches("http://");
+    let body = json!({ "content": "arrivée trop tard" }).to_string();
+    let (start, rest) = body.split_at(5);
+    let mut stream = TcpStream::connect(host).await.expect("connection");
+    let head = format!(
+        "{method} /api/v1/interactions/{}/{}/{route} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{start}",
+        received["id"].as_str().expect("interaction id"),
+        received["token"].as_str().expect("interaction token"),
+        body.len(),
+    );
+    stream.write_all(head.as_bytes()).await.expect("head");
+    stream.flush().await.expect("sent");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    Held {
+        stream,
+        rest: rest.as_bytes().to_vec(),
     }
 }
 
@@ -1353,6 +1395,240 @@ async fn only_the_person_who_ran_the_command_uses_the_buttons_of_its_answer() {
         scene.server.drop_at(&message, &scene.bob).await,
         StatusCode::OK
     );
+}
+
+#[tokio::test]
+async fn what_an_application_writes_for_a_person_follows_that_person() {
+    let mut scene = Scene::installed("auteur").await;
+    let (room, guild) = (scene.room, scene.guild);
+    let (alice, bob, carol) = (scene.alice.clone(), scene.bob.clone(), scene.carol.clone());
+    let robot = scene.app.robot.id;
+    let mut posted = Vec::new();
+    for content in ["fiche atelier", "fiche jardin"] {
+        let received = scene.launched().await;
+        let (status, receipt) = scene.server.callback(&received, says(content)).await;
+        assert_eq!(status, StatusCode::OK, "{receipt}");
+        posted.push(id_of(&receipt["id"]));
+    }
+    let kept = scene.server.says(&carol, room, "fiche de Carol").await;
+
+    let hits = |found: Value| -> Vec<Snowflake> {
+        found["hits"]
+            .as_array()
+            .expect("hits")
+            .iter()
+            .map(|hit| id_of(&hit["message"]["id"]))
+            .collect()
+    };
+    let search = format!("/guilds/{guild}/search?q=fiche&sort=date&author_id=");
+    let found = scene
+        .server
+        .read(&format!("{search}{}", bob.id), &alice)
+        .await;
+    assert_eq!(hits(found), [posted[1], posted[0]]);
+    let found = scene
+        .server
+        .read(&format!("{search}{}", carol.id), &alice)
+        .await;
+    assert_eq!(hits(found), [kept]);
+    let found = scene.server.read(&format!("{search}{robot}"), &alice).await;
+    assert_eq!(hits(found), [posted[1], posted[0]]);
+
+    let reports = format!("/guilds/{guild}/reports");
+    for target in [None, Some(robot), Some(bob.id)] {
+        let filed = scene
+            .server
+            .made(
+                Method::POST,
+                &reports,
+                &carol,
+                json!({ "target_user_id": target, "target_message_id": posted[0],
+                        "channel_id": room, "reason": "à relire" }),
+            )
+            .await;
+        assert_eq!(id_of(&filed["target_user_id"]), bob.id, "{filed}");
+    }
+    for (reporter, target) in [(&bob, None), (&carol, Some(alice.id))] {
+        let (status, refused) = scene
+            .server
+            .send(
+                Method::POST,
+                &reports,
+                reporter,
+                json!({ "target_user_id": target, "target_message_id": posted[0],
+                        "channel_id": room, "reason": "à relire" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    }
+
+    let export = scene.server.read("/users/@me/export", &bob).await;
+    let written: Vec<(&str, &str)> = export["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .map(|message| {
+            (
+                message["content"].as_str().unwrap_or_default(),
+                message["app"]["interaction"]["name"]
+                    .as_str()
+                    .unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        written,
+        [("fiche atelier", "note"), ("fiche jardin", "note")]
+    );
+    let export = scene.server.read("/users/@me/export", &carol).await;
+    assert_eq!(export["messages"].as_array().expect("messages").len(), 1);
+
+    let message = format!("/channels/{room}/messages/{}", posted[0]);
+    assert_eq!(scene.server.drop_at(&message, &alice).await, StatusCode::OK);
+    let journal = scene
+        .server
+        .read(
+            &format!("/guilds/{guild}/audit-logs?action_type=message_delete"),
+            &alice,
+        )
+        .await;
+    assert_eq!(
+        id_of(&journal["entries"][0]["target_id"]),
+        bob.id,
+        "{journal}"
+    );
+
+    let pending = scene.launched().await;
+    scene
+        .server
+        .made(
+            Method::PUT,
+            &format!("/guilds/{guild}/bans/{}", bob.id),
+            &alice,
+            json!({ "delete_message_seconds": 3_600 }),
+        )
+        .await;
+    let left: Vec<Snowflake> = scene
+        .server
+        .history(&alice, room)
+        .await
+        .iter()
+        .map(|message| id_of(&message["id"]))
+        .collect();
+    assert_eq!(left, [kept]);
+    let (status, dead) = scene.server.callback(&pending, says("après")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{dead}");
+}
+
+#[tokio::test]
+async fn the_names_an_application_writes_teach_it_nothing_about_the_server() {
+    let mut scene = Scene::installed("noms").await;
+    let (room, guild) = (scene.room, scene.guild);
+    let role = scene
+        .server
+        .made(
+            Method::POST,
+            &format!("/guilds/{guild}/roles"),
+            &scene.alice,
+            json!({ "name": "Equipe", "mentionable": true }),
+        )
+        .await;
+    let written = format!(
+        "@{} et @Equipe, <@{}> <@&{}> <:party:42>",
+        scene.carol.name,
+        scene.alice.id,
+        id_of(&role["id"]),
+    );
+    let seen = written.replace("<:party:42>", ":party:");
+    for friend in [&scene.alice, &scene.carol] {
+        scene.server.befriend(&scene.bob, friend).await;
+    }
+    let group = scene
+        .server
+        .direct(&scene.bob, &[&scene.alice, &scene.carol])
+        .await;
+    for place in [room, group] {
+        let received = scene.launched_in(place, json!([])).await;
+        let (status, receipt) = scene
+            .server
+            .callback(
+                &received,
+                json!({ "type": "channel_message", "data": { "content": written,
+                    "components": [{ "components": [
+                        { "type": "button", "style": "primary", "label": "Suite", "custom_id": "suite" }
+                    ] }] } }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{receipt}");
+        assert_eq!(receipt["content"], written);
+        let (status, accepted) = scene
+            .server
+            .send(
+                Method::POST,
+                "/interactions",
+                &scene.bob,
+                json!({ "type": "component", "channel_id": place, "message_id": receipt["id"],
+                        "custom_id": "suite", "values": [] }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
+        let pressed = event(&mut scene.socket, "INTERACTION_CREATE", |data| {
+            data["id"] == accepted["id"]
+        })
+        .await;
+        assert_eq!(pressed["message"]["content"], seen);
+        for named in ["mentions", "mention_roles"] {
+            assert_eq!(pressed["message"][named], json!([]), "{pressed}");
+        }
+        let (status, updated) = scene
+            .server
+            .callback(
+                &pressed,
+                json!({ "type": "update_message", "data": { "content": written } }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+        assert_eq!(updated["content"], written);
+    }
+    let posted = &scene.server.history(&scene.alice, room).await[0];
+    assert_eq!(posted["content"], seen);
+    assert_eq!(posted["mentions"].as_array().expect("mentions").len(), 1);
+    assert_eq!(id_of(&posted["mentions"][0]["id"]), scene.alice.id);
+    assert_eq!(posted["mention_roles"], json!([role["id"]]));
+}
+
+#[tokio::test]
+async fn an_answer_still_on_its_way_never_arrives_after_the_uninstall() {
+    let mut scene = Scene::installed("lente").await;
+    let room = scene.room;
+    let install = format!("/users/@me/applications/{}", scene.app.id);
+    for (method, route) in [("POST", "followups"), ("PATCH", "messages/@original")] {
+        for back in [false, true] {
+            let received = scene.launched().await;
+            let (status, receipt) = scene.server.callback(&received, says("réponse")).await;
+            assert_eq!(status, StatusCode::OK, "{receipt}");
+            let late = held(&scene.server, method, &received, route).await;
+            assert_eq!(
+                scene.server.drop_at(&install, &scene.bob).await,
+                StatusCode::OK
+            );
+            if back {
+                let (status, listed) = scene.server.install(&scene.bob, &scene.app).await;
+                assert_eq!(status, StatusCode::OK, "{listed}");
+            }
+            let answer = late.finish().await;
+            assert!(answer.contains(" 404 "), "{route}: {answer}");
+            if !back {
+                let (status, listed) = scene.server.install(&scene.bob, &scene.app).await;
+                assert_eq!(status, StatusCode::OK, "{listed}");
+            }
+        }
+    }
+    let written = scene.server.history(&scene.carol, room).await;
+    assert_eq!(written.len(), 4);
+    assert!(written
+        .iter()
+        .all(|message| message["content"] == "réponse"));
 }
 
 #[tokio::test]

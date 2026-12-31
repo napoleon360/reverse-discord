@@ -1,7 +1,7 @@
 use super::embeds::{self, EmbedTarget, LinkRef};
 use super::emojis::{canonical_content, stored_reaction, usable_reaction};
 use super::guilds::validated_name;
-use super::mentions;
+use super::mentions::{self, Naming};
 use super::messages::{
     delivery, history_window, now_secs, validated_attachments, validated_content, ReplyRule,
     EMPTY_EDIT, FOREIGN_ATTACHMENT, SEND_LIMIT, SEND_WINDOW, TYPING_LIMIT, TYPING_WINDOW,
@@ -1557,7 +1557,7 @@ pub(super) async fn deliver_with(
     )?;
     refuse_blocked(&state, &channel, user.id).await?;
     let replied = check_reply_with(&state, &channel, body.reply_to, rule).await?;
-    let mut found = mentions::in_dm(&channel, &content);
+    let mut found = mentions::in_dm(&channel, &content, Naming::Names);
     if body.mention_replied_user {
         if let Some(author) = replied.filter(|author| *author != user.id) {
             mentions::add_dm_replied(&channel, &mut found, author);
@@ -1651,7 +1651,7 @@ pub(super) async fn deliver_personal(
         &canonical_content(state, launcher, &sending.content).await?,
         attachment_ids.len() + usize::from(super::messages::carries_parts(Some(&app))),
     )?;
-    let found = mentions::in_dm(&channel, &content);
+    let found = mentions::in_dm(&channel, &content, Naming::Identifiers);
     let recipients = recipient_ids(&channel);
     let mut message = DmMessage {
         mention_everyone: found.mention_everyone(),
@@ -1735,7 +1735,7 @@ pub async fn edit(
         let attached = stored.get(&next.id).map_or(0, Vec::len) + usize::from(polled);
         let content = validated_content(&canonical_content(&state, user.id, raw).await?, attached)?;
         state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
-        let found = mentions::in_dm(&channel, &content);
+        let found = mentions::in_dm(&channel, &content, Naming::Names);
         next = DmMessage {
             edited: true,
             mention_everyone: found.mention_everyone(),
@@ -1833,7 +1833,7 @@ pub(super) async fn rewrite_rich(
         &canonical_content(state, speaker, raw).await?,
         attached + usize::from(filled),
     )?;
-    let found = mentions::in_dm(channel, &content);
+    let found = mentions::in_dm(channel, &content, Naming::of(app.launched_by()));
     let author = current.author_id;
     let next = DmMessage {
         edited: current.edited || edited,

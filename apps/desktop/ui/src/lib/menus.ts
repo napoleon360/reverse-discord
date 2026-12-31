@@ -782,7 +782,7 @@ function guildMessageItems(messageId: Id): MenuItem[] {
     );
   }
   items.push(separator("danger"));
-  if (!own) {
+  if (!own && launcherOf(message) !== state.user.id) {
     items.push(
       action(
         "report",
