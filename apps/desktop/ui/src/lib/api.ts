@@ -196,6 +196,7 @@ export type ForwardedMessage = {
   message_id: Id;
   author_id?: Id;
   author_name: string;
+  author_bot?: boolean;
   content: string;
   attachment_count: number;
   spoiler?: boolean;

@@ -11,7 +11,7 @@ import { toggledTarget } from "./whisper";
 import { SOUND_PREFS_KEY } from "./audio/soundPrefs";
 import { patchSoundPrefs } from "./audio/soundPrefsEdit";
 import type { SoundPrefsPatch } from "./audio/soundPrefs";
-import { CODE_FAILURES, LOCAL_SETS_KEY, LOCAL_SET_MAX, VOLUMES_KEY, adoptIgnores, app, callOthers, clampPercent, describe, dropChannel, dropDmMessage, emptyDmConversation, gateway, guildPermissions, idleVoice, isCloseFriend, isEveryoneRole, isUnread, loadDmPins, loadGuilds, markChannelRead, markRead, mergeReadState, nativeShare, notificationSetting, notificationTarget, openDm, patchDmMessage, playFx, explainSuperRefusal, readReactions, readReadState, remember, replaceUser, resetVoice, rtc, run, screenCapture, sendAck, sessionExpired, setSoundboard, updatePoll, updateSettings, upsertRelationship, voiceConnection, voiceTarget, whisperWanted } from "./store";
+import { CODE_FAILURES, LOCAL_SETS_KEY, LOCAL_SET_MAX, VOLUMES_KEY, adoptIgnores, app, callOthers, clampPercent, describe, dropChannel, dropDmMessage, emptyDmConversation, findUser, gateway, guildPermissions, idleVoice, isCloseFriend, isEveryoneRole, isUnread, loadDmPins, loadGuilds, markChannelRead, markRead, mergeReadState, nativeShare, notificationSetting, notificationTarget, openDm, patchDmMessage, playFx, explainSuperRefusal, readReactions, readReadState, remember, replaceUser, resetVoice, rtc, run, screenCapture, sendAck, sessionExpired, setSoundboard, updatePoll, updateSettings, upsertRelationship, voiceConnection, voiceTarget, whisperWanted } from "./store";
 import { stopWatching } from "./voiceSession";
 import { findDmMessage } from "./messageActions";
 import { holdsReaction } from "./superReactions";
@@ -462,7 +462,7 @@ export function memberModerationRights(state: AppState, userId: Id): MemberModer
     return none;
   }
   if (!state.members.some((member) => member.id === userId)) {
-    return none;
+    return findUser(state, userId)?.bot === true ? { ...none, ban: grants(guildPermissions(state), BAN_MEMBERS) } : none;
   }
   if (guild.owner_id !== self && topRolePosition(state, self) <= topRolePosition(state, userId)) {
     return none;

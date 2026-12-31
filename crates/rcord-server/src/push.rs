@@ -552,13 +552,30 @@ fn author_label(user: Option<rcord_proto::rest::User>) -> String {
         .unwrap_or_else(|| "rcord".to_string())
 }
 
+fn signed(author: String, launcher: Option<rcord_proto::rest::User>) -> String {
+    match launcher {
+        Some(launcher) => format!(
+            "{author} (application), utilisée par {}",
+            author_label(Some(launcher))
+        ),
+        None => author,
+    }
+}
+
 async fn deliver(state: &AppState, delivery: Delivery) -> anyhow::Result<usize> {
     let recipients = candidates(state, &delivery).await?;
     if recipients.is_empty() {
         return Ok(0);
     }
     let pool = &state.db.pool;
-    let author = author_label(users::find_by_id(pool, delivery.author_id).await?);
+    let launcher = match delivery.launched_by {
+        Some(launcher) => users::find_by_id(pool, launcher).await?,
+        None => None,
+    };
+    let author = signed(
+        author_label(users::find_by_id(pool, delivery.author_id).await?),
+        launcher,
+    );
     let names = names_of(state, &delivery).await?;
     let mut sent = 0;
     for user_id in recipients {
@@ -813,6 +830,117 @@ mod tests {
         assert!(verifying
             .verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &signature)
             .is_ok());
+    }
+
+    #[tokio::test]
+    async fn nobody_is_told_of_an_answer_run_by_a_person_they_blocked_or_ignore() {
+        let state = AppState::new(
+            rcord_db::Db::connect("sqlite::memory:")
+                .await
+                .expect("a database in memory"),
+            crate::config::Config {
+                http_bind: std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+                database_url: "sqlite::memory:".into(),
+                attachment_dir: std::env::temp_dir(),
+                data_dir: std::env::temp_dir(),
+                public_host: "127.0.0.1".into(),
+                voice_public_port: 50_000,
+                session_ttl_secs: 3_600,
+                max_ws_connections: 32,
+                voice_token_secret: String::new(),
+                voice_token_ttl_secs: 120,
+                voice_control_addr: None,
+                stun_servers: Vec::new(),
+                gateway_heartbeat_ms: crate::config::DEFAULT_GATEWAY_HEARTBEAT_MS,
+                gateway_event_buffer: 1 << 14,
+                attachment_url_secret: crate::config::random_secret(),
+                attachment_url_ttl_secs: crate::config::DEFAULT_ATTACHMENT_URL_TTL_SECS,
+            },
+        );
+        let pool = &state.db.pool;
+        let person = UserId::from_u64;
+        for id in 1..=5 {
+            sqlx::query(
+                "INSERT INTO users (id, username, username_canonical, password_hash)
+                 VALUES (?1, 'compte' || ?1, 'compte' || ?1, 'x')",
+            )
+            .bind(id)
+            .execute(pool)
+            .await
+            .expect("user");
+        }
+        let (robot, launcher) = (person(1), person(2));
+        let (blocks, blocked, ignores, friend) = (person(3), launcher, person(4), person(5));
+        friends::block(pool, blocks, blocked).await.expect("block");
+        ignores::add(pool, ignores, launcher, 0)
+            .await
+            .expect("ignore");
+        let delivery = |launched_by| Delivery {
+            author_id: robot,
+            launched_by,
+            message_id: MessageId::from_u64(9),
+            content: "C'est l'heure".into(),
+            silent: false,
+            origin: Origin::Dm {
+                dm_id: ChannelId::from_u64(4),
+                recipients: vec![blocks, ignores, friend],
+                group: true,
+                encrypted: false,
+            },
+        };
+        for (reader, told) in [(blocks, false), (ignores, false), (friend, true)] {
+            for (launched_by, expected) in [(Some(launcher), told), (None, true)] {
+                let (decision, _) = decision_for(&state, &delivery(launched_by), reader)
+                    .await
+                    .expect("decision");
+                assert_eq!(decision.delivers(), expected, "{reader} {launched_by:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_answer_of_a_personal_application_says_what_it_is_and_who_ran_it() {
+        let person = |name: &str| -> rcord_proto::rest::User {
+            serde_json::from_value(serde_json::json!({
+                "id": "7", "username": "compte", "display_name": name,
+            }))
+            .expect("user")
+        };
+        assert_eq!(signed("Rappels".into(), None), "Rappels");
+        let author = signed("Rappels".into(), Some(person("Alice")));
+        assert_eq!(author, "Rappels (application), utilisée par Alice");
+        let delivery = Delivery {
+            author_id: UserId::from_u64(1),
+            launched_by: Some(UserId::from_u64(7)),
+            message_id: MessageId::from_u64(9),
+            content: "C'est l'heure".into(),
+            silent: false,
+            origin: Origin::Dm {
+                dm_id: ChannelId::from_u64(4),
+                recipients: vec![],
+                group: true,
+                encrypted: false,
+            },
+        };
+        let title = |author: &str| {
+            payload_of(
+                &delivery,
+                author,
+                NotifyDecision::Normal,
+                &Names::default(),
+                &HashSet::new(),
+            )
+            .title
+        };
+        assert_eq!(
+            title(&author),
+            "Rappels (application), utilisée par Alice · Groupe"
+        );
+        let long = signed("R".repeat(32), Some(person(&"A".repeat(32))));
+        assert!(title(&long).starts_with(&format!(
+            "{} (application), utilisée par AAAA",
+            "R".repeat(32)
+        )));
     }
 
     #[test]

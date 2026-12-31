@@ -1,6 +1,7 @@
 use crate::common::{self, connect_async, GatewaySocket};
-use rcord_db::repos::{dms, user_apps};
+use rcord_db::repos::{dms, emojis, user_apps};
 use rcord_db::Db;
+use rcord_proto::emoji::CustomEmoji;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
 use rcord_proto::Permissions;
 use rcord_server::config::Config;
@@ -418,9 +419,15 @@ impl Held {
     }
 }
 
-async fn held(server: &TestServer, method: &str, received: &Value, route: &str) -> Held {
+async fn held(
+    server: &TestServer,
+    method: &str,
+    received: &Value,
+    route: &str,
+    body: Value,
+) -> Held {
     let host = server.http.trim_start_matches("http://");
-    let body = json!({ "content": "arrivée trop tard" }).to_string();
+    let body = body.to_string();
     let (start, rest) = body.split_at(5);
     let mut stream = TcpStream::connect(host).await.expect("connection");
     let head = format!(
@@ -1533,13 +1540,27 @@ async fn the_names_an_application_writes_teach_it_nothing_about_the_server() {
             json!({ "name": "Equipe", "mentionable": true }),
         )
         .await;
+    let emoji = CustomEmoji {
+        id: Snowflake::from_u64(77),
+        guild_id: guild,
+        name: "emoji_de_la_maison".into(),
+        creator_id: scene.alice.id,
+        animated: true,
+        created_at: 0,
+    };
+    emojis::insert(&scene.server.state.db.pool, &emoji, 10)
+        .await
+        .expect("emoji");
     let written = format!(
-        "@{} et @Equipe, <@{}> <@&{}> <:party:42>",
+        "@{} et @Equipe, <@{}> <@&{}> <:party:42> <:essai:77>",
         scene.carol.name,
         scene.alice.id,
         id_of(&role["id"]),
     );
-    let seen = written.replace("<:party:42>", ":party:");
+    let shown = written
+        .replace("<:party:42>", ":party:")
+        .replace("<:essai:77>", "<a:essai:77>");
+    let seen = shown.replace("<a:essai:77>", ":essai:");
     for friend in [&scene.alice, &scene.carol] {
         scene.server.befriend(&scene.bob, friend).await;
     }
@@ -1591,10 +1612,320 @@ async fn the_names_an_application_writes_teach_it_nothing_about_the_server() {
         assert_eq!(updated["content"], written);
     }
     let posted = &scene.server.history(&scene.alice, room).await[0];
-    assert_eq!(posted["content"], seen);
+    assert_eq!(posted["content"], shown);
     assert_eq!(posted["mentions"].as_array().expect("mentions").len(), 1);
     assert_eq!(id_of(&posted["mentions"][0]["id"]), scene.alice.id);
     assert_eq!(posted["mention_roles"], json!([role["id"]]));
+}
+
+#[tokio::test]
+async fn a_first_answer_or_a_form_on_its_way_dies_with_the_installation() {
+    let mut scene = Scene::installed("premiere").await;
+    let room = scene.room;
+    let install = format!("/users/@me/applications/{}", scene.app.id);
+    for back in [false, true] {
+        let received = scene.launched().await;
+        let late = held(
+            &scene.server,
+            "POST",
+            &received,
+            "callback",
+            says("première réponse, trop tard"),
+        )
+        .await;
+        assert_eq!(
+            scene.server.drop_at(&install, &scene.bob).await,
+            StatusCode::OK
+        );
+        if back {
+            let (status, listed) = scene.server.install(&scene.bob, &scene.app).await;
+            assert_eq!(status, StatusCode::OK, "{listed}");
+        }
+        let answer = late.finish().await;
+        assert!(answer.contains(" 404 "), "{answer}");
+        if !back {
+            let (status, listed) = scene.server.install(&scene.bob, &scene.app).await;
+            assert_eq!(status, StatusCode::OK, "{listed}");
+        }
+    }
+    let received = scene.launched().await;
+    let (status, form) = scene
+        .server
+        .callback(
+            &received,
+            json!({ "type": "modal", "data": { "custom_id": "fiche", "title": "Fiche",
+                "components": [{ "custom_id": "texte", "label": "Texte" }] } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{form}");
+    let submit = json!({ "type": "modal_submit", "modal_id": form["id"],
+        "values": [{ "custom_id": "texte", "value": "un mot privé" }] });
+    assert_eq!(
+        scene.server.drop_at(&install, &scene.bob).await,
+        StatusCode::OK
+    );
+    for back in [false, true] {
+        if back {
+            let (status, listed) = scene.server.install(&scene.bob, &scene.app).await;
+            assert_eq!(status, StatusCode::OK, "{listed}");
+        }
+        let (status, refused) = scene
+            .server
+            .send(Method::POST, "/interactions", &scene.bob, submit.clone())
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    }
+    assert!(scene.server.history(&scene.carol, room).await.is_empty());
+
+    let received = scene.launched().await;
+    scene
+        .server
+        .made(
+            Method::PUT,
+            &format!("/applications/{}/commands", scene.app.id),
+            &scene.app.robot,
+            json!([]),
+        )
+        .await;
+    let (status, receipt) = scene
+        .server
+        .callback(&received, says("commande retirée depuis"))
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the answer the person asked for still arrives: {receipt}"
+    );
+    let (status, gone) = scene
+        .server
+        .run(&scene.bob, room, scene.note, json!([]))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{gone}");
+}
+
+#[tokio::test]
+async fn a_group_that_changes_while_the_application_thinks_keeps_its_own_rules() {
+    let mut scene = Scene::installed("groupe").await;
+    let (alice, bob, carol, dev) = (
+        scene.alice.clone(),
+        scene.bob.clone(),
+        scene.carol.clone(),
+        scene.dev.clone(),
+    );
+    for friend in [&alice, &carol, &dev] {
+        scene.server.befriend(&bob, friend).await;
+    }
+    let group = scene.server.direct(&bob, &[&alice, &carol]).await;
+    let seat = |person: &Account| format!("/dms/{group}/recipients/{}", person.id);
+    let thinks = json!({ "type": "deferred_channel_message" });
+    let edit = |text: &str| Some(json!({ "content": text }));
+
+    let received = scene.launched_in(group, json!([])).await;
+    let (status, placeholder) = scene.server.callback(&received, thinks.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{placeholder}");
+    let mut left = scene.server.connect(&carol).await;
+    let mut arrived = scene.server.connect(&dev).await;
+    scene
+        .server
+        .made(Method::PUT, &seat(&dev), &bob, json!({}))
+        .await;
+    assert_eq!(
+        scene.server.drop_at(&seat(&carol), &bob).await,
+        StatusCode::OK
+    );
+    let (status, answered) = scene
+        .server
+        .token_route(
+            Method::PATCH,
+            &received,
+            "messages/@original",
+            edit("réponse du groupe"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answered}");
+    let told = event(&mut arrived, "DM_MESSAGE_UPDATE", |data| {
+        data["id"] == placeholder["id"]
+    })
+    .await;
+    assert_eq!(told["content"], "réponse du groupe");
+    let elsewhere = scene.server.direct(&bob, &[&carol]).await;
+    scene
+        .server
+        .made(
+            Method::POST,
+            &format!("/dms/{elsewhere}/messages"),
+            &bob,
+            json!({ "content": "à part" }),
+        )
+        .await;
+    let (seen, _) = seen_until(&mut left, "DM_MESSAGE_CREATE", |data| {
+        data["message"]["content"] == "à part"
+    })
+    .await;
+    assert!(
+        !seen.iter().any(|name| name.starts_with("DM_MESSAGE")),
+        "{seen:?}"
+    );
+
+    let received = scene.launched_in(group, json!([])).await;
+    let (status, placeholder) = scene.server.callback(&received, thinks.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{placeholder}");
+    for (one, other) in [(&alice, &bob), (&bob, &dev)] {
+        scene
+            .server
+            .made(
+                Method::PUT,
+                &format!("/friends/{}/block", other.id),
+                one,
+                json!({}),
+            )
+            .await;
+    }
+    let (status, answered) = scene
+        .server
+        .token_route(
+            Method::PATCH,
+            &received,
+            "messages/@original",
+            edit("malgré les blocages, comme un message de Bob"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answered}");
+    let kept = scene
+        .server
+        .read(&format!("/dms/{group}/messages?limit=50"), &alice)
+        .await;
+    let answer = kept
+        .as_array()
+        .expect("messages")
+        .iter()
+        .find(|message| message["id"] == placeholder["id"])
+        .expect("the answer")
+        .clone();
+    assert_eq!(answer["app"]["interaction"]["personal"], true);
+    assert_eq!(id_of(&answer["app"]["interaction"]["user_id"]), bob.id);
+
+    let answered = scene.launched_in(group, json!([])).await;
+    let (status, placeholder) = scene.server.callback(&answered, thinks).await;
+    assert_eq!(status, StatusCode::OK, "{placeholder}");
+    let waiting = scene.launched_in(group, json!([])).await;
+    assert_eq!(
+        scene.server.drop_at(&seat(&bob), &bob).await,
+        StatusCode::OK
+    );
+    let (status, dead) = scene
+        .server
+        .callback(&waiting, says("après le départ"))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{dead}");
+    for (method, route, body) in [
+        (Method::PATCH, "messages/@original", edit("après le départ")),
+        (Method::POST, "followups", edit("après le départ")),
+        (Method::DELETE, "messages/@original", None),
+    ] {
+        let (status, dead) = scene
+            .server
+            .token_route(method, &answered, route, body)
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{route}: {dead}");
+    }
+    let kept = scene
+        .server
+        .read(&format!("/dms/{group}/messages?limit=50"), &alice)
+        .await;
+    assert!(!kept.to_string().contains("après le départ"), "{kept}");
+}
+
+#[tokio::test]
+async fn a_private_answer_says_it_comes_from_an_application_wherever_it_is_read() {
+    let mut scene = Scene::installed("etiquette").await;
+    let (alice, bob, carol) = (scene.alice.clone(), scene.bob.clone(), scene.carol.clone());
+    for friend in [&alice, &carol] {
+        scene.server.befriend(&bob, friend).await;
+    }
+    scene.server.befriend(&carol, &alice).await;
+    let group = scene.server.direct(&bob, &[&alice, &carol]).await;
+    let received = scene.launched_in(group, json!([])).await;
+    let (status, receipt) = scene
+        .server
+        .callback(&received, says(&format!("jardinage pour <@{}>", carol.id)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    let answer = id_of(&receipt["id"]);
+    let (status, pinned) = scene
+        .server
+        .send(
+            Method::PUT,
+            &format!("/dms/{group}/pins/{answer}"),
+            &carol,
+            json!({}),
+        )
+        .await;
+    assert!(status.is_success(), "{pinned}");
+    let (status, saved) = scene
+        .server
+        .send(
+            Method::POST,
+            "/users/@me/bookmarks",
+            &carol,
+            json!({ "dm_id": group, "message_id": answer }),
+        )
+        .await;
+    assert!(status.is_success(), "{saved}");
+    for (path, list) in [
+        (format!("/dms/{group}/messages"), ""),
+        (format!("/dms/{group}/pins"), ""),
+        (format!("/dms/search?q=jardinage&dm_id={group}"), "/hits"),
+        ("/users/@me/bookmarks".to_string(), ""),
+        ("/users/@me/mentions".to_string(), "/mentions"),
+    ] {
+        let read = scene.server.read(&path, &carol).await;
+        let entries = read.pointer(list).and_then(Value::as_array).expect("list");
+        let found = entries
+            .iter()
+            .map(|entry| entry.get("message").unwrap_or(entry))
+            .find(|message| message["id"] == receipt["id"])
+            .unwrap_or_else(|| panic!("{path}: {read}"));
+        assert_eq!(found["app"]["interaction"]["personal"], true, "{path}");
+        assert_eq!(id_of(&found["author_id"]), scene.app.robot.id, "{path}");
+    }
+
+    let direct = scene.server.direct(&carol, &[&alice]).await;
+    let plain = scene
+        .server
+        .made(
+            Method::POST,
+            &format!("/dms/{group}/messages"),
+            &carol,
+            json!({ "content": "de ma main" }),
+        )
+        .await;
+    for (source, robot) in [(answer, true), (id_of(&plain["id"]), false)] {
+        scene
+            .server
+            .made(
+                Method::POST,
+                &format!("/dms/{group}/messages/{source}/forward"),
+                &carol,
+                json!({ "dm_id": direct }),
+            )
+            .await;
+        let read = scene
+            .server
+            .read(&format!("/dms/{direct}/messages"), &alice)
+            .await;
+        let relayed = read
+            .as_array()
+            .expect("messages")
+            .iter()
+            .find(|message| message["forwarded"]["message_id"] == json!(source))
+            .unwrap_or_else(|| panic!("{read}"));
+        assert_eq!(
+            relayed["forwarded"]["author_bot"] == true,
+            robot,
+            "{relayed}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1607,7 +1938,8 @@ async fn an_answer_still_on_its_way_never_arrives_after_the_uninstall() {
             let received = scene.launched().await;
             let (status, receipt) = scene.server.callback(&received, says("réponse")).await;
             assert_eq!(status, StatusCode::OK, "{receipt}");
-            let late = held(&scene.server, method, &received, route).await;
+            let body = json!({ "content": "arrivée trop tard" });
+            let late = held(&scene.server, method, &received, route, body).await;
             assert_eq!(
                 scene.server.drop_at(&install, &scene.bob).await,
                 StatusCode::OK

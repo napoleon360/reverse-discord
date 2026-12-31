@@ -1,5 +1,5 @@
 use super::embeds::{self, EmbedTarget, LinkRef};
-use super::emojis::{canonical_content, stored_reaction, usable_reaction};
+use super::emojis::{canonical_content, launched_content, stored_reaction, usable_reaction};
 use super::guilds::validated_name;
 use super::mentions::{self, Naming};
 use super::messages::{
@@ -1648,7 +1648,7 @@ pub(super) async fn deliver_personal(
     let attachment_ids = validated_attachments(&attachment_ids)?;
     let sending = delivery(&content, false, None, now_secs())?;
     let content = validated_content(
-        &canonical_content(state, launcher, &sending.content).await?,
+        &launched_content(state, launcher, &sending.content).await?,
         attachment_ids.len() + usize::from(super::messages::carries_parts(Some(&app))),
     )?;
     let found = mentions::in_dm(&channel, &content, Naming::Identifiers);
@@ -1828,11 +1828,11 @@ pub(super) async fn rewrite_rich(
     let stored = attachments::for_dm_messages(&state.db.pool, &[current.id]).await?;
     let attached = stored.get(&current.id).map_or(0, Vec::len);
     let filled = super::messages::carries_parts(Some(&app));
-    let speaker = app.launched_by().unwrap_or(current.author_id);
-    let content = validated_content(
-        &canonical_content(state, speaker, raw).await?,
-        attached + usize::from(filled),
-    )?;
+    let spelled = match app.launched_by() {
+        Some(launcher) => launched_content(state, launcher, raw).await?,
+        None => canonical_content(state, current.author_id, raw).await?,
+    };
+    let content = validated_content(&spelled, attached + usize::from(filled))?;
     let found = mentions::in_dm(channel, &content, Naming::of(app.launched_by()));
     let author = current.author_id;
     let next = DmMessage {

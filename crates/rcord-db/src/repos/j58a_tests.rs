@@ -333,6 +333,7 @@ async fn forwards_and_reports_store_their_spoiler_flag_beside_the_untouched_text
             message_id: MessageId::from_u64(600),
             author_id: Some(BOB),
             author_name: "bob".into(),
+            author_bot: false,
             content: hostile.into(),
             attachment_count: 0,
             spoiler,

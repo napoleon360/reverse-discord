@@ -88,11 +88,15 @@ Le message a pour auteur le robot et pour responsable la personne qui a lancé l
 | 6.5 | Export des données | `messages` et `dm_messages` contiennent la réponse et, dans `app`, la commande, les fiches et les boutons ; les fichiers joints par l'application n'y sont pas | adapté à rcord |
 | 6.6 | Ignorer la personne | La réponse sort des non-lus, des mentions et de la boîte de réception | adapté à rcord |
 | 6.7 | Suppression du compte | Le message reste et porte « utilisateur supprimé », comme un message ordinaire ; un résumé qui le citait n'est pas refait, car il ne nomme que le robot | adapté à rcord, exception voulue |
-| 6.8 | Transfert, annonce relayée, rappel, message enregistré, épingle, réponse citée | Le nom affiché est celui du robot, auteur du message (une annonce relayée porte le nom du serveur et du salon, comme toute annonce) ; les boutons ne suivent pas. Publier une réponse dans un salon d'annonces demande « Gérer les messages » | adapté à rcord, exception voulue |
+| 6.8 | Transfert, annonce relayée, rappel, message enregistré, épingle, réponse citée | Le nom affiché est celui du robot, auteur du message, suivi de la marque « APP » (« (application) » dans un rappel) (une annonce relayée porte le nom du serveur et du salon, comme toute annonce) ; les boutons ne suivent pas. Publier une réponse dans un salon d'annonces demande « Gérer les messages » | adapté à rcord, exception voulue |
 | 6.9 | Répondre à la réponse en mentionnant l'auteur | Le robot est mentionné, pas la personne | adapté à rcord, exception voulue |
 | 6.10 | Statistiques du serveur, guide d'accueil, automatisations, page publique | La réponse n'y compte pas : elle ne fait avancer ni ne déclenche rien | adapté à rcord, exception voulue |
 | 6.11 | Filtres et `/clear membre:` du robot officiel Nex | Nex juge la réponse comme un message de la personne (textes, fiches, boutons) et `/clear` la prend avec les messages de la personne ; ni niveaux, ni commandes personnalisées | adapté à rcord |
 | 6.12 | Résumé montré aux parents | Aucun message n'y figure ; un compte protégé n'a pas d'application personnelle | adapté à rcord |
+| 6.13 | Marque « APP » en message privé et en groupe | Même étiquette que dans un salon : message, réponse citée, épingle, recherche, boîte de réception, transfert, message enregistré. La liste des conversations n'a pas d'aperçu du dernier message | identique |
+| 6.14 | Notification à l'écran et poussée | « Rappels (application), utilisée par Alice » ; rien n'est envoyé à une personne qui a bloqué ou ignoré l'une ou l'autre | adapté à rcord |
+| 6.15 | Bannir l'application d'un serveur | Le robot se bannit depuis sa fiche, ouverte par son nom, sans être membre ; ses commandes n'y servent plus à personne | adapté à rcord |
+| 6.16 | Commande retirée pendant que l'application répond | La réponse déjà demandée arrive encore ; aucune nouvelle ne part | adapté à rcord |
 
 ## Administration
 

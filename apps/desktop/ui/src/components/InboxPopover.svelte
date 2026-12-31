@@ -13,7 +13,7 @@
   import { sortReminders, whenLabel } from "../lib/reminderTimes";
   import { badgeLabel, unseenReminders } from "../lib/signature";
   import { pushToast } from "../lib/toasts";
-  import { app, dmTitle, findUser, isUnread, jumpToReminder, lookupUser, messageExcerpt, reminderSummary, revealDmMessage, revealMessage, scopeMuted } from "../lib/store";
+  import { app, authorBadge, dmTitle, findUser, isUnread, jumpToReminder, lookupUser, messageExcerpt, reminderSummary, revealDmMessage, revealMessage, scopeMuted } from "../lib/store";
   import { attempt } from "../lib/lateActions";
   import { markRemindersSeen } from "../lib/accountActions";
   import { scheduledMessages, scheduledPanel, waiting } from "../lib/scheduledState";
@@ -386,6 +386,14 @@
   }
 </script>
 
+{#snippet who(message: Message | DmMessage)}
+  {@const badge = authorBadge($app, message)}
+  <span class="who">
+    {author(message.author_id)}
+    {#if badge !== null}<span class="ui-badge" data-testid="inbox-author-badge">{badge}</span>{/if}
+  </span>
+{/snippet}
+
 <button type="button" class="veil" aria-label="Fermer la boîte de réception" onclick={close}></button>
 <div
   class="inbox ui-glass"
@@ -494,7 +502,7 @@
               </div>
               {#each recent as message (message.id)}
                 <button type="button" class="preview" onclick={() => openUnread(entry)}>
-                  <span class="who">{author(message.author_id)}</span>
+                  {@render who(message)}
                   <span class="what">{messageExcerpt($app, message, 140)}</span>
                   <time>{formatTime(message.id)}</time>
                 </button>
@@ -535,7 +543,7 @@
               onclick={() => openMention(entry)}
             >
               <span class="meta">
-                <span class="who">{author(entry.message.author_id)}</span>
+                {@render who(entry.message)}
                 {#if entry.close_friend === true || entry.reason === "close_friend"}
                   <span class="ui-badge warning" title="Ami proche"><Icon name="star" size={10} />Ami proche</span>
                 {/if}
@@ -587,7 +595,7 @@
           <li class="item" data-testid="inbox-bookmark-item" data-message={entry.message.id}>
             <button type="button" class="mention" onclick={() => openBookmark(entry)}>
               <span class="meta">
-                <span class="who">{author(entry.message.author_id)}</span>
+                {@render who(entry.message)}
                 <time>{formatTime(entry.message.id)}</time>
               </span>
               <span class="place">{placeOf(entry)}</span>

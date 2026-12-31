@@ -6,6 +6,7 @@
   import { relink, relinked } from "../lib/relink";
   import {
     app,
+    authorBadge,
     dmTitle,
     findUser,
     mentionContext,
@@ -160,6 +161,7 @@
           authorName={displayName(author, message.author_id)}
           avatarUrl={author?.avatar_url ?? null}
           accent={accentColor(message.author_id)}
+          badge={authorBadge($app, message)}
           context={mentionContext($app, message)}
           poll={message.poll ?? null}
           embeds={file === null ? message.embeds : undefined}

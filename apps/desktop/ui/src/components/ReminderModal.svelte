@@ -11,7 +11,7 @@
     whenLabel,
   } from "../lib/reminderTimes";
   import { displayName } from "../lib/format";
-  import { app, findUser, messageExcerpt } from "../lib/store";
+  import { app, authorBadge, findUser, messageExcerpt } from "../lib/store";
   import { attempt } from "../lib/lateActions";
   import Icon from "./Icon.svelte";
 
@@ -31,6 +31,7 @@
       ? ($app.messages.find((entry) => entry.id === target.messageId) ?? null)
       : ($app.dmMessages.find((entry) => entry.id === target.messageId) ?? null),
   );
+  const badge = $derived(message === null ? null : authorBadge($app, message));
   const chosen = $derived(parseLocalInput(when));
   const secret = $derived(target.kind === "dm" && $app.dms.some((dm) => dm.id === target.dmId && dm.is_encrypted === true));
 
@@ -92,7 +93,7 @@
     <div class="ui-dialog-body">
       {#if message !== null}
         <blockquote class="quote">
-          <strong>{displayName(findUser($app, message.author_id), message.author_id)}</strong>
+          <strong>{displayName(findUser($app, message.author_id), message.author_id)}{#if badge !== null}&nbsp;<span class="ui-badge" data-testid="quote-badge">{badge}</span>{/if}</strong>
           <span>{messageExcerpt($app, message, 160)}</span>
         </blockquote>
       {/if}

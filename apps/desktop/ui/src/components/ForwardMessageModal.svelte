@@ -7,7 +7,7 @@
   import type { ChatPlace } from "../lib/chatOverlay";
   import { displayName } from "../lib/format";
   import { forwardPreview } from "../lib/markdown";
-  import { app, findUser, messageExcerpt } from "../lib/store";
+  import { app, authorBadge, findUser, messageExcerpt } from "../lib/store";
   import Icon from "./Icon.svelte";
 
   type Props = { place: ChatPlace; messageId: Id; onclose: () => void };
@@ -21,6 +21,7 @@
       : ($app.dmMessages.find((entry) => entry.id === messageId) ?? null),
   );
 
+  const badge = $derived(message === null ? null : authorBadge($app, message));
   const names = $derived(new Map($app.channels.map((channel) => [channel.id, channel.name])));
 
   let targets = $state<ForwardTarget[] | null>(null);
@@ -104,7 +105,7 @@
     <div class="ui-dialog-body">
       {#if message !== null}
         <blockquote class="quote">
-          <strong>{displayName(findUser($app, message.author_id), message.author_id)}</strong>
+          <strong>{displayName(findUser($app, message.author_id), message.author_id)}{#if badge !== null}&nbsp;<span class="ui-badge" data-testid="quote-badge">{badge}</span>{/if}</strong>
           <span>{forwardPreview(message.content, "spoiler" in message && message.spoiler === true, message.forwarded, 160, names) ?? messageExcerpt($app, message, 160)}</span>
         </blockquote>
       {/if}

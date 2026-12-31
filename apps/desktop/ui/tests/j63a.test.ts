@@ -190,3 +190,30 @@ test("settings know the four modes and the offer, and refusals say what to do", 
   assert.match(refused(40160), /Alice a reçu vos trois premiers messages/);
   assert.match(refused(40161), /Acceptez d'abord/);
 });
+
+test("a notification names the application it has never seen and who ran it, but nothing to someone who blocked that person", async () => {
+  const robot = { id: "90", username: "rappels", display_name: "Rappels", bot: true };
+  const launched = (channel: { id: string }): void => {
+    next += 1;
+    const app = { interaction: { id: "8", command_name: "rappel", user_id: BOB.id, user_name: BOB.username, personal: true } };
+    dispatch("DM_MESSAGE_CREATE", { channel, message: { id: String(next), dm_id: channel.id, author_id: robot.id, content: "salut", reply_to: null, app } });
+  };
+  const told: string[] = [];
+  answers.set("GET /users/90", robot);
+  try {
+    await arrive([]);
+    store.setAlertWatcher((alert) => told.push(alert.title));
+    launched(DIRECT);
+    await turns();
+    launched(GROUP);
+    await turns();
+    assert.deepEqual(told, ["Rappels (application), utilisée par bob", "Rappels (application), utilisée par bob — Trio"]);
+    app.update((state) => ({ ...state, relationships: [{ kind: "blocked", user: BOB }] as never }));
+    launched(GROUP);
+    await turns();
+    assert.equal(told.length, 2);
+  } finally {
+    store.setAlertWatcher(null);
+    answers.delete("GET /users/90");
+  }
+});

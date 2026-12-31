@@ -29,7 +29,7 @@
   import OfficialBadge from "./OfficialBadge.svelte";
   import TagPill from "./TagPill.svelte";
 
-  type ReplyPreview = { author: string; content: string };
+  type ReplyPreview = { author: string; content: string; badge?: string | null };
 
   type ReactorList = { count: number; names: string[] };
 
@@ -655,6 +655,7 @@
     <button type="button" class="reply-context" onclick={() => onjumpreply?.()}>
       <span class="reply-arrow" aria-hidden="true"><Icon name="thread" size={14} /></span>
       <strong>{replyPinged ? "@" : ""}{reply.author}</strong>
+      {#if reply.badge}<span class="app-badge" data-testid="reply-badge">{reply.badge}</span>{/if}
       <span class="reply-excerpt">{plainExcerpt(reply.content)}</span>
     </button>
   {:else if replyMissing}
@@ -784,7 +785,7 @@
         {#if forwarded && !hidden}
           <div class="forwarded" data-testid="forwarded-message">
             <span class="forwarded-tag"><span class="forward-mark"><Icon name="reply" size={12} /></span>Transféré</span>
-            <span class="forwarded-author">{forwarded.author_name === "" ? "Utilisateur supprimé" : forwarded.author_name}</span>
+            <span class="forwarded-author">{forwarded.author_name === "" ? "Utilisateur supprimé" : forwarded.author_name}{#if forwarded.author_bot}&nbsp;<span class="app-badge" data-testid="forward-badge">APP</span>{/if}</span>
             {#if forwardHidden}
               {@render veil("forward-veil", "Spoiler : afficher le message transféré", (shown) => (forwardUnveiled = shown))}
             {:else if forwardedBlocks.length > 0}

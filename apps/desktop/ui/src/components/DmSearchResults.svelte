@@ -2,7 +2,7 @@
   import type { DmMessage, SearchSort } from "../lib/api";
   import { closeDmSearch, dmSearchMore, resortDmSearch } from "../lib/dmSearch";
   import { accentColor, displayName } from "../lib/format";
-  import { app, dmTitle, findUser, hushed, mentionContext, revealDmMessage } from "../lib/store";
+  import { app, authorBadge, dmTitle, findUser, hushed, mentionContext, revealDmMessage } from "../lib/store";
   import Icon from "./Icon.svelte";
   import IgnoredMessage from "./IgnoredMessage.svelte";
   import { relink, relinked } from "../lib/relink";
@@ -91,6 +91,7 @@
           authorName={displayName(author, hit.message.author_id)}
           avatarUrl={author?.avatar_url ?? null}
           accent={accentColor(hit.message.author_id)}
+          badge={authorBadge($app, hit.message)}
           context={mentionContext($app, hit.message)}
           poll={hit.message.poll ?? null}
           embeds={hit.message.embeds}

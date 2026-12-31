@@ -17,6 +17,7 @@
     findUser,
     hushed,
     jumpToMessage,
+    authorBadge,
     launcherOf,
     lookupUser,
     memberColor,
@@ -71,19 +72,7 @@
       lookupUser(message.author_id);
     }
   });
-  const badge = $derived(
-    message.app?.webhook_id !== undefined
-      ? "WEBHOOK"
-      : message.app?.automation_id !== undefined
-        ? "AUTO"
-        : message.app?.feed_id !== undefined
-        ? "FLUX"
-        : message.app?.follow_id !== undefined
-        ? "SUIVI"
-        : message.author_bot === true || author?.bot === true
-        ? "APP"
-        : null,
-  );
+  const badge = $derived(authorBadge($app, message));
   const own = $derived($app.user?.id === message.author_id);
   const mayErase = $derived(own || ($app.user !== null && launcherOf(message) === $app.user.id));
   const worn = $derived(message.app === undefined ? memberCosmetics(author?.cosmetics, profile) : undefined);
@@ -131,6 +120,7 @@
       : {
           author: replyTarget.app?.author_name ?? displayName(findUser($app, replyTarget.author_id), replyTarget.author_id),
           content: messageExcerpt($app, replyTarget),
+          badge: authorBadge($app, replyTarget),
         },
   );
 

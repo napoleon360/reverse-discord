@@ -1,19 +1,21 @@
 <script lang="ts">
   import type { DmMessage, Message } from "../lib/api";
   import { displayName } from "../lib/format";
-  import { app, findUser, messageExcerpt } from "../lib/store";
+  import { app, authorBadge, findUser, messageExcerpt } from "../lib/store";
   import { setReplyPing } from "../lib/sharedActions";
   import Icon from "./Icon.svelte";
 
   type Props = { message: Message | DmMessage; ondismiss: () => void };
 
   let { message, ondismiss }: Props = $props();
+
+  const badge = $derived(authorBadge($app, message));
 </script>
 
 <div class="replying" role="status" data-testid="reply-banner">
   <span class="reply-mark" aria-hidden="true"><Icon name="reply" size={14} /></span>
   <span class="reply-text">
-    Réponse à <strong>{displayName(findUser($app, message.author_id), message.author_id)}</strong>
+    Réponse à <strong>{displayName(findUser($app, message.author_id), message.author_id)}{#if badge !== null}&nbsp;<span class="ui-badge" data-testid="quote-badge">{badge}</span>{/if}</strong>
     <span class="excerpt">{messageExcerpt($app, message, 90)}</span>
   </span>
   {#if message.author_id !== $app.user?.id}

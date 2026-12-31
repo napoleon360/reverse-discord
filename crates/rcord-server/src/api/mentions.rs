@@ -77,6 +77,39 @@ impl Mentions {
     pub fn mention_everyone(&self) -> bool {
         self.everyone || self.here
     }
+
+    pub fn counted(&self, naming: Naming) -> usize {
+        match naming {
+            Naming::Names => {
+                self.users.len() + self.role_ids.len() + usize::from(self.mention_everyone())
+            }
+            Naming::Identifiers => written(&self.content),
+        }
+    }
+}
+
+fn written(content: &str) -> usize {
+    let mut people: Vec<UserId> = Vec::new();
+    let mut roles: Vec<RoleId> = Vec::new();
+    let mut everyone = false;
+    for spot in mention_scan::live_spots(content) {
+        let text = &content[spot.bytes];
+        match spot.kind {
+            SpotKind::User => {
+                if let Some(id) = token_id(text, "<@") {
+                    push_unique(&mut people, id);
+                }
+            }
+            SpotKind::Role => {
+                if let Some(id) = token_id(text, "<@&") {
+                    push_unique(&mut roles, id);
+                }
+            }
+            SpotKind::Everyone | SpotKind::Here => everyone = true,
+            SpotKind::At | SpotKind::Channel => {}
+        }
+    }
+    people.len() + roles.len() + usize::from(everyone)
 }
 
 impl Directory {
@@ -636,6 +669,9 @@ mod tests {
             Naming::Identifiers,
         );
         assert_eq!(untold.content, "@alice @everyone <@11> <@12>");
+        assert_eq!(untold.counted(Naming::Identifiers), 3);
+        assert_eq!(untold.counted(Naming::Names), 2);
+        assert_eq!(found.counted(Naming::Names), 3);
         assert_eq!(untold.users[0].id, BOB);
         assert_eq!((untold.users.len(), untold.everyone), (1, true));
         let plain = in_dm(&channel, "bonjour", Naming::Names);

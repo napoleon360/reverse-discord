@@ -15,7 +15,7 @@
   import { openFullProfile } from "../lib/profileModal";
   import { LOCKED_MESSAGE, UNENCRYPTED_BADGE, lockedOut, secretSendBlock, unencryptedInSecret } from "../lib/secretGate";
   import type { SecretVaultStatus } from "../lib/secretGate";
-  import { app, closedDmSearch, editableContent, findUser, hushed, jumpToDmMessage, launcherOf, mentionContext, messageExcerpt, openChannelLink, openProfile, pendingReminder, postPoll, savedKey, editLastMessage, inDmCall, setAttention, settleEditRequest } from "../lib/store";
+  import { app, authorBadge, closedDmSearch, editableContent, findUser, hushed, jumpToDmMessage, launcherOf, mentionContext, messageExcerpt, openChannelLink, openProfile, pendingReminder, postPoll, savedKey, editLastMessage, inDmCall, setAttention, settleEditRequest } from "../lib/store";
   import { endCamera, startCamera } from "../lib/voiceSession";
   import { hideEmbeds } from "../lib/messageActions";
   import { dmMentionDirectory } from "../lib/deferredActions";
@@ -304,7 +304,7 @@
     return author !== null && (message.mentions ?? []).some((user) => user.id === author);
   }
 
-  function replyPreview(message: DmMessage): { author: string; content: string } | null {
+  function replyPreview(message: DmMessage): { author: string; content: string; badge: string | null } | null {
     const target =
       message.reply_to === null || message.reply_to === undefined
         ? null
@@ -315,6 +315,7 @@
     return {
       author: displayName(findUser($app, target.author_id), target.author_id),
       content: messageExcerpt($app, target),
+      badge: authorBadge($app, target),
     };
   }
 
@@ -612,7 +613,7 @@
     canDelete={interactive && (own || (selfId !== null && launcherOf(message) === selfId)) && !official}
     official={fromSystem}
     officialBot={author?.official === true}
-    badge={unencryptedInSecret(message, secret) ? UNENCRYPTED_BADGE : null}
+    badge={unencryptedInSecret(message, secret) ? UNENCRYPTED_BADGE : authorBadge($app, message)}
     lead={launcherOf(message) === null ? undefined : usedBy}
     extra={noticeAction === undefined && card === undefined && !opaque && message.app === undefined ? undefined : noticeButton}
     onreact={(emoji, burst) => void toggleDmReaction(message.id, emoji, burst)}

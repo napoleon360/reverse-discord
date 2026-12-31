@@ -3,7 +3,7 @@ use super::audit::Audit;
 use super::automod;
 use super::automod_ai;
 use super::embeds::{self, EmbedTarget, LinkRef};
-use super::emojis::canonical_content;
+use super::emojis::{canonical_content, launched_content};
 use super::mentions::{self, Naming};
 use super::moderation::require_participation;
 use super::polls::validated_poll;
@@ -536,8 +536,12 @@ pub(super) async fn compose(
         return Err(AppError::BadRequest(THREAD_EPHEMERAL.into()));
     }
     let sending = delivery(&body.content, body.silent, body.ttl_secs, now_secs())?;
+    let spelled = match launcher {
+        Some(launcher) => launched_content(state, launcher, &sending.content).await?,
+        None => canonical_content(state, user_id, &sending.content).await?,
+    };
     let content = validated_content(
-        &canonical_content(state, speaker, &sending.content).await?,
+        &spelled,
         attachment_ids.len()
             + usize::from(poll.is_some())
             + usize::from(carries_parts(app.as_ref()))
@@ -582,9 +586,7 @@ pub(super) async fn compose(
                 ),
                 poll.as_ref(),
             ),
-            mentions: found.users.len()
-                + found.role_ids.len()
-                + usize::from(found.mention_everyone()),
+            mentions: found.counted(naming),
             posted: true,
             spoiler: body
                 .forwarded
@@ -906,7 +908,7 @@ pub(super) async fn revise_from_app(
     let speaker = launcher.unwrap_or(current.author_id);
     require_participation(state, channel.guild_id, speaker).await?;
     let raw = match launcher {
-        Some(launcher) => canonical_content(state, launcher, raw).await?,
+        Some(launcher) => launched_content(state, launcher, raw).await?,
         None => raw.to_string(),
     };
     let content = validated_content(
@@ -923,9 +925,7 @@ pub(super) async fn revise_from_app(
             author: speaker,
             granted: access.granted,
             content: &screened_text(&content, Some(&app)),
-            mentions: found.users.len()
-                + found.role_ids.len()
-                + usize::from(found.mention_everyone()),
+            mentions: found.counted(naming),
             posted: false,
             spoiler: current.spoiler,
             written: launched.as_deref().map(|text| Written {

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { before, test } from "node:test";
+import { get } from "svelte/store";
 import type { AvailableCommand, InstallPreview } from "../src/lib/appTypes.ts";
 import { installPage } from "./support/dom.ts";
 import { parseMarkup } from "./support/markup.ts";
@@ -11,6 +13,7 @@ type Oauth = typeof import("../src/lib/oauth.ts");
 type Kit = typeof import("../src/lib/botKit.ts");
 type Personal = typeof import("../src/lib/personalApps.ts");
 type Api = typeof import("../src/lib/api.ts");
+type Shared = typeof import("../src/lib/sharedActions.ts");
 
 const nothing = (): void => undefined;
 const LAUNCHER = "2";
@@ -32,6 +35,7 @@ let oauth: Oauth;
 let kit: Kit;
 let personal: Personal;
 let api: Api;
+let shared: Shared;
 
 before(async () => {
   installPage("https://rcord.test/oauth2/authorize?client_id=5&scope=applications.commands");
@@ -41,6 +45,7 @@ before(async () => {
   kit = await sharedModule<Kit>("lib/botKit");
   personal = await sharedModule<Personal>("lib/personalApps");
   api = await sharedModule<Api>("lib/api");
+  shared = await sharedModule<Shared>("lib/sharedActions");
   store.app.update((state) => ({ ...state, user: { id: VIEWER, username: "nora", display_name: "Nora", avatar_url: null } }) as never);
 });
 
@@ -92,6 +97,58 @@ test("the answer of an application is folded with the person who ran it, ignored
   assert.equal(store.hushed(state({ relationships: [{ kind: "blocked", user: { id: ROBOT } }] }), own), true);
   assert.equal(store.hushed(state({ relationships: [{ kind: "friend", user: { id: LAUNCHER } }] }), own), false);
   assert.equal(store.hushed(state({ ignoredUsers: [LAUNCHER] }), served), false);
+});
+
+test("an application that borrows the name of a person is still said to be one, everywhere it is read", async () => {
+  const known = { id: ROBOT, username: "carnet", display_name: "Alice", avatar_url: null, bot: true };
+  const person = { id: LAUNCHER, username: "alice", display_name: "Alice", avatar_url: null };
+  const own = answer(LAUNCHER) as never;
+  const state = (directory: Record<string, unknown>): never => ({ ...get(store.app), directory }) as never;
+  const both = state({ [ROBOT]: known, [LAUNCHER]: person });
+  assert.equal(store.authorBadge(state({}), own), "APP", "even before the robot is known");
+  assert.equal(store.authorBadge(both, { author_id: ROBOT }), "APP");
+  assert.equal(store.authorBadge(both, { author_id: LAUNCHER }), null);
+  assert.equal(store.authorBadge(both, { author_id: LAUNCHER, app: { webhook_id: "4" } } as never), "WEBHOOK");
+  assert.equal(store.writerName(both, own), "Alice (application), utilisée par Alice");
+  assert.equal(store.writerName(state({ [LAUNCHER]: person }), own), "Application, utilisée par Alice");
+  assert.equal(store.writerName(both, { author_id: LAUNCHER }), "Alice");
+  const reminder = (author: string): never => ({ id: "1", message_id: "2", dm_id: "3", remind_at: 0, fired: true, created_at: 0, preview: { author_id: author, excerpt: "à ce soir" } }) as never;
+  assert.equal(store.reminderSummary(both, reminder(ROBOT)), "Alice (application) : à ce soir");
+  assert.equal(store.reminderSummary(both, reminder(LAUNCHER)), "Alice : à ce soir");
+
+  const context = { users: new Map(), roles: new Map(), channels: new Map(), everyone: false, selfId: null, selfRoleIds: new Set() };
+  const forwarded = { kind: "dm", channel_id: "3", message_id: "2", author_id: ROBOT, author_name: "Alice", content: "à ce soir", attachment_count: 0 };
+  const shown = async (reply: string | null, relayed: boolean): Promise<MarkupNode> =>
+    parseMarkup(
+      await renderComponent("RichMessage", {
+        id: "700",
+        content: "",
+        authorName: "Bob",
+        context,
+        reply: { author: "Alice", content: "à ce soir", badge: reply },
+        forwarded: relayed ? { ...forwarded, author_bot: true } : forwarded,
+      }),
+    );
+  const marked = await shown("APP", true);
+  assert.equal(marked.one("reply-badge").words(), "APP");
+  assert.equal(marked.one("forward-badge").words(), "APP");
+  const plain = await shown(null, false);
+  assert.equal(plain.all('[data-testid="reply-badge"]').length + plain.all('[data-testid="forward-badge"]').length, 0);
+  for (const name of ["DmConversation", "GuildMessage", "DmSearchResults", "SavedMessages", "InboxPopover", "ReplyBanner", "ForwardMessageModal", "ReminderModal"]) {
+    const source = readFileSync(new URL(`../src/components/${name}.svelte`, import.meta.url), "utf8");
+    assert.ok(source.includes("authorBadge($app, "), name);
+  }
+});
+
+test("a moderator can ban the robot of a personal application, which is not a member", () => {
+  const guild = { id: "20", name: "Maison", owner_id: VIEWER };
+  const state = (directory: Record<string, unknown>, owner = VIEWER): never =>
+    ({ ...get(store.app), user: { id: VIEWER, username: "nora" }, mode: "guild", activeGuildId: "20", guilds: [{ ...guild, owner_id: owner }], members: [], roles: [], directory }) as never;
+  const robot = { [ROBOT]: { id: ROBOT, username: "carnet", bot: true } };
+  assert.deepEqual(shared.memberModerationRights(state(robot), ROBOT), { kick: false, ban: true, timeout: false, untimeout: false });
+  assert.equal(shared.memberModerationRights(state(robot, "3"), ROBOT).ban, false, "the permission is still needed");
+  assert.equal(shared.memberModerationRights({ ...(state(robot) as object), mode: "home" } as never, ROBOT).ban, false, "a private message bans nobody from the last server");
+  assert.equal(shared.memberModerationRights(state({ [ROBOT]: { id: ROBOT, username: "parti" } }), ROBOT).ban, false, "a person who left is not offered here");
 });
 
 test("others read the buttons of an answer but only the person who ran the command can press them", async () => {

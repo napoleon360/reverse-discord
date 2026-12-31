@@ -46,8 +46,8 @@ fn sealed() -> AppError {
     AppError::Proto(ProtoError::new(FORWARD_SEALED_CODE, FORWARD_SEALED))
 }
 
-fn shown_name(user: Option<User>) -> String {
-    user.map(|user| user.display_name.unwrap_or(user.username))
+fn signature(user: Option<User>) -> (String, bool) {
+    user.map(|user| (user.display_name.unwrap_or(user.username), user.bot))
         .unwrap_or_default()
 }
 
@@ -82,13 +82,15 @@ pub(super) async fn channel_snapshot(
         .into_iter()
         .map(|role| (role.id, role.name))
         .collect();
+    let (author_name, author_bot) = signature(users::find_by_id(pool, message.author_id).await?);
     Ok(ForwardedMessage {
         kind: ForwardSourceKind::Channel,
         guild_id: Some(guild_id),
         channel_id: message.channel_id,
         message_id: message.id,
         author_id: Some(message.author_id),
-        author_name: shown_name(users::find_by_id(pool, message.author_id).await?),
+        author_name,
+        author_bot,
         content: readable_snapshot(&message.content, &message.mentions, &named_roles),
         attachment_count: message.attachments.len() as u32,
         spoiler: message.spoiler,
@@ -99,13 +101,16 @@ async fn dm_snapshot(state: &AppState, message: &DmMessage) -> AppResult<Forward
     if let Some(inner) = nested(&message.content, message.forwarded.as_deref(), false) {
         return Ok(inner);
     }
+    let (author_name, author_bot) =
+        signature(users::find_by_id(&state.db.pool, message.author_id).await?);
     Ok(ForwardedMessage {
         kind: ForwardSourceKind::Dm,
         guild_id: None,
         channel_id: message.dm_id,
         message_id: message.id,
         author_id: Some(message.author_id),
-        author_name: shown_name(users::find_by_id(&state.db.pool, message.author_id).await?),
+        author_name,
+        author_bot,
         content: readable_snapshot(&message.content, &message.mentions, &[]),
         attachment_count: message.attachments.len() as u32,
         spoiler: false,
@@ -410,6 +415,7 @@ mod tests {
             message_id: Snowflake::from_u64(3),
             author_id: Some(Snowflake::from_u64(4)),
             author_name: "alice".into(),
+            author_bot: false,
             content: content.into(),
             attachment_count: 0,
             spoiler,

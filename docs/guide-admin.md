@@ -975,7 +975,7 @@ Les membres partagent leurs thèmes, packs de sons et plugins JavaScript isolés
 
 - **Rien à activer.** L’auteur d’une application choisit dans *Paramètres → Développeurs*, « Installations possibles », si une personne peut l’installer pour elle. Chacun installe et retire les siennes dans *Paramètres → Connexions*, « Applications personnelles » (50 au plus).
 - **Ce que l’application reçoit** : la commande qu’on lui envoie, l’identité publique de la personne, les identifiants du salon et du serveur. Ni historique, ni membres, ni noms de salon ou de serveur, ni conversation secrète.
-- **Ce qu’elle écrit est jugé comme un message de la personne** : droits, mode lent, exclusion, règlement, AutoMod et ses sanctions, filtres de Nex.
+- **Ce qu’elle écrit est jugé comme un message de la personne** : droits, mode lent, exclusion, règlement, AutoMod et ses sanctions, filtres de Nex. Dans le salon de vérification, Nex ne prend pas la réponse d’une application pour le code : la personne doit l’écrire elle-même.
 - **Modérer une réponse revient à modérer la personne** : bannir en supprimant les messages récents efface aussi ses réponses, un signalement et le journal d’audit la nomment, la recherche « de : » les trouve. Le message, lui, garde le nom du robot.
-- **Couper une application** : suspendre le compte de son propriétaire la retire à toutes les personnes. La bannir d’un serveur empêche aussi de s’y servir d’elle.
+- **Couper une application** : suspendre le compte de son propriétaire la retire à toutes les personnes. Bannir son robot d’un serveur empêche aussi de s’y servir d’elle, même s’il n’en est pas membre : cliquez sur le nom du robot au-dessus d’une de ses réponses, puis « Bannir ».
 - **Sauvegarde restaurée.** `rcord-cli admin restore` et `restore.sh` effacent les applications installées par les personnes et affichent leur nombre : une ancienne sauvegarde ne ramène pas une application retirée depuis. Chacun réinstalle les siennes.

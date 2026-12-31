@@ -944,6 +944,25 @@ export function launcherOf(message: Pick<Message, "app">): Id | null {
   return run?.personal === true ? run.user_id : null;
 }
 
+export function authorBadge(state: AppState, message: Pick<Message, "app" | "author_id" | "author_bot">): string | null {
+  const parts = message.app;
+  if (parts?.webhook_id !== undefined) {
+    return "WEBHOOK";
+  }
+  if (parts?.automation_id !== undefined) {
+    return "AUTO";
+  }
+  if (parts?.feed_id !== undefined) {
+    return "FLUX";
+  }
+  if (parts?.follow_id !== undefined) {
+    return "SUIVI";
+  }
+  return message.author_bot === true || launcherOf(message) !== null || findUser(state, message.author_id)?.bot === true
+    ? "APP"
+    : null;
+}
+
 export function hushed(state: AppState, message: Pick<Message, "app" | "author_id">): boolean {
   const launcher = launcherOf(message);
   return (
@@ -2598,10 +2617,11 @@ export async function jumpToReminder(reminder: api.Reminder): Promise<void> {
 
 export function reminderSummary(state: AppState, reminder: api.Reminder): string {
   const preview = reminder.preview;
+  const author = preview === undefined ? null : findUser(state, preview.author_id);
   const excerpt =
     preview === undefined
       ? "Message supprimé ou inaccessible"
-      : `${displayName(findUser(state, preview.author_id), preview.author_id)} : ${
+      : `${displayName(author, preview.author_id)}${author?.bot === true ? " (application)" : ""} : ${
           messageExcerpt(
             state,
             {
@@ -2865,12 +2885,35 @@ export function isCloseFriend(state: AppState, userId: Id): boolean {
   return state.closeFriends.includes(userId);
 }
 
-function writerName(state: AppState, message: Message | DmMessage): string {
+function onceNamed(message: Message | DmMessage, tell: (state: AppState) => void): void {
+  const { user } = get(app);
+  if (launcherOf(message) === null || findUser(get(app), message.author_id) !== null) {
+    tell(get(app));
+    return;
+  }
+  void api
+    .getUser(message.author_id)
+    .then((robot) => {
+      if (get(app).user?.id === user?.id) {
+        app.update((state) => replaceUser(state, robot));
+      }
+    })
+    .catch(() => undefined)
+    .then(() => {
+      if (get(app).user?.id === user?.id) {
+        tell(get(app));
+      }
+    });
+}
+
+export function writerName(state: AppState, message: Pick<Message, "app" | "author_id">): string {
   const author = findUser(state, message.author_id);
   const launcher = launcherOf(message);
-  return author === null && launcher !== null
-    ? `Application de ${displayName(findUser(state, launcher), launcher)}`
-    : displayName(author, message.author_id);
+  if (launcher === null) {
+    return displayName(author, message.author_id);
+  }
+  const name = author === null ? "Application" : `${displayName(author, message.author_id)} (application)`;
+  return `${name}, utilisée par ${displayName(findUser(state, launcher), launcher)}`;
 }
 
 function notificationAlert(context: NotifyContext, message: Message | DmMessage): NotifyDecision {
@@ -4558,13 +4601,14 @@ function applyDmMessage(payload: Record<string, unknown>): void {
   if (decision === "silent") {
     return;
   }
-  const state = get(app);
-  const author = writerName(state, message);
-  announce(false, decision, {
-    title: channel.is_group ? `${author} — ${dmTitle(state, channel)}` : author,
-    body: messageExcerpt(state, message, NOTIFICATION_EXCERPT),
-    tag: `rcord-dm-${channel.id}`,
-    onActivate: () => void selectDm(channel.id),
+  onceNamed(message, (state) => {
+    const author = writerName(state, message);
+    announce(false, decision, {
+      title: channel.is_group ? `${author} — ${dmTitle(state, channel)}` : author,
+      body: messageExcerpt(state, message, NOTIFICATION_EXCERPT),
+      tag: `rcord-dm-${channel.id}`,
+      onActivate: () => void selectDm(channel.id),
+    });
   });
 }
 
@@ -4755,22 +4799,23 @@ function applyMessageCreate(payload: Record<string, unknown>): void {
   if (decision === "silent") {
     return;
   }
-  const state = get(app);
-  const author = message.app?.author_name ?? writerName(state, message);
-  const channel =
-    state.channels.find((entry) => entry.id === channelId) ??
-    state.channelIndex.find((entry) => entry.id === channelId);
-  announce(false, decision, {
-    title:
-      channel !== undefined
-        ? `${author} dans #${channel.name}`
-        : personal || role || everyone
-          ? `${author} vous a mentionné`
-          : `Nouveau message de ${author}`,
-    body: messageExcerpt(state, message, NOTIFICATION_EXCERPT),
-    tag: `rcord-mention-${channelId}`,
-    onActivate: () => void revealMessage(guildId, channelId, message.id),
-  }, personal || role || everyone);
+  onceNamed(message, (state) => {
+    const author = message.app?.author_name ?? writerName(state, message);
+    const channel =
+      state.channels.find((entry) => entry.id === channelId) ??
+      state.channelIndex.find((entry) => entry.id === channelId);
+    announce(false, decision, {
+      title:
+        channel !== undefined
+          ? `${author} dans #${channel.name}`
+          : personal || role || everyone
+            ? `${author} vous a mentionné`
+            : `Nouveau message de ${author}`,
+      body: messageExcerpt(state, message, NOTIFICATION_EXCERPT),
+      tag: `rcord-mention-${channelId}`,
+      onActivate: () => void revealMessage(guildId, channelId, message.id),
+    }, personal || role || everyone);
+  });
 }
 
 function applyMessageUpdate(payload: Record<string, unknown>): void {

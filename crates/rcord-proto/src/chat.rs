@@ -248,6 +248,8 @@ pub struct ForwardedMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_id: Option<UserId>,
     pub author_name: String,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub author_bot: bool,
     #[serde(default)]
     pub content: String,
     #[serde(default)]
@@ -715,6 +717,7 @@ mod tests {
             message_id: Snowflake::from_u64(4),
             author_id: Some(Snowflake::from_u64(5)),
             author_name: "Bob".into(),
+            author_bot: false,
             content: "coucou".into(),
             attachment_count: 1,
             spoiler: false,
@@ -723,16 +726,19 @@ mod tests {
         assert_eq!(wire["kind"], "dm");
         assert!(wire.get("guild_id").is_none());
         assert!(wire.get("spoiler").is_none());
+        assert!(wire.get("author_bot").is_none());
         let back: ForwardedMessage = serde_json::from_value(wire).expect("forwarded back");
         assert_eq!(back, forwarded);
         let hostile = "# titre\n> ```a``` ||| b |";
         let veiled = ForwardedMessage {
             content: hostile.into(),
+            author_bot: true,
             spoiler: true,
             ..forwarded.clone()
         };
         let wire = serde_json::to_value(&veiled).expect("veiled json");
         assert_eq!(wire["spoiler"], true);
+        assert_eq!(wire["author_bot"], true);
         assert_eq!(wire["content"], hostile);
         let back: ForwardedMessage = serde_json::from_value(wire).expect("veiled back");
         assert_eq!(back, veiled);

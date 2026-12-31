@@ -320,6 +320,7 @@ type ForwardRow = (
     i64,
     Option<i64>,
     String,
+    bool,
     String,
     i64,
     i64,
@@ -359,7 +360,9 @@ async fn extras(pool: &SqlitePool, ids: &[MessageId]) -> sqlx::Result<Extras> {
     }
     let rows = sqlx::query_as::<_, ForwardRow>(
         "SELECT message_id, source_kind, source_guild_id, source_channel_id, source_message_id,
-                source_author_id, author_name, content, attachment_count, spoiler
+                source_author_id, author_name,
+                EXISTS (SELECT 1 FROM users u WHERE u.id = source_author_id AND u.is_bot <> 0),
+                content, attachment_count, spoiler
          FROM message_forwards WHERE message_id IN (SELECT value FROM json_each(?))",
     )
     .bind(&listed)
@@ -373,6 +376,7 @@ async fn extras(pool: &SqlitePool, ids: &[MessageId]) -> sqlx::Result<Extras> {
         source_id,
         author_id,
         author_name,
+        author_bot,
         content,
         count,
         spoiler,
@@ -390,6 +394,7 @@ async fn extras(pool: &SqlitePool, ids: &[MessageId]) -> sqlx::Result<Extras> {
                 message_id: MessageId::from_u64(source_id as u64),
                 author_id: author_id.map(|id| UserId::from_u64(id as u64)),
                 author_name,
+                author_bot,
                 content,
                 attachment_count: u32::try_from(count).unwrap_or_default(),
                 spoiler: spoiler != 0,

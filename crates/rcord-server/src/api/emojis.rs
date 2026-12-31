@@ -1,5 +1,6 @@
 use super::audit::Audit;
 use super::guilds::{require_member, require_permission};
+use super::messages::CONTENT_MAX_CHARS;
 use super::moderation::require_participation;
 use super::profile_media::{render_blocking, serve_public, stage_field};
 use super::uploads::{invalid_multipart, io_failure};
@@ -88,35 +89,70 @@ pub(super) async fn canonical_content(
     author: UserId,
     content: &str,
 ) -> AppResult<String> {
+    let usable = usable_in(state, author, content).await?;
+    Ok(respelled(content, |token| {
+        usable
+            .get(&token.id)
+            .map(|emoji| emoji.token().canonical())
+            .unwrap_or_else(|| token.shortcode())
+    }))
+}
+
+pub(super) async fn launched_content(
+    state: &AppState,
+    launcher: UserId,
+    content: &str,
+) -> AppResult<String> {
+    let usable = usable_in(state, launcher, content).await?;
+    Ok(as_launched(content, &usable))
+}
+
+fn as_launched(content: &str, usable: &HashMap<EmojiId, CustomEmoji>) -> String {
+    let shown = respelled(content, |token| match usable.get(&token.id) {
+        Some(emoji) => EmojiToken {
+            animated: emoji.animated,
+            ..token.clone()
+        }
+        .canonical(),
+        None => token.shortcode(),
+    });
+    if shown.trim().chars().count() > CONTENT_MAX_CHARS {
+        as_shortcodes(content)
+    } else {
+        shown
+    }
+}
+
+async fn usable_in(
+    state: &AppState,
+    author: UserId,
+    content: &str,
+) -> AppResult<HashMap<EmojiId, CustomEmoji>> {
     let spans = find_tokens(content);
     if spans.is_empty() {
-        return Ok(content.to_string());
+        return Ok(HashMap::new());
     }
     let mut ids: Vec<EmojiId> = spans.iter().map(|span| span.token.id).collect();
     ids.sort_unstable();
     ids.dedup();
     ids.truncate(TOKENS_PER_MESSAGE_MAX);
-    let usable: HashMap<EmojiId, CustomEmoji> = emojis::usable(&state.db.pool, author, &ids)
+    Ok(emojis::usable(&state.db.pool, author, &ids)
         .await?
         .into_iter()
         .map(|emoji| (emoji.id, emoji))
-        .collect();
-    Ok(respelled(content, &usable))
+        .collect())
 }
 
 pub(super) fn as_shortcodes(content: &str) -> String {
-    respelled(content, &HashMap::new())
+    respelled(content, EmojiToken::shortcode)
 }
 
-fn respelled(content: &str, usable: &HashMap<EmojiId, CustomEmoji>) -> String {
+fn respelled(content: &str, spelled: impl Fn(&EmojiToken) -> String) -> String {
     let mut rewritten = String::with_capacity(content.len());
     let mut cursor = 0usize;
     for span in find_tokens(content) {
         rewritten.push_str(&content[cursor..span.start]);
-        match usable.get(&span.token.id) {
-            Some(emoji) => rewritten.push_str(&emoji.token().canonical()),
-            None => rewritten.push_str(&span.token.shortcode()),
-        }
+        rewritten.push_str(&spelled(&span.token));
         cursor = span.end;
     }
     rewritten.push_str(&content[cursor..]);
@@ -396,6 +432,28 @@ mod tests {
             "bravo :party: et :danse: 👍"
         );
         assert_eq!(as_shortcodes("rien"), "rien");
+    }
+
+    #[test]
+    fn an_emoji_keeps_the_name_an_application_gave_it_whoever_may_use_it() {
+        let emoji = CustomEmoji {
+            id: Snowflake::from_u64(42),
+            guild_id: Snowflake::from_u64(1),
+            name: "nom_du_serveur".into(),
+            creator_id: Snowflake::from_u64(2),
+            animated: true,
+            created_at: 0,
+        };
+        let usable = HashMap::from([(emoji.id, emoji)]);
+        let written = "bravo <:essai:42>";
+        let shown = as_launched(written, &usable);
+        assert_eq!(shown, "bravo <a:essai:42>");
+        let hidden = as_launched(written, &HashMap::new());
+        assert_eq!(hidden, "bravo :essai:");
+        assert_eq!(as_shortcodes(&shown), as_shortcodes(&hidden));
+        let full = format!("{}<:essai:42>", "é".repeat(CONTENT_MAX_CHARS - 11));
+        assert_eq!(full.chars().count(), CONTENT_MAX_CHARS);
+        assert_eq!(as_launched(&full, &usable), as_shortcodes(&full));
     }
 
     #[test]

@@ -204,6 +204,7 @@ async fn message_extras_hydrate_and_vanish_with_their_message() {
         message_id: MessageId::from_u64(900),
         author_id: Some(ALICE),
         author_name: "alice".into(),
+        author_bot: false,
         content: "bonjour bob".into(),
         attachment_count: 0,
         spoiler: false,
