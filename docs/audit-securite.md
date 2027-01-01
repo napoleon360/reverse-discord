@@ -107,7 +107,7 @@ Les faiblesses se concentrent sur trois familles :
 | SEC-048 | Informationnelle | fuite de contenu E2EE vers l'hébergeur | Le texte déchiffré d'une conversation secrète déclenche des requêtes vers le serveur |
 | SEC-049 | Informationnelle | cryptographie (intégrité face au serveur) | Un message non chiffré ou rejoué s'affiche sans distinction dans une conversation secrète |
 | SEC-050 | Informationnelle | corrigé (S5) | la zone où l’on écrit à quelqu’un est hors de portée des thèmes (section des mods, zone `compose`) |
-| SEC-051 | Informationnelle | non corrigé | SO-043 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
+| SEC-051 | Informationnelle | réduit | Jetons de session de l’application Windows : réduit par J68a (coffre de Windows), reste décrit dans `SECURITY.md` |
 | SEC-052 | Informationnelle | authentification | Les appareils de confiance survivent au changement de mot de passe et à la 2FA |
 | SEC-053 | Informationnelle | corrigé (S5) | le réglage dit ce qu’il ne couvre pas |
 | SEC-054 | Informationnelle | non corrigé | SO-025 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
@@ -118,7 +118,7 @@ Les faiblesses se concentrent sur trois familles :
 | SEC-059 | Informationnelle | réduit (S5) | chaque ordre au SFU porte un numéro tiré au hasard et n’est accepté qu’une fois ; le reste est suivi hors dépôt |
 | SEC-060 | Informationnelle | réduit (S5) | la lecture des messages est dite à l’installation |
 | SEC-061 | Informationnelle | corrigé (S5) | serveur et relais vocal sous deux comptes |
-| SEC-062 | Informationnelle | non corrigé | SO-050 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
+| SEC-062 | Informationnelle | défense en profondeur | Commandes de l’application de bureau : corrigé par J68a |
 | SEC-063 | Informationnelle | configuration | Durcissement du déploiement (Docker, systemd, modèle d'environnement) |
 | SEC-064 | Informationnelle | corrigé (S5) | secrets lus sur l’entrée standard, export privé |
 | SEC-065 | Informationnelle | corrigé (S5) | protocoles d’ffmpeg limités par les deux SDK |
@@ -805,11 +805,11 @@ Ces points n'offrent pas d'exploitation réaliste dans le modèle de menace (acc
 - **À savoir** : n’installez que des thèmes dont vous connaissez la source ; le mode sans échec coupe un thème.
 - **Statut** : corrigé (S5) ; un thème ne change plus que les couleurs de la zone où l’on écrit à quelqu’un, et il est suspendu s’il la recouvre pendant la frappe.
 
-### SEC-051 — SO-043, défaut connu et non corrigé
+### SEC-051 — réduit par J68a
 
 - **Sévérité** : Informationnelle
 - **À savoir** : une session ouverte sur un appareil vaut ce que vaut la protection de cet appareil ; fermez celles que vous n’utilisez plus.
-- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
+- **Statut** : réduit (J68a) ; dans l’application Windows, le jeton qui prolonge une session est rangé dans le Gestionnaire d’identification de Windows ; le jeton d’accès, d’une heure par défaut, reste dans le stockage de la page. Ce qui reste est décrit dans `SECURITY.md`.
 
 ### SEC-052 — Les appareils de confiance survivent au changement de mot de passe et à la 2FA
 
@@ -871,10 +871,10 @@ Ces points n'offrent pas d'exploitation réaliste dans le modèle de menace (acc
 - **Sévérité** : Informationnelle
 - **Statut** : corrigé (S5) ; une installation neuve donne au relais vocal son propre compte système et un fichier qui ne porte que ses variables ; une installation existante garde le sien, la commande pour changer est dans `docs/deploy-raspberry-pi.md`.
 
-### SEC-062 — SO-050, défaut connu et non corrigé
+### SEC-062 — corrigé par J68a
 
 - **Sévérité** : Informationnelle
-- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
+- **Statut** : corrigé (J68a) ; chaque fenêtre a sa propre liste de commandes (`apps/desktop/src-tauri/capabilities/`), les commandes de capture ne sont ouvertes qu’à la fenêtre principale, et une fenêtre ne se capture que si rcord la propose au partage.
 
 ### SEC-063 — Durcissement du déploiement (Docker, systemd, modèle d'environnement)
 

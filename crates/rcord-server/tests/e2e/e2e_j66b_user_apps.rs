@@ -1619,6 +1619,153 @@ async fn the_names_an_application_writes_teach_it_nothing_about_the_server() {
 }
 
 #[tokio::test]
+async fn what_the_server_decides_about_a_file_is_never_told_to_the_application() {
+    let mut scene = Scene::installed("marques").await;
+    for reader in [&scene.alice, &scene.bob] {
+        scene
+            .server
+            .made(
+                Method::PATCH,
+                "/users/@me/safety",
+                reader,
+                json!({ "age_confirmed": true }),
+            )
+            .await;
+    }
+    let mut told = Vec::new();
+    for (name, rule) in [
+        ("ordinaire", json!({})),
+        ("adulte", json!({ "nsfw": true })),
+        ("masque", json!({ "default_spoiler": true })),
+        ("marque", json!({})),
+    ] {
+        let room = scene
+            .server
+            .made(
+                Method::POST,
+                &format!("/guilds/{}/channels", scene.guild),
+                &scene.alice,
+                json!({ "name": name, "kind": "text" }),
+            )
+            .await;
+        let room = id_of(&room["id"]);
+        if rule != json!({}) {
+            scene
+                .server
+                .made(
+                    Method::PATCH,
+                    &format!("/channels/{room}"),
+                    &scene.alice,
+                    rule,
+                )
+                .await;
+        }
+        let received = scene.launched_in(room, json!([])).await;
+        let card = |content: &str| {
+            json!({ "content": content, "components": [{ "components": [
+                { "type": "button", "style": "primary", "label": "Suite", "custom_id": "suite" }
+            ] }] })
+        };
+        let answer = json!({ "type": "channel_message", "data": card("une fiche") });
+        let (status, first) = scene.server.upload(&received, "callback", answer).await;
+        assert_eq!(status, StatusCode::OK, "{first}");
+        let (status, next) = scene
+            .server
+            .upload(&received, "followups", json!({ "content": "la suite" }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{next}");
+        let message = id_of(&first["id"]);
+        if name == "marque" {
+            scene
+                .server
+                .made(
+                    Method::PUT,
+                    &format!("/channels/{room}/messages/{message}/sensitive"),
+                    &scene.alice,
+                    json!({ "sensitive": true }),
+                )
+                .await;
+        }
+        let (status, edited) = scene
+            .server
+            .token_route(
+                Method::PATCH,
+                &received,
+                "messages/@original",
+                Some(card("une fiche relue")),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{edited}");
+        let (status, pressed) = scene
+            .server
+            .send(
+                Method::POST,
+                "/interactions",
+                &scene.bob,
+                json!({ "type": "component", "channel_id": room, "message_id": message,
+                        "custom_id": "suite", "values": [] }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{pressed}");
+        let click = event(&mut scene.socket, "INTERACTION_CREATE", |data| {
+            data["id"] == pressed["id"]
+        })
+        .await;
+        let (status, updated) = scene
+            .server
+            .token_route(
+                Method::POST,
+                &click,
+                "callback",
+                Some(json!({ "type": "update_message", "data": card("une fiche finie") })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+        let mut files = Vec::new();
+        for answer in [&first, &next, &edited, &click["message"], &updated] {
+            let mut file = answer["attachments"][0].clone();
+            for own in ["id", "message_id"] {
+                assert!(file[own].is_string(), "{answer}");
+                file[own] = json!(null);
+            }
+            files.push(file);
+        }
+        told.push((name, files));
+        let shown = scene.server.history(&scene.bob, room).await;
+        let shown = shown
+            .iter()
+            .find(|held| held["id"] == first["id"])
+            .expect("the answer");
+        let file = &shown["attachments"][0];
+        assert_eq!(
+            file["sensitive"] == true,
+            ["adulte", "marque"].contains(&name),
+            "{name}: {shown}"
+        );
+        assert_eq!(file["spoiler"] == true, name == "masque", "{name}: {shown}");
+    }
+    let (_, ordinary) = told.remove(0);
+    for (name, files) in told {
+        assert_eq!(files, ordinary, "{name}");
+    }
+    let received = scene.launched().await;
+    let file = json!({ "type": "file", "file": { "url": "attachment://note.txt" } });
+    for hidden in [false, true] {
+        let tree = json!([{ "type": "container", "spoiler": hidden, "components": [file] }]);
+        let route = if hidden { "followups" } else { "callback" };
+        let data = json!({ "flags": 1 << 15, "components": tree });
+        let payload = if hidden {
+            data
+        } else {
+            json!({ "type": "channel_message", "data": data })
+        };
+        let (status, sent) = scene.server.upload(&received, route, payload).await;
+        assert_eq!(status, StatusCode::OK, "{sent}");
+        assert_eq!(sent["attachments"][0]["spoiler"] == true, hidden, "{sent}");
+    }
+}
+
+#[tokio::test]
 async fn a_first_answer_or_a_form_on_its_way_dies_with_the_installation() {
     let mut scene = Scene::installed("premiere").await;
     let room = scene.room;

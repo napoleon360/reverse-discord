@@ -23,7 +23,7 @@ use rcord_proto::ids::{ApplicationId, ChannelId, GuildId, InteractionId, UserId}
 use rcord_proto::interaction::{
     AppMessage, InteractionMessage, MessageInteraction, RichEmbed, ATTACHMENT_SCHEME,
 };
-use rcord_proto::layout::{is_laid_out, reworded, Block, LayoutComponent};
+use rcord_proto::layout::{cited_files, is_laid_out, reworded, Block, LayoutComponent};
 use rcord_proto::oauth::{OAUTH_ACCOUNT_CHANGED, OAUTH_ACCOUNT_CHANGED_CODE};
 use rcord_proto::personal_apps::{
     AnswerRefusal, InstallForSelfRequest, InteractionRefused, PersonalApplication,
@@ -31,7 +31,7 @@ use rcord_proto::personal_apps::{
     PERSONAL_APPS_FULL_CODE, PERSONAL_CONTROLS, PERSONAL_CONTROLS_CODE, PERSONAL_INSTALL_REFUSED,
     PERSONAL_INSTALL_REFUSED_CODE, USER_APPLICATIONS_UPDATE,
 };
-use rcord_proto::rest::{Attachment, Message, User};
+use rcord_proto::rest::{spoiler_filename, Attachment, Message, User};
 use rcord_proto::screening::SCREENING_REQUIRED_CODE;
 use rcord_proto::social::DmChannel;
 use rcord_proto::{Permissions, ProtoError};
@@ -339,10 +339,12 @@ pub(super) fn only_the_text(message: &Message) -> Message {
     }
 }
 
-fn without_address(file: &Attachment) -> Attachment {
+fn file_as_sent(file: &Attachment, hidden: &[String]) -> Attachment {
     Attachment {
         url: String::new(),
         thumb_url: None,
+        sensitive: false,
+        spoiler: spoiler_filename(&file.filename) || hidden.contains(&file.filename),
         ..file.clone()
     }
 }
@@ -358,11 +360,16 @@ fn named_again(embeds: &mut [RichEmbed], files: &[Attachment]) {
 pub(super) fn as_the_app_wrote_it(message: &Message) -> Message {
     let mut app = message.app.as_deref().cloned().unwrap_or_default();
     named_again(&mut app.embeds, &message.attachments);
+    let hidden = cited_files(&app.layout, true);
     reworded(&mut app.layout, super::emojis::as_shortcodes);
     Message {
         flags: app.flags(),
         content: super::emojis::as_shortcodes(&message.content),
-        attachments: message.attachments.iter().map(without_address).collect(),
+        attachments: message
+            .attachments
+            .iter()
+            .map(|file| file_as_sent(file, &hidden))
+            .collect(),
         app: Some(Box::new(AppMessage {
             ephemeral: false,
             ..app

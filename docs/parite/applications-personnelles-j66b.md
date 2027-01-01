@@ -73,7 +73,7 @@ Non lues en entier : les articles de support « Moderating Apps on Discord », �
 | 4.8 | La personne peut supprimer la réponse de l'application qu'elle a lancée (non sourcé) | Même règle | adapté à rcord : elle répond de ce message |
 | 4.9 | — | La réponse refusée d'une commande déjà annoncée par « réfléchit… » disparaît du salon | adapté à rcord |
 | 4.10 | Un nom écrit avec `@` ne mentionne personne, seul un identifiant compte (non sourcé) | Même règle pour une application personnelle : `@nom` et `@Rôle` restent du texte, `<@id>`, `<@&id>` et `@everyone` comptent selon les droits de la personne | identique ; un message ordinaire, lui, reconnaît encore les noms |
-| 4.11 | Un clic sur un bouton renvoie le message à l'application | Le texte qu'elle a écrit, un emoji de serveur ramené à `:nom:`, un fichier désigné par son nom | adapté à rcord : ni l'identifiant d'un membre, ni les emojis auxquels la personne a droit ne se déduisent |
+| 4.11 | Un clic sur un bouton renvoie le message à l'application | Le texte qu'elle a écrit, un emoji de serveur ramené à `:nom:`, un fichier désigné par son nom, dit masqué seulement si son nom (`SPOILER_`) ou la mise en page le masque ; la marque « sensible » posée par un salon 18+ ou par la modération ne lui est pas rendue | adapté à rcord : ni l'identifiant d'un membre, ni les emojis auxquels la personne a droit, ni les réglages du salon ne se déduisent |
 
 ## À qui revient une réponse publique
 
