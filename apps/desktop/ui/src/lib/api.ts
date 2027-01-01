@@ -345,7 +345,6 @@ export type Guild = {
   icon_url?: string | null;
   banner_url?: string | null;
   summaries_enabled?: boolean;
-  summaries_adult_rooms?: boolean;
 };
 
 export type GuildPatch = { name?: string; icon_url?: string | null };
@@ -417,6 +416,7 @@ export type Channel = {
   default_spoiler?: boolean;
   nsfw?: boolean;
   summaries_disabled?: boolean;
+  adult_summaries?: boolean;
   voice_encrypted?: boolean;
 };
 

@@ -22,6 +22,7 @@ use rcord_proto::summaries::{
     SUMMARIES_UNAVAILABLE, SUMMARIES_UNAVAILABLE_CODE, SUMMARY_REPORTS_TO_WITHDRAW,
 };
 use rcord_proto::{Permissions, ProtoError};
+use sqlx::SqlitePool;
 use std::time::Duration;
 
 const READ_LIMIT: u32 = 60;
@@ -278,6 +279,7 @@ pub async fn set_guild(
         .ok_or(AppError::NotFound)?;
     if switched.changed {
         announce_update(&state, &guild);
+        announce_adult_rooms(&state, guild_id).await?;
         for channel_id in switched.cleared {
             crate::summaries::announce_channel(&state, guild_id, channel_id);
         }
@@ -299,6 +301,7 @@ pub async fn show_guild(
 ) -> AppResult<Json<GuildSummarySettings>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
+    refuse_protected(&state.db.pool, user.id).await?;
     Ok(Json(summaries::settings(&state.db.pool, guild_id).await?))
 }
 
@@ -311,12 +314,7 @@ pub async fn set_adult_rooms(
     let pool = &state.db.pool;
     let guild_id = GuildId::from_u64(guild_id);
     require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
-    if body.adult_rooms && safety::is_protected(pool, user.id).await? {
-        return Err(AppError::Refused(ProtoError::new(
-            PROTECTED_ACCOUNT_CODE,
-            PROTECTED_ACCOUNT,
-        )));
-    }
+    refuse_protected(pool, user.id).await?;
     state.throttle(
         &format!("summaries-setting:{}", user.id),
         SETTING_LIMIT,
@@ -340,6 +338,7 @@ pub async fn set_adult_rooms(
     if let Some(guild) = guilds::get(pool, guild_id).await? {
         announce_update(&state, &guild);
     }
+    announce_adult_rooms(&state, guild_id).await?;
     for channel_id in cleared {
         crate::summaries::announce_channel(&state, guild_id, channel_id);
     }
@@ -351,6 +350,33 @@ pub async fn set_adult_rooms(
         .record(&state)
         .await;
     Ok(Json(settings))
+}
+
+async fn refuse_protected(pool: &SqlitePool, user_id: UserId) -> AppResult<()> {
+    if safety::is_protected(pool, user_id).await? {
+        return Err(AppError::Refused(ProtoError::new(
+            PROTECTED_ACCOUNT_CODE,
+            PROTECTED_ACCOUNT,
+        )));
+    }
+    Ok(())
+}
+
+async fn announce_adult_rooms(state: &AppState, guild_id: GuildId) -> AppResult<()> {
+    for channel in channels::list_guild(&state.db.pool, guild_id).await? {
+        if channel.nsfw && channel.kind == ChannelType::Text {
+            super::channels::announce_update(state, &channel).await;
+        }
+    }
+    Ok(())
+}
+
+pub(super) async fn adult_rooms_summarized(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+) -> sqlx::Result<bool> {
+    let settings = summaries::settings(pool, guild_id).await?;
+    Ok(settings.enabled && settings.adult_rooms)
 }
 
 fn from_now() -> i64 {

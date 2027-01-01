@@ -122,8 +122,6 @@ pub struct Guild {
     pub banner_url: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub summaries_enabled: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub summaries_adult_rooms: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,6 +248,8 @@ pub struct Channel {
     pub nsfw: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub public_web: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub adult_summaries: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permission_overwrites: Vec<crate::social::PermissionOverwrite>,
 }
@@ -282,6 +282,7 @@ impl Channel {
             voice_encrypted: false,
             nsfw: false,
             public_web: false,
+            adult_summaries: false,
             permission_overwrites: Vec::new(),
         }
     }
@@ -837,7 +838,6 @@ mod tests {
             icon_url: None,
             banner_url: None,
             summaries_enabled: false,
-            summaries_adult_rooms: false,
         };
         assert_eq!(
             serde_json::to_value(&guild).expect("guild json"),

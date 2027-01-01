@@ -1653,6 +1653,7 @@ mod tests {
                 voice_encrypted: false,
                 nsfw: false,
                 public_web: false,
+                adult_summaries: false,
             },
             granted: Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
             restriction: None,

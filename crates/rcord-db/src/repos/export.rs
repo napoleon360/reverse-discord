@@ -1,3 +1,4 @@
+use super::erasing::{outlives, ERASED_ROOMS};
 use super::{
     bookmarks, close_friends, full_profile, notes, polls, preferences, reminders, roles, sessions,
     users,
@@ -182,26 +183,26 @@ pub async fn messages_page(
     after: i64,
     limit: i64,
 ) -> sqlx::Result<Vec<ExportedMessage>> {
-    let rows = sqlx::query_as::<_, MessageRow>(
+    let rows = sqlx::query_as::<_, MessageRow>(&format!(
         "SELECT m.id, c.guild_id, m.channel_id, c.name, m.content, m.reply_to,
                 m.edited, m.pinned, m.spoiler, m.created_at
          FROM (
              SELECT id FROM (
                  SELECT id FROM messages
                  WHERE author_id = ?1 AND deleted = 0 AND id > ?2
-                   AND channel_id NOT IN (SELECT id FROM channels WHERE guild_id = 0)
+                   AND channel_id NOT IN {ERASED_ROOMS}
                  ORDER BY id LIMIT ?3)
              UNION
              SELECT id FROM (
                  SELECT own.id FROM message_app_data a JOIN messages own ON own.id = a.message_id
                  WHERE a.personal_user_id = ?1 AND own.deleted = 0 AND a.message_id > ?2
-                   AND own.channel_id NOT IN (SELECT id FROM channels WHERE guild_id = 0)
+                   AND own.channel_id NOT IN {ERASED_ROOMS}
                  ORDER BY a.message_id LIMIT ?3)
          ) said
          JOIN messages m ON m.id = said.id
          JOIN channels c ON c.id = m.channel_id
-         ORDER BY m.id LIMIT ?3",
-    )
+         ORDER BY m.id LIMIT ?3"
+    ))
     .bind(user_id.as_u64() as i64)
     .bind(after)
     .bind(limit)
@@ -319,10 +320,11 @@ pub async fn attachments_page(
     after: i64,
     limit: i64,
 ) -> sqlx::Result<Vec<ExportedAttachment>> {
-    let rows = sqlx::query_as::<_, AttachmentRow>(
+    let standing = outlives("attachments.message_id");
+    let rows = sqlx::query_as::<_, AttachmentRow>(&format!(
         "SELECT id, message_id, dm_message_id, filename, content_type, size_bytes, spoiler, created_at
-         FROM attachments WHERE uploader_id = ? AND id > ? ORDER BY id LIMIT ?",
-    )
+         FROM attachments WHERE uploader_id = ? AND id > ? AND {standing} ORDER BY id LIMIT ?"
+    ))
     .bind(user_id.as_u64() as i64)
     .bind(after)
     .bind(limit)

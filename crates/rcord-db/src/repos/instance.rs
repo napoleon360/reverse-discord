@@ -1,5 +1,6 @@
 use super::attachments::flatten_names;
 use super::begin_immediate;
+use super::erasing::ERASED_ROOMS;
 use super::users::{self, map_columns};
 use rcord_proto::admin::{
     AdminGuild, AdminUser, AdminUserPatch, InstanceInvite, InstanceSettings, PrivacyNotice,
@@ -77,7 +78,7 @@ type AdminGuildRow = (
 const ADMIN_USER_COLUMNS: &str = "u.id, u.username, u.display_name, u.avatar_path, u.banner_path,
      u.bio, u.is_instance_admin, u.is_disabled, u.deleted_at,
      u.storage_used_bytes, u.storage_quota_bytes,
-     (SELECT COUNT(*) FROM guilds g WHERE g.owner_id = u.id),
+     (SELECT COUNT(*) FROM guilds g WHERE g.owner_id = u.id AND g.id <> 0),
      (SELECT COUNT(*) FROM sessions s
       WHERE s.user_id = u.id AND s.revoked = 0
         AND s.expires_at > CAST(strftime('%s', 'now') AS INTEGER)),
@@ -622,10 +623,12 @@ pub async fn counts(pool: &SqlitePool) -> sqlx::Result<InstanceCounts> {
         sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM channels WHERE guild_id <> 0")
             .fetch_one(pool)
             .await?;
-    let (messages,) =
-        sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM messages WHERE deleted = 0")
-            .fetch_one(pool)
-            .await?;
+    let (messages,) = sqlx::query_as::<_, (i64,)>(&format!(
+        "SELECT (SELECT COUNT(*) FROM messages WHERE deleted = 0)
+              - (SELECT COUNT(*) FROM messages WHERE deleted = 0 AND channel_id IN {ERASED_ROOMS})"
+    ))
+    .fetch_one(pool)
+    .await?;
     let (attachments, attachment_bytes) = sqlx::query_as::<_, (i64, i64)>(
         "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM attachments",
     )
@@ -775,7 +778,6 @@ pub async fn admin_guilds(pool: &SqlitePool) -> sqlx::Result<Vec<AdminGuild>> {
                         icon_url: icon,
                         banner_url,
                         summaries_enabled: false,
-                        summaries_adult_rooms: false,
                     },
                     owner,
                     members,

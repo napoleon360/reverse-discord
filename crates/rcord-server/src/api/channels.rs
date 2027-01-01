@@ -1,6 +1,7 @@
 use super::audit::Audit;
 use super::guilds::{require_member, require_permission, validated_name};
 use super::roles::{managed_or_owned, throttle_changes};
+use super::summaries::adult_rooms_summarized;
 use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
@@ -621,6 +622,7 @@ pub async fn update(
     }
     let next = Channel {
         public_web: next.public_web && public_web::is_open(&state.db.pool, next.id).await?,
+        adult_summaries: next.nsfw && adult_rooms_summarized(&state.db.pool, next.guild_id).await?,
         ..next
     };
     announce_update(&state, &next).await;
@@ -753,6 +755,7 @@ mod tests {
             voice_encrypted: false,
             nsfw: false,
             public_web: false,
+            adult_summaries: false,
         }
     }
 

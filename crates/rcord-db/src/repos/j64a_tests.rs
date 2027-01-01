@@ -208,7 +208,6 @@ async fn no_way_in_goes_around_the_review_and_the_exempted_ones_are_named() {
             icon_url: None,
             banner_url: None,
             summaries_enabled: false,
-            summaries_adult_rooms: false,
         },
         &[],
     )

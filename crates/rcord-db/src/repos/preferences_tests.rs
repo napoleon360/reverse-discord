@@ -81,7 +81,6 @@ async fn seeded() -> SqlitePool {
         icon_url: None,
         banner_url: None,
         summaries_enabled: false,
-        summaries_adult_rooms: false,
     };
     let text = |id: ChannelId, name: &str, position: i32| Channel {
         id,
@@ -103,6 +102,7 @@ async fn seeded() -> SqlitePool {
         voice_encrypted: false,
         nsfw: false,
         public_web: false,
+        adult_summaries: false,
     };
     guilds::create(
         &pool,

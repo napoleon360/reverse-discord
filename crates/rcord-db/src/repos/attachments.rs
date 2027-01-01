@@ -1,3 +1,4 @@
+use super::erasing::outlives;
 use super::id_list;
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, UserId};
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
@@ -287,8 +288,9 @@ pub async fn copy_onto_pending(
 }
 
 pub async fn get(pool: &SqlitePool, id: AttachmentId) -> sqlx::Result<Option<StoredAttachment>> {
+    let standing = outlives("attachments.message_id");
     let row = sqlx::query_as::<_, AttachmentRow>(&format!(
-        "SELECT {COLUMNS} FROM attachments WHERE id = ?"
+        "SELECT {COLUMNS} FROM attachments WHERE id = ? AND {standing}"
     ))
     .bind(id.as_u64() as i64)
     .fetch_optional(pool)

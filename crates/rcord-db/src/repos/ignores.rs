@@ -1,3 +1,4 @@
+use super::erasing::ERASED_ROOMS;
 use super::message_apps::said_by;
 use super::{begin_immediate, id_list, read_states};
 use rcord_proto::ids::{ChannelId, UserId};
@@ -162,14 +163,15 @@ async fn recount(
     user_id: UserId,
     target: UserId,
 ) -> sqlx::Result<()> {
-    sqlx::query(
+    sqlx::query(&format!(
         "INSERT OR IGNORE INTO channel_read_states (user_id, channel_id, last_read_message_id, mention_count)
          SELECT DISTINCT ?1, m.channel_id, 0, 0
          FROM message_mentions mm JOIN messages m ON m.id = mm.message_id
          LEFT JOIN message_app_data pa ON pa.message_id = m.id
          WHERE mm.user_id = ?1 AND m.deleted = 0 AND m.thread_id IS NULL
-           AND ?2 IN (m.author_id, pa.personal_user_id)",
-    )
+           AND m.channel_id NOT IN {ERASED_ROOMS}
+           AND ?2 IN (m.author_id, pa.personal_user_id)"
+    ))
     .bind(user_id.as_u64() as i64)
     .bind(target.as_u64() as i64)
     .execute(&mut **tx)

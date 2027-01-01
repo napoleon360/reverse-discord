@@ -405,14 +405,29 @@ impl TestServer {
     }
 
     async fn connect(&self, account: &Account) -> GatewaySocket {
+        self.greeted(account).await.0
+    }
+
+    async fn greeted(&self, account: &Account) -> (GatewaySocket, Vec<(String, Value)>) {
         let (mut socket, _) = connect_async(&self.gateway).await.expect("gateway");
         let identify = json!({ "op": 2, "d": { "token": account.identify } });
         socket
             .send(Message::Text(identify.to_string().into()))
             .await
             .expect("identify");
-        heard(&mut socket).await;
-        socket
+        let greeting = heard(&mut socket).await;
+        (socket, greeting)
+    }
+
+    async fn summarizes_adults(&self, reader: &Account, guild: Snowflake) -> Vec<Snowflake> {
+        let rooms = self.get(&format!("/guilds/{guild}/channels"), reader).await;
+        rooms
+            .as_array()
+            .expect("rooms")
+            .iter()
+            .filter(|room| room["adult_summaries"] == true)
+            .map(|room| id_of(&room["id"]))
+            .collect()
     }
 
     async fn cleanup(self) {
@@ -470,8 +485,7 @@ async fn an_adult_room_is_summarized_only_with_the_box_and_only_from_then_on() {
         .ok(Method::PUT, &settings, &owner, Some(wanted(true, &read)))
         .await;
     assert_eq!(on["adult_rooms"], true);
-    let told = server.get("/guilds", &reader).await;
-    assert_eq!(told[0]["summaries_adult_rooms"], true, "{told}");
+    assert_eq!(server.summarizes_adults(&reader, guild).await, [adult]);
     let (status, late) = server
         .call(Method::PUT, &settings, &owner, Some(wanted(false, &read)))
         .await;
@@ -498,8 +512,7 @@ async fn an_adult_room_is_summarized_only_with_the_box_and_only_from_then_on() {
         .ok(Method::PUT, &settings, &owner, Some(wanted(false, &on)))
         .await;
     assert_eq!(off["adult_rooms"], false);
-    let told = server.get("/guilds", &reader).await;
-    assert!(told[0]["summaries_adult_rooms"].is_null(), "{told}");
+    assert!(server.summarizes_adults(&reader, guild).await.is_empty());
     let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM channel_summaries")
         .fetch_one(&server.state.db.pool)
         .await
@@ -514,6 +527,95 @@ async fn an_adult_room_is_summarized_only_with_the_box_and_only_from_then_on() {
         2,
         "{journal}"
     );
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_protected_manager_learns_nothing_of_the_summaries_of_adult_rooms() {
+    let server = spawn_server("silence").await;
+    let (_ai, address) = FakeAi::start().await;
+    let owner = server.adult("owner_lot6_silence").await;
+    let reader = server.adult("reader_lot6_silence").await;
+    let youth = server.register_as("lea_lot6_silence", true).await;
+    let guild = server.guild(&owner, &[&reader, &youth]).await;
+    let rights = Permissions::MANAGE_GUILD | Permissions::VIEW_AUDIT_LOG;
+    server.trusted(&owner, guild, &youth, rights).await;
+    let adult = server.room(&owner, guild, "adulte").await;
+    let plain = server.room(&owner, guild, "ordinaire").await;
+    server.mark(&owner, adult, true).await;
+    server.summarized(&owner, guild, &address).await;
+    let settings = format!("/guilds/{guild}/summaries");
+
+    let mut read = server.get(&settings, &owner).await;
+    for on in [true, false] {
+        let mut young_ears = server.connect(&youth).await;
+        let mut grown_ears = server.connect(&reader).await;
+        let wanted = json!({ "adult_rooms": on, "updated_at": read["updated_at"] });
+        read = server
+            .ok(Method::PUT, &settings, &owner, Some(wanted))
+            .await;
+        if on {
+            server.talk(&reader, adult, "apres").await;
+            assert_eq!(server.pass().await, 1);
+        }
+        let told = heard(&mut grown_ears).await;
+        assert!(
+            told.iter().any(|(name, data)| name == "CHANNEL_UPDATE"
+                && data["id"] == json!(adult)
+                && (data["adult_summaries"] == true) == on),
+            "{told:#?}"
+        );
+        assert!(
+            told.iter()
+                .any(|(name, data)| name == "CHANNEL_SUMMARIES_UPDATE"
+                    && data["channel_id"] == json!(adult)),
+            "{told:#?}"
+        );
+        let mut reached = heard(&mut young_ears).await;
+        reached.extend(server.greeted(&youth).await.1);
+        for path in [
+            "/guilds".to_string(),
+            format!("/guilds/{guild}"),
+            format!("/guilds/{guild}/channels"),
+            format!("/guilds/{guild}/audit-logs"),
+        ] {
+            reached.push((path.clone(), server.get(&path, &youth).await));
+        }
+        assert!(reached.iter().any(|(name, _)| name == "READY"));
+        let text = format!("{reached:?}");
+        assert!(text.contains(&plain.to_string()), "{text}");
+        for trace in ["adult_summaries", "adult_rooms", &adult.to_string()] {
+            assert!(!text.contains(trace), "{trace}: {text}");
+        }
+        let seen = if on { vec![adult] } else { Vec::new() };
+        assert_eq!(server.summarizes_adults(&reader, guild).await, seen);
+        let (_, greeting) = server.greeted(&reader).await;
+        assert_eq!(
+            format!("{greeting:?}").contains("adult_summaries"),
+            on,
+            "{greeting:?}"
+        );
+        for (method, body) in [
+            (Method::GET, None),
+            (
+                Method::PUT,
+                Some(json!({ "adult_rooms": !on, "updated_at": read["updated_at"] })),
+            ),
+        ] {
+            let (status, refused) = server.call(method, &settings, &youth, body).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+            assert_eq!(refused["code"], PROTECTED, "{refused}");
+        }
+    }
+
+    let wanted = json!({ "adult_rooms": true, "updated_at": read["updated_at"] });
+    server
+        .ok(Method::PUT, &settings, &owner, Some(wanted))
+        .await;
+    server
+        .patch(&settings, &owner, json!({ "enabled": false }))
+        .await;
+    assert!(server.summarizes_adults(&reader, guild).await.is_empty());
     server.cleanup().await;
 }
 

@@ -37,7 +37,7 @@
   const shielded = $derived($app.safety?.protected === true);
 
   $effect(() => {
-    if (guild?.summaries_enabled === true) {
+    if (guild?.summaries_enabled === true && !shielded) {
       untrack(() => void readAdult());
     }
   });
@@ -210,19 +210,16 @@
       {/if}
     {/if}
   </div>
-  {#if enabled && adult !== null}
+  {#if enabled && !shielded && adult !== null}
     <RcordSwitch
       bind:checked={() => adult?.adult_rooms === true, (next) => void applyAdult(next)}
       label="Résumer aussi les salons 18+"
       hint={adult.adult_rooms
         ? "Le texte des salons 18+ est envoyé à l'IA de l'instance."
         : "Les salons 18+ ne sont pas résumés, et leur texte n'est pas envoyé à l'IA."}
-      disabled={busy || (shielded && !adult.adult_rooms)}
+      disabled={busy}
       testid="guild-summaries-adult"
     />
-    {#if shielded && !adult.adult_rooms}
-      <p class="ui-hint">Votre compte est protégé : il ne peut pas activer ce réglage.</p>
-    {/if}
     {#if confirmingAdult}
       <p class="ui-alert danger" role="alert" data-testid="guild-summaries-adult-confirm">
         Décocher supprime tous les résumés existants des salons 18+ de ce serveur.

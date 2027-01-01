@@ -854,7 +854,7 @@ Les résumés « Sujets récents » utilisent l’IA de l’instance, la même q
 - **À la mise à jour, les résumés déjà écrits des salons 18+ sont supprimés**, même si vous cochez la case ensuite : seuls les messages écrits après sont résumés.
 - Décocher la case, ou marquer un salon 18+ sans elle, supprime aussi ses résumés ; l’écran le dit avant.
 - Restaurer une sauvegarde remet la case à « éteint » et supprime les résumés qu’elle avait permis ; `rcord-cli` l’écrit à la fin. Les autres résumés restent.
-- Un compte protégé ne peut pas cocher la case.
+- Un compte protégé ne voit ni la case ni sa ligne du journal d’audit, même s’il gère le serveur.
 - `/recap ia` de Nex n’envoie jamais les messages d’un salon 18+ à l’IA, case cochée ou non.
 - Un salon qui n’est plus 18+ garde son passé pour lui : ni les résumés ni `/recap ia` n’envoient à l’IA ce qui y a été écrit avant.
 - Pour un salon démarqué avant la version de la base `0085`, rcord reprend cette date dans le journal d’audit du serveur (version `0089`). **Si le journal ne contient plus ce changement**, parce qu’il a été purgé ou que le serveur vient d’une sauvegarde sans lui, rcord ne peut pas savoir que le salon était 18+ : son passé n’est pas protégé. Dans ce cas, marquez le salon 18+, puis démarquez-le : tout ce qui a été écrit jusque-là est alors tenu à l’écart de l’IA.

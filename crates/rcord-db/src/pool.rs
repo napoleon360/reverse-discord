@@ -120,7 +120,7 @@ impl Db {
     }
 
     pub async fn connect_with_mmap(url: &str, mmap_bytes: u64) -> anyhow::Result<Self> {
-        let options = SqliteConnectOptions::from_str(url)
+        let mut options = SqliteConnectOptions::from_str(url)
             .with_context(|| format!("invalid DATABASE_URL: {url}"))?
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
@@ -131,6 +131,9 @@ impl Db {
             .pragma("mmap_size", mmap_bytes.to_string());
         let database = options.get_filename().to_path_buf();
         let persistent = !in_memory(url, &database);
+        if !persistent {
+            options = options.pragma("read_uncommitted", "1");
+        }
         let reader = options
             .clone()
             .create_if_missing(false)
@@ -227,6 +230,33 @@ mod tests {
             "{wanted} idle connections expected, {} found",
             db.pool.num_idle()
         );
+    }
+
+    #[tokio::test]
+    async fn only_a_database_held_in_memory_is_read_without_waiting_for_a_write() {
+        let directory =
+            std::env::temp_dir().join(format!("rcord-pool-{}-reading", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("directory");
+        let file = directory
+            .join("base.db")
+            .to_string_lossy()
+            .replace('\\', "/");
+        for (url, wanted) in [
+            ("sqlite::memory:".to_string(), 1),
+            (format!("sqlite://{file}"), 0),
+        ] {
+            let db = Db::connect(&url).await.expect("database");
+            for pool in [&db.pool, &db.rights] {
+                let held: i64 = sqlx::query_scalar("PRAGMA read_uncommitted")
+                    .fetch_one(pool)
+                    .await
+                    .expect("setting");
+                assert_eq!(held, wanted, "{url}");
+            }
+            db.rights.close().await;
+            db.pool.close().await;
+        }
+        std::fs::remove_dir_all(&directory).expect("cleanup");
     }
 
     #[tokio::test]

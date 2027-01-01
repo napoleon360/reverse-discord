@@ -3,6 +3,7 @@
   import type { Snippet } from "svelte";
   import { focusTrap, focusableWithin } from "../lib/a11y";
   import { trialNodes } from "../lib/mods/trialBanner";
+  import { outdated } from "../lib/outdated";
   import { app, clearError } from "../lib/store";
   import Icon from "./Icon.svelte";
   import RcordTooltip from "./RcordTooltip.svelte";
@@ -173,6 +174,15 @@
     </header>
     <div class="body" bind:this={body} use:reachable data-testid="settings-body">
       <div class="column">
+        {#if $outdated}
+          <p class="ui-alert warning shell-error" role="status" data-testid="settings-outdated">
+            <span>
+              rcord a été mis à jour pendant que cette page était ouverte : des sections ne se chargent plus.
+              {$app.voice.connected ? "Recharger coupe votre appel." : ""}
+            </span>
+            <button type="button" class="button-primary ui-compact" onclick={() => window.location.reload()}>Recharger la page</button>
+          </p>
+        {/if}
         {#if $app.error}
           <p class="ui-alert danger shell-error" role="alert" data-testid="settings-app-error">
             <span>{$app.error}</span>
@@ -293,6 +303,9 @@
     justify-content: space-between;
     gap: 12px;
     margin: 0;
+  }
+  .shell-error button {
+    flex: none;
   }
   .back {
     flex: none;

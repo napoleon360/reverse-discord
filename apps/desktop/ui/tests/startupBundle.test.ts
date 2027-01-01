@@ -102,6 +102,8 @@ test("screens moved out of the startup chunk stay on demand", () => {
     "components/AppModals.svelte",
     "components/Shortcuts.svelte",
     "lib/keybindEdit.ts",
+    "lib/formatAction.ts",
+    "lib/formatKeys.ts",
     "lib/stageActions.ts",
     "lib/notificationChoices.ts",
     "lib/overwriteChoice.ts",

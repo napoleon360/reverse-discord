@@ -61,6 +61,7 @@ const ADULT_ROOMS: &str = "WITH adult_rooms (id) AS MATERIALIZED (
            AND json_extract(changes_json, '$.old.nsfw') = 1)";
 const ADULT_ENTRY: &str = "(COALESCE(json_extract(audit_logs.changes_json, '$.old.nsfw'), 0) = 1
       OR COALESCE(json_extract(audit_logs.changes_json, '$.new.nsfw'), 0) = 1
+      OR json_type(audit_logs.changes_json, '$.summaries_adult_rooms') IS NOT NULL
       OR EXISTS (SELECT 1 FROM adult_rooms r WHERE r.id IN (
                  audit_logs.target_id,
                  CAST(json_extract(audit_logs.changes_json, '$.channel_id') AS INTEGER),

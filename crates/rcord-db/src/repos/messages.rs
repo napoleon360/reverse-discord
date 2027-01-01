@@ -1,4 +1,5 @@
 use super::attachments::FileRevision;
+use super::erasing::ERASED_ROOMS;
 use super::message_apps::{self, said_by};
 use super::reactions::Board;
 use super::{attachments, begin_immediate, bookmarks, id_list, polls, read_states, reminders};
@@ -157,7 +158,8 @@ pub async fn by_ids(pool: &SqlitePool, ids: &[MessageId]) -> sqlx::Result<Vec<Me
     }
     let rows = sqlx::query_as::<_, MessageRow>(&format!(
         "SELECT {MESSAGE_COLUMNS} FROM messages
-         WHERE deleted = 0 AND id IN (SELECT value FROM json_each(?))"
+         WHERE deleted = 0 AND id IN (SELECT value FROM json_each(?))
+           AND channel_id NOT IN {ERASED_ROOMS}"
     ))
     .bind(id_list(ids))
     .fetch_all(pool)
@@ -187,7 +189,7 @@ pub async fn get(pool: &SqlitePool, id: MessageId) -> sqlx::Result<Option<Messag
     let row = sqlx::query_as::<_, MessageRow>(&format!(
         "SELECT {MESSAGE_COLUMNS} FROM messages
          WHERE id = ? AND deleted = 0
-           AND channel_id NOT IN (SELECT id FROM channels WHERE guild_id = 0)"
+           AND channel_id NOT IN {ERASED_ROOMS}"
     ))
     .bind(id.as_u64() as i64)
     .fetch_optional(pool)

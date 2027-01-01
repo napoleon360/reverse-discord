@@ -87,7 +87,6 @@ fn guild(id: GuildId, owner_id: UserId) -> Guild {
         icon_url: None,
         banner_url: None,
         summaries_enabled: false,
-        summaries_adult_rooms: false,
     }
 }
 
@@ -128,6 +127,7 @@ fn channel(id: ChannelId, kind: ChannelType, position: i32) -> Channel {
         voice_encrypted: false,
         nsfw: false,
         public_web: false,
+        adult_summaries: false,
     }
 }
 

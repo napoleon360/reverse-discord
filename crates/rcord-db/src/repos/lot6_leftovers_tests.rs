@@ -1,8 +1,9 @@
 use super::applications::{self, InstallRecord, Seating};
 use super::j61a_tests::{opened, scratch, up_to, url_of};
 use super::{
-    attachments, channels, erasing, export, guilds, instance, messages, official_bot, public_web,
-    roles, search, system, threads, users,
+    attachments, bookmarks, channels, erasing, export, gif_library, guilds, ignores, inbox,
+    instance, messages, official_bot, polls, public_web, reminders, roles, search, system, threads,
+    users,
 };
 use crate::Db;
 use rcord_proto::ids::{
@@ -129,7 +130,15 @@ async fn furnish(pool: &SqlitePool) {
              INSERT INTO channel_overwrites (channel_id, target_id, target_kind, allow_bits, deny_bits)
                 VALUES (21, 10, 'role', 0, 1);
              INSERT INTO reports (id, guild_id, reporter_id, channel_id, message_content, reason)
-                VALUES (810, 10, 2, 21, 'extrait', 'motif');"
+                VALUES (810, 10, 2, 21, 'extrait', 'motif');
+             INSERT INTO message_mentions (message_id, user_id) VALUES (10004, 1), (901, 1);
+             INSERT INTO message_reactions (message_id, user_id, emoji) VALUES (10004, 1, '👍');
+             INSERT INTO bookmarks (id, user_id, message_id, attachment_id, created_at)
+                VALUES (820, 1, 10003, 600, 1), (821, 1, 901, NULL, 2);
+             INSERT INTO message_reminders (id, user_id, guild_id, channel_id, message_id, remind_at, created_at)
+                VALUES (830, 1, 10, 21, 10004, 1, 1);
+             INSERT INTO polls (id, message_id, question, answers) VALUES (10005, 10005, 'Quel four ?', '[\"Bois\",\"Gaz\"]');
+             INSERT INTO poll_votes (poll_id, user_id, answer_id) VALUES (10005, 1, 1);"
         ),
     )
     .await;
@@ -204,10 +213,87 @@ async fn nothing_shows(pool: &SqlitePool) {
         .await
         .expect("nowhere stays")
         .is_none());
+    nothing_is_kept_by_a_person(pool).await;
     for table in ["webhooks", "channel_overwrites", "channel_read_states"] {
         let sql = format!("SELECT COUNT(*) FROM {table} WHERE channel_id = 21");
         assert_eq!(count(pool, &sql).await, 0, "{table}");
     }
+}
+
+async fn nothing_is_kept_by_a_person(pool: &SqlitePool) {
+    let erased = [10_001, 10_003, 10_004, 10_005].map(MessageId::from_u64);
+    assert!(messages::by_ids(pool, &erased)
+        .await
+        .expect("by ids")
+        .is_empty());
+    for id in [600, 601] {
+        let file = attachments::get(pool, AttachmentId::from_u64(id)).await;
+        assert!(file.expect("file").is_none(), "{id}");
+    }
+    assert!(export::attachments_page(pool, BOB, 0, 50)
+        .await
+        .expect("files")
+        .is_empty());
+    assert!(gif_library::recent_gif_attachments(pool, BOB, 10)
+        .await
+        .expect("gifs")
+        .is_empty());
+    let kept = bookmarks::keys(pool, ALICE).await.expect("keys");
+    assert_eq!(
+        kept.iter().map(|key| key.message_id).collect::<Vec<_>>(),
+        [MessageId::from_u64(901)]
+    );
+    assert_eq!(
+        bookmarks::exported(pool, ALICE).await.expect("saved").len(),
+        1
+    );
+    assert!(polls::votes_of(pool, ALICE)
+        .await
+        .expect("votes")
+        .is_empty());
+    assert!(reminders::list(pool, ALICE)
+        .await
+        .expect("reminders")
+        .is_empty());
+    assert!(reminders::fire_due(pool, 10, 10)
+        .await
+        .expect("due")
+        .is_empty());
+    let named = inbox::channel_mentions(pool, ALICE, None, 50)
+        .await
+        .expect("inbox");
+    assert_eq!(named.len(), 1);
+    for viewer in [ALICE, BOB] {
+        let rooms = users::authored_channels(pool, viewer, BOB, 50)
+            .await
+            .expect("authored");
+        assert!(rooms.iter().all(|(_, room)| *room != BUSY));
+    }
+    let server = guilds::get(pool, GUILD).await.expect("server");
+    assert_eq!(
+        instance::counts(pool).await.expect("counts").messages,
+        1 + i64::from(server.is_some())
+    );
+    assert_eq!(
+        instance::admin_user(pool, SYSTEM)
+            .await
+            .expect("system account")
+            .expect("row")
+            .guilds_owned,
+        0
+    );
+    ignores::add(pool, ALICE, BOB, 1).await.expect("ignored");
+    assert_eq!(
+        count(
+            pool,
+            "SELECT COUNT(*) FROM channel_read_states WHERE channel_id = 21"
+        )
+        .await,
+        0
+    );
+    ignores::remove(pool, ALICE, BOB)
+        .await
+        .expect("heard again");
 }
 
 async fn finished(pool: &SqlitePool) -> (usize, Vec<String>) {

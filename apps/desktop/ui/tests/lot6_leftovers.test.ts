@@ -112,11 +112,12 @@ test("an answer to a button names the gesture and never the technical identifier
 });
 
 test("the icon of the recent topics leaves an adult room that is not summarized", () => {
-  const room = (nsfw: boolean): Channel => ({ id: "10", guild_id: "1", name: "général", kind: "text", parent_id: null, position: 0, nsfw });
-  const guild = (adult: boolean): Guild[] => [{ id: "1", name: "Atelier", owner_id: "5", summaries_enabled: true, summaries_adult_rooms: adult }];
-  assert.equal(summarizedChannel(room(true), guild(false)), false);
-  assert.equal(summarizedChannel(room(true), guild(true)), true);
-  assert.equal(summarizedChannel(room(false), guild(false)), true);
+  const room = (nsfw: boolean, adult_summaries?: boolean): Channel => ({ id: "10", guild_id: "1", name: "général", kind: "text", parent_id: null, position: 0, nsfw, adult_summaries });
+  const guild = (summaries_enabled: boolean): Guild[] => [{ id: "1", name: "Atelier", owner_id: "5", summaries_enabled }];
+  assert.equal(summarizedChannel(room(true), guild(true)), false);
+  assert.equal(summarizedChannel(room(true, true), guild(true)), true);
+  assert.equal(summarizedChannel(room(true, true), guild(false)), false);
+  assert.equal(summarizedChannel(room(false), guild(true)), true);
 });
 
 test("a page says it is out of date only when the server serves another one", async () => {
@@ -149,5 +150,7 @@ test("a page says it is out of date only when the server serves another one", as
   }
   const banner = source("components/ConnectionBanner.svelte");
   assert.match(banner, /data-testid="outdated-reload" onclick=\{\(\) => window\.location\.reload\(\)\}/);
+  const shell = source("components/SettingsShell.svelte");
+  assert.match(shell, /\{#if \$outdated\}[\s\S]*?data-testid="settings-outdated"[\s\S]*?window\.location\.reload\(\)[\s\S]*?\{\/if\}/, "the settings cover the banner, so they say it too");
   assert.equal([...source("lib/outdated.ts").matchAll(/reload\(/g)].length, 0, "a page never reloads by itself");
 });

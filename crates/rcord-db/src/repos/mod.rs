@@ -101,6 +101,8 @@ mod cosmetics_tests;
 #[cfg(test)]
 mod database_tests;
 #[cfg(test)]
+mod erasing_tests;
+#[cfg(test)]
 mod j13_tests;
 #[cfg(test)]
 mod j15_tests;

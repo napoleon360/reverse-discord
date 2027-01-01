@@ -490,7 +490,6 @@ async fn a_blueprint_creates_a_whole_server_in_one_transaction() {
         icon_url: None,
         banner_url: None,
         summaries_enabled: false,
-        summaries_adult_rooms: false,
     };
     let everyone = Role {
         permissions: Permissions::VIEW_CHANNEL,

@@ -2099,6 +2099,7 @@ function readChannel(payload: Record<string, unknown>): Channel | null {
     nsfw: payload.nsfw === true,
     public_web: payload.public_web === true,
     summaries_disabled: payload.summaries_disabled === true,
+    adult_summaries: payload.adult_summaries === true,
     voice_encrypted: payload.voice_encrypted === true,
   });
 }
@@ -2118,7 +2119,6 @@ function readGuild(entry: unknown): Guild | null {
     icon_url: text(payload.icon_url),
     banner_url: text(payload.banner_url),
     summaries_enabled: payload.summaries_enabled === true,
-    summaries_adult_rooms: payload.summaries_adult_rooms === true,
   };
 }
 

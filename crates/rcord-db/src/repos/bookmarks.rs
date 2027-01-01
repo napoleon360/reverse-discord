@@ -1,4 +1,5 @@
 use super::begin_immediate;
+use super::erasing::outlives;
 use rcord_proto::bookmark::{BookmarkId, BookmarkKey, BOOKMARKS_MAX};
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, UserId};
 use sqlx::{Sqlite, SqlitePool, Transaction};
@@ -179,10 +180,11 @@ pub async fn list(
 }
 
 pub async fn keys(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<BookmarkKey>> {
-    let rows = sqlx::query_as::<_, KeyRow>(
+    let standing = outlives("bookmarks.message_id");
+    let rows = sqlx::query_as::<_, KeyRow>(&format!(
         "SELECT id, COALESCE(message_id, dm_message_id), attachment_id FROM bookmarks
-         WHERE user_id = ? ORDER BY id DESC LIMIT ?",
-    )
+         WHERE user_id = ? AND {standing} ORDER BY id DESC LIMIT ?"
+    ))
     .bind(user_id.as_u64() as i64)
     .bind(BOOKMARKS_MAX as i64)
     .fetch_all(pool)
@@ -221,10 +223,11 @@ pub async fn exported(
     pool: &SqlitePool,
     user_id: UserId,
 ) -> sqlx::Result<Vec<(BookmarkKey, bool, i64)>> {
-    let rows = sqlx::query_as::<_, (i64, i64, Option<i64>, i32, i64)>(
+    let standing = outlives("bookmarks.message_id");
+    let rows = sqlx::query_as::<_, (i64, i64, Option<i64>, i32, i64)>(&format!(
         "SELECT id, COALESCE(message_id, dm_message_id), attachment_id, dm_message_id IS NOT NULL, created_at
-         FROM bookmarks WHERE user_id = ? ORDER BY id",
-    )
+         FROM bookmarks WHERE user_id = ? AND {standing} ORDER BY id"
+    ))
     .bind(user_id.as_u64() as i64)
     .fetch_all(pool)
     .await?;

@@ -223,7 +223,6 @@ impl Crowded {
             icon_url: None,
             banner_url: None,
             summaries_enabled: false,
-            summaries_adult_rooms: false,
         };
         guilds::create(&state.db.pool, &created, &[])
             .await

@@ -1,3 +1,4 @@
+use super::erasing::outlives;
 use super::id_list;
 use super::reactions::Board;
 use rcord_proto::ids::{MessageId, UserId};
@@ -214,9 +215,11 @@ pub async fn votes_of(
     pool: &SqlitePool,
     user_id: UserId,
 ) -> sqlx::Result<Vec<(MessageId, Vec<AnswerId>)>> {
-    let rows = sqlx::query_as::<_, (i64, i64)>(
-        "SELECT poll_id, answer_id FROM poll_votes WHERE user_id = ? ORDER BY poll_id, answer_id",
-    )
+    let standing = outlives("poll_votes.poll_id");
+    let rows = sqlx::query_as::<_, (i64, i64)>(&format!(
+        "SELECT poll_id, answer_id FROM poll_votes WHERE user_id = ? AND {standing}
+         ORDER BY poll_id, answer_id"
+    ))
     .bind(user_id.as_u64() as i64)
     .fetch_all(pool)
     .await?;

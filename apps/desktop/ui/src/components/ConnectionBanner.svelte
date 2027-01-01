@@ -34,7 +34,9 @@
       <span class="mark" aria-hidden="true"><Icon name="refresh" size={16} /></span>
       <p class="lines">
         <strong>rcord a été mis à jour pendant que cette page était ouverte.</strong>
-        <span>Une partie de la page n'existe plus sur le serveur. Finissez ce que vous écrivez, puis rechargez.</span>
+        <span>
+          Une partie de la page n'existe plus sur le serveur. Finissez ce que vous écrivez{$app.voice.connected ? " et votre appel" : ""}, puis rechargez.
+        </span>
       </p>
       <button type="button" class="button-primary ui-compact reload" data-testid="outdated-reload" onclick={() => window.location.reload()}>
         Recharger la page

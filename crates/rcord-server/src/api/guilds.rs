@@ -144,7 +144,6 @@ pub async fn create(
         icon_url: None,
         banner_url: None,
         summaries_enabled: false,
-        summaries_adult_rooms: false,
     };
     let defaults = match body.template {
         Some(template) => templated_channels(&state, guild.id, template).await,
@@ -201,6 +200,7 @@ fn channel_of(
         voice_encrypted: false,
         nsfw: false,
         public_web: false,
+        adult_summaries: false,
     }
 }
 

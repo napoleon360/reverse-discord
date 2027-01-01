@@ -531,6 +531,7 @@ mod tests {
                 voice_encrypted: false,
                 nsfw: false,
                 public_web: false,
+                adult_summaries: false,
             })
             .into();
         let read = BTreeSet::from([ChannelId::from_u64(1)]);

@@ -61,6 +61,7 @@ fn text_channel(id: ChannelId, guild_id: GuildId, position: i32) -> Channel {
         voice_encrypted: false,
         nsfw: false,
         public_web: false,
+        adult_summaries: false,
     }
 }
 
@@ -99,7 +100,6 @@ async fn corpus() -> SqlitePool {
             icon_url: None,
             banner_url: None,
             summaries_enabled: false,
-            summaries_adult_rooms: false,
         };
         guilds::create(&pool, &guild, &channels)
             .await

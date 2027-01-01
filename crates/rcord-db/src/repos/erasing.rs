@@ -3,9 +3,17 @@ use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::time::Instant;
 
 pub(crate) const NOWHERE: i64 = 0;
+pub(crate) const ERASED_ROOMS: &str = "(SELECT id FROM channels WHERE guild_id = 0)";
 const BATCH: i64 = 500;
 
 type FileRow = (String, Option<String>);
+
+pub(crate) fn outlives(message_id: &str) -> String {
+    format!(
+        "NOT EXISTS (SELECT 1 FROM messages gone
+                     WHERE gone.id = {message_id} AND gone.channel_id IN {ERASED_ROOMS})"
+    )
+}
 
 pub(crate) async fn is_heavy(
     tx: &mut Transaction<'static, Sqlite>,

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatField, previewMarkdown } from "../lib/formatAction";
+  import { formatField, previewMarkdown } from "../lib/formatSoon";
   import { onDestroy, tick, untrack } from "svelte";
   import { ATTACHMENTS_PER_MESSAGE, MESSAGE_MAX_CHARS, UPLOAD_MAX_BYTES, emojiUrl, setUploadMarks } from "../lib/api";
   import type { Id, PollDraft, SendOptions, UploadTarget, VoiceNote } from "../lib/api";
