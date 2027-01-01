@@ -3789,7 +3789,7 @@ J36 (27 novembre 2026) :
 
 - Un WebP animé envoyé avant J36 reste figé : seule une nouvelle mise en ligne garde l’animation.
 - Les pièces jointes WebP animées restent figées (`process` des pièces jointes inchangé) ; seuls avatars, bannières, icônes et emojis gardent l’animation.
-- Le sélecteur de comptes n’a été essayé que dans Chrome servi par le serveur ; dans `rcord.exe`, les jetons de rafraîchissement sont dans le coffre de Windows depuis J68a ; la bascule a été essayée dans une version d’essai séparée, pas encore dans la version livrée.
+- Le sélecteur de comptes n’a été essayé que dans Chrome servi par le serveur ; dans `rcord.exe`, les jetons de rafraîchissement sont dans le coffre de Windows depuis J68a ; plusieurs comptes y ont gardé leur session dans une version d’essai séparée, mais la bascule elle-même n’a pas été essayée dans l’application.
 - Retirer un compte quand sa session est déjà close laisse son cookie `rcord_refresh_<id>` jusqu’à son échéance ; un compte connecté avant J36 n’a pas de cookie propre tant qu’il n’a pas été rafraîchi (le sélecteur le rafraîchit avant de basculer).
 - Les comptes enregistrés sont propres au serveur courant : changer de serveur ne les liste pas.
 - Une activité encore en cours lors d’un arrêt du serveur ne laisse aucune trace dans l’activité récente.
