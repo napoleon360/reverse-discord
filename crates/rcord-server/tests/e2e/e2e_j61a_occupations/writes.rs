@@ -38,7 +38,7 @@ const DECIDING: [(&str, &[&str]); 18] = [
     ),
 ];
 
-const UNMARKED: [(&str, &str, &str); 34] = [
+const UNMARKED: [(&str, &str, &str); 33] = [
     (
         "admission::approve",
         "admission.rs",
@@ -58,6 +58,11 @@ const UNMARKED: [(&str, &str, &str); 34] = [
         "applications::replace_token",
         "official_bot.rs",
         "the token of the official robot is only changed while the server starts",
+    ),
+    (
+        "applications::seat",
+        "applications.rs",
+        "a robot arrives with its own role, an arrival only gives, and nothing is written for one already there",
     ),
     (
         "automod::lift_lockdown",
@@ -101,11 +106,6 @@ const UNMARKED: [(&str, &str, &str); 34] = [
     ),
     (
         "guilds::add_member",
-        "applications.rs",
-        "an arrival only gives",
-    ),
-    (
-        "guilds::add_member",
         "discovery.rs",
         "an arrival only gives",
     ),
@@ -129,11 +129,6 @@ const UNMARKED: [(&str, &str, &str); 34] = [
         "qr_logins::revoke_undelivered",
         "qr_login.rs",
         "the session was never handed to a device",
-    ),
-    (
-        "roles::assign",
-        "applications.rs",
-        "the role of a robot is given with its arrival",
     ),
     ("roles::insert", "roles.rs", "nobody wears a new role yet"),
     (
