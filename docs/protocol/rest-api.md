@@ -2322,7 +2322,7 @@ Routes et délais habituels (`/interactions/{id}/{token}/…`), avec cinq messag
 - Une mention se fait par identifiant (`<@id>`, `<@&id>`) ou par `@everyone` et `@here`. Un nom écrit avec `@` reste du texte : le transformer donnerait à l’application l’identifiant d’un membre ou d’un rôle. L’AutoMod compte toutes les mentions écrites, connues du serveur ou non, et un emoji de serveur garde le nom que l’application lui a donné : ni un refus ni un emoji ne lui apprennent qui est membre.
 - Un clic sur un bouton de la réponse lui renvoie son texte, un emoji de serveur ramené à `:nom:`, un fichier désigné par `attachment://nom`.
 - La réponse revient à la personne partout où un auteur compte : bannissement avec suppression, signalement (`target_user_id` rend la personne, même si le corps nomme le robot), journal d’audit, `author_id` de la recherche, export (`app` décrit la commande).
-- Le reçu ne rend que ce que l’application a écrit : le texte corrigé, les adresses des fichiers et l’état du message n’y sont pas.
+- Le reçu ne rend que ce que l’application a écrit : le texte corrigé, les adresses des fichiers et l’état du message n’y sont pas. Ses fichiers n’ont jamais `sensitive` ; `spoiler` n’y est que si leur nom commence par `SPOILER_` ou si la mise en page les masque. Un voile demandé par `attachments[].spoiler` est appliqué, mais pas rendu.
 - Un refus vaut toujours 403 `40196`, sans raison. La personne la reçoit par `INTERACTION_REFUSED` (`docs/protocol/gateway.md`).
 - Le jeton meurt (404) dès que la personne quitte le serveur, perd le salon, retire l’application, est exclue du serveur ou supprime son compte.
 - `app.interaction.personal: true` marque le message ; les clients l’affichent sous « Utilisé par <nom> ». La personne peut le supprimer.
