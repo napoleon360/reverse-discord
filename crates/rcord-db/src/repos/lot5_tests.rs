@@ -1,7 +1,7 @@
 use super::j61a_tests::{opened, scratch, up_to};
 use super::{
-    activity_stats, channels, guild_events, insights, instance, moderation, public_web, roles,
-    summaries, users,
+    activity_stats, begin_immediate, channels, guild_events, insights, instance, moderation,
+    public_web, roles, summaries, users,
 };
 use crate::Db;
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
@@ -25,6 +25,15 @@ async fn run(pool: &SqlitePool, sql: &str) {
 
 async fn count(pool: &SqlitePool, sql: &str) -> i64 {
     sqlx::query_scalar(sql).fetch_one(pool).await.expect(sql)
+}
+
+pub(super) async fn undone(pool: &SqlitePool) {
+    begin_immediate(pool)
+        .await
+        .expect("the turn to write")
+        .rollback()
+        .await
+        .expect("nothing written");
 }
 
 async fn seeded() -> Db {
@@ -78,6 +87,7 @@ async fn an_account_asked_as_protected_exists_protected_or_not_at_all() {
             .await
             .is_err()
     );
+    undone(pool).await;
     let accounts = "SELECT COUNT(*) FROM users WHERE id = 9";
     let spent = "SELECT uses FROM instance_invites WHERE code = 'CODE'";
     assert_eq!(count(pool, accounts).await, 0);
@@ -382,6 +392,7 @@ async fn a_server_whose_statistics_cannot_be_settled_does_not_hold_the_others() 
     .await;
     let old = "SELECT COUNT(*) FROM guild_daily_stats WHERE day = 1";
     assert!(insights::settle(pool, NOW).await.is_err());
+    undone(pool).await;
     assert_eq!(count(pool, old).await, 1, "only the stuck server is left");
     run(pool, "DROP TRIGGER trg_stuck;").await;
     assert_eq!(insights::settle(pool, NOW).await.expect("settled"), 1);

@@ -1,6 +1,7 @@
 use super::admission::Entry;
 use super::attachments::{AttachmentScope, StoredAttachment};
 use super::dms::NewDmMessage;
+use super::lot5_tests::undone;
 use super::messages::NewMessage;
 use super::reactions::{AddOutcome, Board, PinOutcome};
 use super::{
@@ -359,6 +360,7 @@ async fn new_guilds_get_their_everyone_role_and_default_channels_atomically() {
     )
     .await;
     assert!(duplicate.is_err());
+    undone(&pool).await;
     assert!(guilds::get(&pool, OTHER_GUILD)
         .await
         .expect("guild lookup")

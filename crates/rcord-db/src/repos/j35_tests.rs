@@ -1,5 +1,6 @@
 use super::automations::Identity;
 use super::feeds::{self, InsertOutcome, NewFeed, Success};
+use super::lot5_tests::undone;
 use super::push::{self, NewSubscription, SubscribeOutcome, VapidKeys};
 use super::templates::{self, Blueprint, StagedChannel};
 use super::{channels, instance, message_apps, preferences, stage};
@@ -594,6 +595,7 @@ async fn a_blueprint_creates_a_whole_server_in_one_transaction() {
         ..blueprint
     };
     assert!(templates::create(pool, &clash).await.is_err());
+    undone(pool).await;
     assert_eq!(
         count(pool, "SELECT COUNT(*) FROM guilds WHERE id = 2000").await,
         0
